@@ -81,6 +81,45 @@ class OcrRouteTest(unittest.TestCase):
         self.assertEqual([round(v, 2) for v in first.lines[0].bbox], [72.0, 48.0, 504.0, 62.4])
         self.assertEqual(doc.unread, [])
 
+    def test_rows_that_were_run_together_are_reported(self) -> None:
+        from heocr.pdf.ocrmerged import Separated
+
+        scan = make_pdf([PdfPage(images=FULL_PAGE, image_gray=0xFF)])
+
+        done = Separated(lines=2, characters=5, unread=[[300.0, 200.0, 900.0, 290.0]])
+        with mock.patch("heocr.pdf.ocrmerged.separate", return_value=done):
+            doc = heocr.extract(scan, tesseract=FAKE, ocr_model="heb")
+        page, (unread,) = doc.pages[0], doc.unread
+        self.assertEqual((unread.scope, unread.reason, [round(v) for v in unread.bbox]), ("line", "ocr_line_unread", [72, 48, 216, 70]))
+        self.assertEqual((page.coverage["ocr_merged_rows_separated"], page.coverage["ocr_line_unread"], page.coverage["status"]), (2, 1, "partial"))
+        self.assertLessEqual({"ocr_merged_rows_separated", "ocr_line_unread"}, set(page.flags))
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_a_place_is_reported_once_when_its_rows_were_run_together(self) -> None:
+        from heocr.pdf import ocrfound
+        from heocr.pdf.ocrmerged import Separated
+
+        lost, half, elsewhere = [300, 400, 900, 440], [300, 400, 1500, 440], [300, 900, 1500, 940]
+        both, words = [280.0, 380.0, 920.0, 470.0], [[300.0, 398.0, 900.0, 442.0]]
+        for name, found, done, left in (
+                ("read apart since", [lost], Separated(lines=1, words=words), []),
+                ("only half of it read apart", [half], Separated(lines=1, words=words), [half]),
+                ("both rows in doubt", [lost], Separated(unread=[both]), [both]),
+                ("another place", [elsewhere], Separated(unread=[both]), [elsewhere, both])):
+            def recover(*args, unread=None, **kwargs):
+                unread.extend([float(v) for v in box] for box in found)
+                return args[3]
+
+            with (self.subTest(name), mock.patch.object(ocrfound, "recover_found_lines", side_effect=recover),
+                  mock.patch("heocr.pdf.reader.without_pale", side_effect=lambda gray, lines, boxes: boxes),
+                  mock.patch("heocr.pdf.ocrmerged.separate", return_value=done)):
+                doc = heocr.extract(make_pdf([PdfPage(images=FULL_PAGE, image_gray=0xFF)]), tesseract=FAKE)
+                page, entries = doc.pages[0], [entry for entry in doc.unread if entry.reason == "ocr_line_unread"]
+                self.assertEqual([[round(v) for v in entry.bbox] for entry in entries], [[round(v * 72 / 300) for v in box] for box in left])
+                self.assertEqual(page.coverage.get("ocr_line_unread", 0), len(left))
+                self.assertEqual(page.flags.count("ocr_line_unread"), min(1, len(left)))
+                self.assertEqual(page.coverage["status"], "partial" if left else "ocr")
+
     def test_pdf_with_digital_and_image_only_pages_reads_each_in_order(self) -> None:
         body = make_pdf([
             PdfPage(lines=lines_block(["לפני הסריקה"])),

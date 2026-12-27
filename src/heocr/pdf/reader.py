@@ -56,7 +56,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     text_rows,
     unrotate_box,
 )
-from heocr.pdf import numberflags, ocrfound, ocrretryfigures, ocrspots, regiontext
+from heocr.pdf import numberflags, ocrfound, ocrmerged, ocrretryfigures, ocrspots, regiontext
 from heocr.pdf.across_columns import tables_without_columns
 from heocr.pdf.column_lists import cells_from_text, lists_in_columns, put_list
 from heocr.pdf.pdfium_lock import PDFIUM
@@ -4894,6 +4894,98 @@ def _automatic_sheet(doc, index, engine, image, scale, width, height, page_class
         quarter_turn, route_probed, inked=inked)
 
 
+def _sheet_tables(doc, result, gray, table, rtl, stacked):
+    """What a number sheet's grid holds: ``(grid, rtl, tables, whether each has column names, two lists?, the lines outside)``.
+    None when the time is up."""
+    from heocr.pdf import numeric_codes, numeric_grid, numeric_stacks, numeric_wraps
+
+    if stacked is not None and rtl != (stacked == "rtl"):
+        table = replace(table, rows=[row[::-1] for row in table.rows], cell_boxes=[row[::-1] for row in table.cell_boxes])
+        rtl = not rtl
+    table = numeric_wraps.join(table) or table
+    held = {id(line) for line in table.lines}
+    loose = [line for line in result.lines if id(line) not in held]
+    lists = numeric_grid.two_lists(table) if stacked is None else [table]  # there one table takes the place of one
+    beside = len(lists) > 1
+    if not beside:
+        table = numeric_codes.apart(table)
+    tables = lists if beside else [table] if stacked is not None else numeric_stacks.tables_below(table, loose)
+    named = [False] * len(tables)
+    if not beside and (doc._ocr_settings or {}).get("numeric_headers", True):  # lists have no column names
+        from heocr.pdf.numeric_headers import recover
+
+        for k, part in enumerate(tables):
+            headers = recover(part, gray, rtl, lambda: time_up(doc), loose)
+            if time_up(doc):
+                return None
+            if headers is not None:
+                tables[k], named[k] = headers, True
+    return table, rtl, tables, named, beside, numeric_stacks.lines_beside(result.lines, table, [table] if beside else tables)
+
+
+class _SheetWords:
+    """The words of a number sheet as they read in the tables it was ``laid`` out in, for other tables of the same words."""
+
+    def __init__(self, table_doc, gray, laid):
+        from heocr.ocr import crnn
+        from heocr.pdf import numeric_grid
+
+        self.text = {}  # by the word's id: how it reads
+        self.read = {}  # by the word's id, where the line model read it: what is noted of its piece, once, and the piece's figures
+        tables = [numeric_grid.without_thin_words(table, gray)[0] for table in laid[2]]
+        readings = crnn.read_row_tables(table_doc, gray, tables)
+        for piece in (piece for table in tables for row in table.rows for cell in row for piece in cell):
+            text, note, figures = readings.get(id(piece), (None, None, ()))
+            parts = _text_by_word(piece.words, piece.text if text is None else text)
+            for k, (word, part) in enumerate(zip(piece.words, parts, strict=True)):
+                self.text[id(word)] = part
+                if text is not None or note:
+                    self.read[id(word)] = text is not None, None if k else note, () if k else figures
+        for word in (word for line in laid[5] for word in line.words):
+            self.text.setdefault(id(word), word.text)
+
+    def pieces(self, table) -> dict:
+        """The pieces of ``table`` as ``crnn.read_row_tables`` gives them."""
+        out = {}
+        for piece in (piece for row in table.rows for cell in row for piece in cell):
+            read = [self.read[id(word)] for word in piece.words if id(word) in self.read]
+            text = " ".join(part for word in piece.words if (part := self.text.get(id(word))))
+            by_model = any(model for model, _, _ in read) or text != piece.text
+            note = next((note for _, note, _ in read if note), None)
+            if by_model or note:
+                out[id(piece)] = text if by_model else None, note, tuple(figure for _, _, figures in read for figure in figures)
+        return out
+
+    def lines(self, lines) -> list:
+        out = []
+        for line in lines:
+            words = [replace(word, text=self.text[id(word)]) for word in line.words if self.text.get(id(word))]
+            if words:
+                out.append(replace(line, text=" ".join(word.text for word in words), words=words,
+                                   confidences=[word.confidence for word in words]))
+        return out
+
+
+def _text_by_word(words, text: str) -> list[str]:
+    """``text``, another reading of ``words``, shared out among them in order: nothing of it is left out."""
+    import difflib
+
+    tokens = text.split()
+    if len(tokens) == len(words):
+        return tokens
+    first = " ".join(word.text for word in words)
+    owner = [k for k, word in enumerate(words) for _ in range(len(word.text) + 1)]  # of each character of ``first``
+    same = difflib.SequenceMatcher(None, first, " ".join(tokens), autojunk=False).get_matching_blocks()
+    places = {b + n: owner[a + n] for a, b, size in same for n in range(size)}
+    out, start, last = [[] for _ in words], 0, 0
+    for token in tokens:
+        votes = Counter(places[k] for k in range(start, start + len(token)) if k in places)
+        last = max(last, votes.most_common(1)[0][0]) if votes else last
+        out[last].append(token)
+        start += len(token) + 1
+    return [" ".join(part) for part in out]
+
+
 def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
                    quarter_turn, route_probed, stacked=None, inked=None):
     """Take one supported full-page numeric grid, otherwise leave ordinary table detection in charge. ``stacked`` is the
@@ -4944,9 +5036,8 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     if numbers is not None and numbers is not engine:
         _reread_number_words(numbers, gray, result, dpi, batch=doc._deadline is None)
         # A number check can join several OCR words. Rebuild pieces from the checked lines.
+        # The page is a sheet already: when a corrected figure upsets these pieces, the fitted table can still hold them.
         found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl, wordy=stacked is not None)
-        if not found:
-            return False
     from heocr.pdf import numeric_lattice
 
     settings = doc._ocr_settings or {}
@@ -4955,36 +5046,29 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         lattice = numeric_lattice.bundled(allow_download=doc._deadline is None)
         if lattice is None:
             flags = flags + ["ocr_numeric_lattice_unavailable"]
-    refined = None
+    refined, widened = None, []
     if lattice is not None:
-        refined = numeric_lattice.refine(result, gray, lattice, lambda: time_up(doc))
+        refined = numeric_lattice.refine(result, gray, lattice, lambda: time_up(doc), widened)
         if time_up(doc):
             return False
-    table, rtl = refined or found
-    if stacked is not None and rtl != (stacked == "rtl"):
-        table = replace(table, rows=[row[::-1] for row in table.rows], cell_boxes=[row[::-1] for row in table.cell_boxes])
-        rtl = not rtl
-    table = numeric_wraps.join(table) or table
-    held = {id(line) for line in table.lines}
-    loose = [line for line in result.lines if id(line) not in held]
-    lists = numeric_grid.two_lists(table) if stacked is None else [table]  # there one table takes the place of one
-    beside = len(lists) > 1
-    tables = lists if beside or stacked is not None else numeric_stacks.tables_below(table, loose)
-    named = [False] * len(tables)
-    if not beside and settings.get("numeric_headers", True):  # lists have no column names
-        from heocr.pdf.numeric_headers import recover
-
-        for k, part in enumerate(tables):
-            headers = recover(part, gray, rtl, lambda: time_up(doc), loose)
-            if time_up(doc):
-                return False
-            if headers is not None:
-                tables[k], named[k] = headers, True
-    other = numeric_stacks.lines_beside(result.lines, table, [table] if beside else tables)
+    if not refined and not found:
+        return False
+    laid = _sheet_tables(doc, result, gray, *(refined or found), stacked)
+    if laid is None:
+        return False
+    table, rtl, tables, named, beside, other = laid
     start = min(line.bbox[1] for line in table.lines)
     from heocr.ocr.crnn import table_document
 
     table_doc = table_document(doc, engine)
+    # A table that takes the place of one the page had without the line at its edge: only the places of the words change.
+    kept = None
+    if refined and widened and found and _line_model_reads(table_doc):
+        before = _sheet_tables(doc, result, gray, *found, stacked)
+        if before is None:
+            return False
+        kept = _SheetWords(table_doc, gray, before)
+        other = kept.lines(other)
     read = 0
     for k, table in enumerate(tables):
         # A lower table can hold words of a line that starts in the title above it.
@@ -4993,7 +5077,8 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         table, thin = numeric_grid.without_thin_words(table, gray)
         read += _ocr_blocks(doc, index, engine, OcrResult([line for line in other if line.bbox[1] < top]), scale)
         other = [line for line in other if line.bbox[1] >= top]
-        (block,), chars = _ocr_row_tables(table_doc, index, engine, [table], scale, gray if table_doc is not doc else None)
+        (block,), chars = _ocr_row_tables(table_doc, index, engine, [table], scale, gray if table_doc is not doc else None,
+                                          **({} if kept is None else {"found": kept.pieces(table)}))
         read += chars
         block.direction = "rtl" if rtl else "ltr"
         block.flags.append("ocr_numeric_grid")
@@ -5417,6 +5502,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if split or joined:
             flags = flags + ["ocr_scan_line_segments"]
             signals["ocr_scan_line_segments"] = {"split": split, "joined": joined}
+    merged_rows = []
+    if (settings.get("recover_lines", True) and doc._rtl and engine.psm == 3 and _ordinary_reading(doc)
+            and not (doc._photo or camera_jpeg or grids or rectified or page_failed or time_up(doc))):
+        # Two rows that Tesseract's layout ran together into one line. They are read apart when the page is done.
+        merged_rows = ocrmerged.find(page_image, result)
     layout_angle = 0.0
     if (len(result.lines) >= shallow_skew.MIN_LINES
             and not (deskew or grids or rectified or learned_grids or doc._photo or camera_jpeg or page_failed or time_up(doc))):
@@ -5731,7 +5821,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         cover_title = gazette_title_bottom(result.lines, gray.height)
         print_dot_leaders = cover_title is not None
     line_records = (_OcrLineRecords() if record_lines or gated or scan_marks or form_grid or form_before_table
-                    or review_punctuation or review_admin_marks or check_scan_segments or rtl_number_commas or print_dot_leaders else None)
+                    or review_punctuation or review_admin_marks or check_scan_segments or rtl_number_commas or print_dot_leaders
+                    or merged_rows else None)
     running = [line for line in result.lines if id(line) not in taken]
     late_rows = []
     if doc._rtl and not (doc._photo or camera_jpeg):
@@ -6093,6 +6184,29 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if counts:
             flags = flags + ["ocr_printed_dot_leaders"]
             signals["ocr_printed_dot_leaders"] = counts
+    separated = ocrmerged.separate(engine, page_image, merged_rows, doc.blocks[first:], line_records.by_line if line_records else {}, scale * 72,
+                                   reader=doc._crnn if _line_model_reads(doc) else None, stop=lambda: time_up(doc))
+    if separated.lines:
+        read += separated.characters
+        flags = flags + ["ocr_merged_rows_separated"]
+    # What was reported for a place before is read now, or is part of a place where both rows are in doubt: one report for it is enough.
+    for reason, boxes, now, share in (("ocr_short_text_unread", spots_unread, separated.words, 0.5),
+                                      ("ocr_line_unread", lines_unread, separated.words, 0.8),
+                                      ("ocr_line_unread", lines_unread, separated.unread, 0.8)):
+        settled = [box for box in boxes if ocrfound.covered(box, now) >= share]
+        if settled:
+            settled_boxes = [[v / scale for v in box] for box in settled]
+            doc.unread[first_unread:] = [entry for entry in doc.unread[first_unread:]
+                                         if entry.reason != reason or entry.bbox not in settled_boxes]
+            boxes[:] = [box for box in boxes if box not in settled]
+            if not boxes:
+                flags = [flag for flag in flags if flag != reason]
+    for box in separated.unread:
+        doc.unread.append(Unread(scope="line", reason="ocr_line_unread", page=index, bbox=[v / scale for v in box],
+                                 detail="two rows that the page layout ran together into one line; they could not be read apart surely"))
+    if separated.unread and not lines_unread:
+        flags = flags + ["ocr_line_unread"]
+    lines_unread = lines_unread + separated.unread
     if settings.get("official_order") and doc._rtl and not (page_failed or learned_grids):
         from heocr.pdf import page_foot
 
@@ -6164,6 +6278,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
               **({"ocr_short_text_unread": len(spots_unread)} if spots_unread else {}),
               **({"ocr_pixel_lines_recovered": pixel_gap_lines} if pixel_gap_lines else {}),
               **({"ocr_skipped_lines_read": skipped_lines} if skipped_lines else {}),
+              **({"ocr_merged_rows_separated": separated.lines} if separated.lines else {}),
               **({"ocr_line_unread": len(lines_unread)} if lines_unread else {}),
               **({"ocr_contained_fragments_removed": fragments_removed} if fragments_removed else {}),
               **({"ocr_camera_line_fragments_joined": joined_camera_lines} if joined_camera_lines else {}),
@@ -6189,9 +6304,11 @@ def _envelope_of(cell_boxes) -> list[float]:
     return [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
 
 
-def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], scale: float, image=None) -> tuple[list[Block], int]:
+def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], scale: float, image=None,
+                    found=None) -> tuple[list[Block], int]:
     """Table blocks for unruled tables found in an OCR result, their cells in rows. Returns the
-    blocks and their characters. With ``image``, the page they were found on, a line model reads the cells."""
+    blocks and their characters. With ``image``, the page they were found on, a line model reads the cells, unless
+    ``found`` has their text already, as ``crnn.read_row_tables`` gives it."""
     from heocr.ocr import crnn
 
     if image is not None and tables:
@@ -6201,8 +6318,8 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
     blocks: list[Block] = []
     read = 0
     by_model, noted = {}, {}  # the pieces with the model's text, and what it read differently in pieces that keep Tesseract's
-    if image is not None and _line_model_reads(doc):
-        found = crnn.read_row_tables(doc, image, tables)
+    if found is not None or image is not None and _line_model_reads(doc):
+        found = crnn.read_row_tables(doc, image, tables) if found is None else found
         by_model = {piece: entry for piece, entry in found.items() if entry[0] is not None}
         noted = {piece: entry for piece, entry in found.items() if entry[0] is None}
     for table in tables:
