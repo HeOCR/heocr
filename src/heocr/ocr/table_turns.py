@@ -159,6 +159,8 @@ def numeric_turn(engine, image, dpi, stop, sure: list[int] | None = None) -> int
     if degrees % 180:
         if score < max(SURE_SCORE, SURE_TIMES * scores[1][0]):
             return None
+        # On some pages that lie on their side this drops the right turn, and only the later steps that turn a page put
+        # them upright. A change to any step that turns pages can undo that: ask heocr-eval to read those pages again first.
         plain = _without_rules(patch, dpi)
         if plain is not patch:
             again = _ways(engine, plain, dpi, stop, horizontal, vertical)
