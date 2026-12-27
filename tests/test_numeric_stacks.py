@@ -1,0 +1,124 @@
+"""Number tables that stand below each other on a scan, on invented sheets. No OCR executable or weights."""
+from io import BytesIO
+import unittest
+from unittest.mock import Mock, patch
+
+from PIL import Image, ImageDraw
+
+import heocr
+from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
+from heocr.pdf.numeric_stacks import tables_below
+from heocr.pdf.ocrrows import Piece, TableRows
+
+X = [10, 200, 340, 480]
+TITLE = "Boats hired on the lake"
+HEAD = ["Season", "Rowing boats", "Sailing boats", "Pedal boats"]
+
+
+def printed(text, x, y):
+    words, at = [], x
+    for part in text.split():
+        words.append(OcrWord(part, [at, y, at + 7 * len(part), y + 14], 94))
+        at += 7 * len(part) + 6
+    return OcrLine(text, [x, y, at - 6, y + 14], [94] * len(words), ("1", str(y)), words)
+
+
+def years(first, count=4):
+    return [[str(first + i)] + [str(1210 + 10 * i + c) for c in range(3)] for i in range(count)]
+
+
+def grid(*rows, rtl=False):
+    """A plain grid with one row for each list of cells, 30 pixels a row; a text alone is a line that starts in the second column."""
+    out = []
+    for i, row in enumerate(rows):
+        row = ["", row, "", ""] if isinstance(row, str) else row
+        out.append([[Piece(line, line.words)] if text and (line := printed(text, x, 60 + 30 * i)) else [] for text, x in zip(row, X)])
+    boxes = [[[a, 56 + 30 * i, b, 86 + 30 * i] for a, b in zip(X, X[1:] + [620])] for i in range(len(rows))]
+    if rtl:
+        out, boxes = [row[::-1] for row in out], [row[::-1] for row in boxes]
+    return TableRows(out, [piece.line for row in out for cell in row for piece in cell], cell_boxes=boxes)
+
+
+def texts(table):
+    return [[" ".join(piece.text for piece in cell) for cell in row] for row in table.rows]
+
+
+ABOVE = [printed(TITLE, 200, 20)]
+
+
+class TablesBelowTest(unittest.TestCase):
+    def test_each_table_has_its_own_heading_and_no_title(self):
+        for rtl in (False, True):
+            with self.subTest(rtl=rtl):
+                table = grid(HEAD, *years(1990), ["", "", "", ""], TITLE, HEAD, *years(1994), TITLE, HEAD, *years(1998), rtl=rtl)
+                parts = tables_below(table, ABOVE)
+                turned = -1 if rtl else 1
+                self.assertEqual([[row[::turned] for row in texts(part)][:2] for part in parts],
+                                 [[HEAD, years(first)[0]] for first in (1990, 1994, 1998)])
+                self.assertEqual([len([row for row in texts(part) if any(row)]) for part in parts], [5, 5, 5])
+                for part in parts:
+                    self.assertEqual(len(part.rows), len(part.cell_boxes))
+                    self.assertNotIn(TITLE, [line.text for line in part.lines])
+
+    def test_a_badly_read_heading_under_the_same_title(self):
+        head = ["Seasom", "Rovving", "", "Pedal boats"]
+        self.assertEqual(len(tables_below(grid(HEAD, *years(1990), TITLE, head, *years(1994)), ABOVE)), 2)
+        self.assertEqual(len(tables_below(grid(HEAD, *years(1990), "Prices of tickets", head, *years(1994)), ABOVE)), 1)
+
+    def test_a_title_of_other_words(self):
+        self.assertEqual(len(tables_below(grid(HEAD, *years(1990), "Prices asked for one hour", HEAD, *years(1994)), ABOVE)), 2)
+
+    def test_columns_named_by_numbers(self):
+        title, head = ["", "Families", "by number", "of boats"], ["Season", "1", "2", "3"]
+        parts = tables_below(grid(title, head, *years(1990), title, head, *years(1994)), [])
+        self.assertEqual([texts(part)[:2] for part in parts], [[title, head]] * 2)
+
+    def test_one_table_stays_one(self):
+        part = ["", "Spring", "", ""]
+        for rows in (
+            [HEAD, *years(1990, 8)],
+            [HEAD, *years(1990), part, *years(1994)],  # a heading over some rows
+            [["", *TITLE.split()[:3]], HEAD, *years(1990), part, HEAD, *years(1994)],  # its column names again, over its next part
+            [HEAD, *years(1990), TITLE, ["Season", "Kayaks", "Rafts", "Canoes"], *years(1994)],  # other columns
+            [HEAD, *years(1990), TITLE, HEAD],  # nothing below them
+        ):
+            with self.subTest(rows=len(rows)):
+                table = grid(*rows)
+                self.assertEqual([id(t) for t in tables_below(table, [])], [id(table)])
+
+
+class PageTest(unittest.TestCase):
+    def test_the_page_has_the_title_between_its_tables(self):
+        lines, y = [], 20
+        for first in (1980, 1990):
+            lines.append(printed(TITLE, 200, y))
+            for row in [HEAD, *years(first, 8)]:
+                y += 34
+                lines += [printed(text, x, y) for text, x in zip(row, X)]
+            y += 60
+        page = Image.new("L", (640, y), 255)
+        pen = ImageDraw.Draw(page)
+        for line in lines:
+            for word in line.words:
+                pen.text(word.bbox[:2], word.text, fill=0)
+        stream = BytesIO()
+        page.save(stream, "PNG", dpi=(300, 300))
+        engine = Mock(lang="heb", psm=3, version="invented", route=None, failures=0)
+        engine.recognize.return_value = OcrResult(lines)
+        with (
+            patch("heocr.pdf.reader.engine_for", return_value=engine),
+            patch("heocr.ocr.table_turns.numeric_turn", return_value=0),
+            patch("heocr.pdf.numeric_grid.candidate", return_value=True),
+            patch("heocr.pdf.scantables.page_boxes", return_value=[]),
+        ):
+            doc = heocr.extract(stream.getvalue(), check_numbers=False)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+        self.assertIn("ocr_tables_below", doc.pages[0].flags)
+        self.assertEqual([block.kind for block in doc.blocks], ["text", "table"] * 2)
+        self.assertEqual([block.text for block in doc.blocks if block.kind == "text"], [TITLE] * 2)
+        for block, first in zip([block for block in doc.blocks if block.kind == "table"], (1980, 1990)):
+            self.assertEqual([[cell.text for cell in row] for row in block.cells], [HEAD, *years(first, 8)])
+
+
+if __name__ == "__main__":
+    unittest.main()

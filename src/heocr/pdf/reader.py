@@ -4887,7 +4887,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     direction of a table that another reading of the page found, with several rows of print in one of its rows: the page
     holds a table then, whose names may be long, and its columns run the way they did there. ``inked`` is the page in its
     colours, to take stamps out of: their rings and strokes can hide figures, or make text look like a sheet."""
-    from heocr.pdf import numeric_grid, numeric_wraps
+    from heocr.pdf import numeric_grid, numeric_stacks, numeric_wraps
 
     dpi = round(scale * 72)
     stamps, under = [], (doc._ocr_settings or {}).get("under_stamps")
@@ -4952,44 +4952,51 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         table = replace(table, rows=[row[::-1] for row in table.rows], cell_boxes=[row[::-1] for row in table.cell_boxes])
         rtl = not rtl
     table = numeric_wraps.join(table) or table
-    headers = None
+    held = {id(line) for line in table.lines}
+    loose = [line for line in result.lines if id(line) not in held]
+    tables = numeric_stacks.tables_below(table, loose) if stacked is None else [table]  # there one table takes the place of one
+    named = [False] * len(tables)
     if settings.get("numeric_headers", True):
         from heocr.pdf.numeric_headers import recover
 
-        held = {id(line) for line in table.lines}
-        headers = recover(table, gray, rtl, lambda: time_up(doc), [line for line in result.lines if id(line) not in held])
-        if time_up(doc):
-            return False
-        if headers is not None:
-            table = headers
-    top = min(line.bbox[1] for line in table.lines)
-    other = lines_left(result.lines, table)
-    # Last, so that the words left out change no row, column or heading, and do not come back as text.
-    table, thin = numeric_grid.without_thin_words(table, gray)
-    before = [line for line in other if line.bbox[1] < top]
-    after = [line for line in other if line.bbox[1] >= top]
-    read = _ocr_blocks(doc, index, engine, OcrResult(before), scale)
+        for k, part in enumerate(tables):
+            headers = recover(part, gray, rtl, lambda: time_up(doc), loose)
+            if time_up(doc):
+                return False
+            if headers is not None:
+                tables[k], named[k] = headers, True
+    other = lines_left(result.lines, replace(table, rows=[row for part in tables for row in part.rows],
+                                             lines=[line for part in tables for line in part.lines]))
     from heocr.ocr.crnn import table_document
 
     table_doc = table_document(doc, engine)
-    blocks, chars = _ocr_row_tables(table_doc, index, engine, [table], scale, gray if table_doc is not doc else None)
-    block, = blocks
-    block.direction = "rtl" if rtl else "ltr"
-    block.flags.append("ocr_numeric_grid")
-    if thin:
-        block.ocr["thin_words_dropped"] = thin
-    doc.blocks.append(block)
-    read += chars + _ocr_blocks(doc, index, engine, OcrResult(after), scale)
-    flags = flags + ["ocr_tables", "ocr_numeric_grid"]
+    read = 0
+    for k, table in enumerate(tables):
+        top = min(line.bbox[1] for line in table.lines)
+        # Last, so that the words left out change no row, column or heading, and do not come back as text.
+        table, thin = numeric_grid.without_thin_words(table, gray)
+        read += _ocr_blocks(doc, index, engine, OcrResult([line for line in other if line.bbox[1] < top]), scale)
+        other = [line for line in other if line.bbox[1] >= top]
+        (block,), chars = _ocr_row_tables(table_doc, index, engine, [table], scale, gray if table_doc is not doc else None)
+        read += chars
+        block.direction = "rtl" if rtl else "ltr"
+        block.flags.append("ocr_numeric_grid")
+        if thin:
+            block.ocr["thin_words_dropped"] = thin
+        if refined is not None:
+            block.flags.append("ocr_numeric_lattice")
+        if named[k]:
+            block.flags.append("ocr_numeric_headers")
+        doc.blocks.append(block)
+    read += _ocr_blocks(doc, index, engine, OcrResult(other), scale)
+    flags = flags + ["ocr_tables", "ocr_numeric_grid"] + ["ocr_tables_below"] * (len(tables) > 1)
     doc.options["ocr"]["numeric_grid"] = True
     doc.options["ocr"]["numeric_headers"] = settings.get("numeric_headers", True)
     if refined is not None:
         if "numeric_lattice" not in settings:
             doc.options["ocr"]["numeric_lattice_sha256"] = numeric_lattice.SHA256
-        block.flags.append("ocr_numeric_lattice")
         flags.append("ocr_numeric_lattice")
-    if headers is not None:
-        block.flags.append("ocr_numeric_headers")
+    if any(named):
         flags.append("ocr_numeric_headers")
     if page_class == "T4":
         flags.append("text_layer_ignored")
