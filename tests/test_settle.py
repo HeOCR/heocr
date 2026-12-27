@@ -5,6 +5,9 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
+from PIL import Image
+
+from heocr.contract import Block, Line
 from heocr.ocr import crnn
 from heocr.ocr.crnn import LineReading, figures_differ, number_reading, ordered_as
 from heocr.ocr.settle import latin_line, maqaf_as_seen, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
@@ -149,6 +152,18 @@ class SettleTest(unittest.TestCase):
         for reader in (modern, old):
             self.assertEqual(crnn._settled_by(reader, LineReading("זה היה טבח שבא."), seen), "זה היה טַבָּח שבא.")
             self.assertEqual(crnn._settled_by(reader, LineReading("זה היה מבח שבא."), seen), "זה היה מבח שבא.")  # other letters
+
+    def test_a_page_keeps_the_points_of_its_single_pointed_words(self):
+        """Also with a reader whose alphabet has points it never writes: its line then takes the place of Tesseract's pointed one."""
+        first, letters, points = "זה היה טַבָּח שבא אל העדר", "אבגדהוזחטיךכלםמןנסעףפץצקרשת ", "".join(map(chr, range(0x05B0, 0x05BD)))
+        for alphabet in (letters, letters + points):
+            line = Line(first, [10, 0, 90, 12], _words=tuple((word, 92.0) for word in first.split()))
+            block = Block("text", first, page=0, bbox=[10, 0, 90, 12], lines=[line], source="ocr", ocr={"engine": "tesseract", "words": 6, "mean_confidence": 92.0})
+            reader = mock.Mock(sha256="0" * 64, version="test", alphabet=tuple(alphabet), settles_words=True, convention_aware=False)
+            reader.read_many.return_value = [LineReading("זה היה טבח שבא אל העדר")]
+            crnn.read_page_lines(SimpleNamespace(_crnn=reader, _deadline=None, unread=[], options={}), [block], Image.new("L", (100, 20), 255), 1.0)
+            with self.subTest(len(alphabet)):
+                self.assertEqual(block.text, first)
 
     def test_geresh_and_gershayim_take_the_form_tesseract_read(self):
         for read, first, right in (('צה״ל ושב״כ', 'צה"ל ושב"כ', 'צה"ל ושב"כ'), ("ג׳ירפה", "ג'ירפה", "ג'ירפה"),  # a typed quote in a modern font
