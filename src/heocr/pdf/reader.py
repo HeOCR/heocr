@@ -108,7 +108,8 @@ LATIN_LIGATURES = {chr(code): unicodedata.normalize("NFKD", chr(code)) for code 
 SPELLED_OUT = {unicodedata.normalize("NFKD", ch).replace("\u2044", "/"): ch for ch in "¼½¾⅐⅑⅒⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞↉№™℠℡℃℉"}
 _SPELLED_STARTS = {text[0] for text in SPELLED_OUT}
 _SPELLED_SIZES = sorted({len(text) for text in SPELLED_OUT}, reverse=True)
-OCR_LAYER_NUMBER = re.compile(r"\d+(?:[.,:/]\d+)*%?")
+OCR_LAYER_NUMBER = re.compile(r"\d+(?:[-\u2013\u05be.,:/]\d+)*%?")  # with ranges and telephone numbers: "1946-1958" is one
+OCR_LAYER_LEAN = 0.15  # the slope of a scan's lines, at most, at which its mirrored numbers are known
 COLLAPSED_MAPPING_MIN_GLYPHS = 6
 COLLAPSED_MAPPING_WIDTH_SPREAD = 0.15  # width in text-size units; larger than box rounding
 
@@ -175,20 +176,31 @@ def _font_name(raw, textpage, index: int) -> str:
 
 
 def _mark_reflected_ocr_numbers(raw, objects) -> None:
-    """Mark numeric objects whose GlyphLessFont text already runs in logical order."""
+    """Mark the numbers that a mirrored GlyphLessFont object draws from right to left.
+
+    Tesseract and the programs that write its results into a PDF draw a word of a right-to-left line mirrored: its codes
+    run in logical order and its boxes from the right. That is right for the letters and turns a number round. The word can
+    hold more than the number ("ב-1300", a bracket, a space), and on a leaning scan the object leans with its line.
+    Beside letters the PDF library lists the digits from the left, so the order of the codes does not tell; the mirrored
+    object does."""
     for obj, atoms in objects:
-        if len(atoms) < 2 or not OCR_LAYER_NUMBER.fullmatch("".join(atom.text for atom in atoms)):
+        text = "".join(atom.text for atom in atoms)
+        if len(text) != len(atoms):
+            continue
+        numbers = [match.span() for match in OCR_LAYER_NUMBER.finditer(text) if match.end() - match.start() > 1]
+        if not numbers:
             continue
         matrix = raw.FS_MATRIX()
         if not raw.FPDFPageObj_GetMatrix(obj, ctypes.byref(matrix)):
             continue
-        if not (matrix.a < 0 < matrix.d and matrix.b == matrix.c == 0):
+        if not (matrix.a < 0 < matrix.d and abs(matrix.b) <= OCR_LAYER_LEAN * -matrix.a and abs(matrix.c) <= OCR_LAYER_LEAN * matrix.d):
             continue
-        if not all(a.index + 1 == b.index and a.cx > b.cx for a, b in pairwise(atoms)):
-            continue
-        marker = (atoms[0].index, len(atoms))
-        for atom in atoms:
-            atom.reflected_number = marker
+        for start, end in numbers:
+            number = atoms[start:end]
+            steps = {(b.index - a.index, a.cx > b.cx) for a, b in pairwise(number)}
+            if len(steps) == 1 and steps <= {(1, True), (1, False)}:
+                for atom in number:
+                    atom.reflected_number = (number[0].index, len(number))
 
 
 def _mark_collapsed_mapping(textpage, objects) -> int:
