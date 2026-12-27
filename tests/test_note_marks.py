@@ -273,6 +273,8 @@ class ClosedNumberTest(unittest.TestCase):
         for box, texts, wanted in (((0, 0, 5, 20), ("1", "i", "]"), "1"), ((0, 0, 5, 20), ("i", "i", "]"), ""), ((0, 0, 12, 20), ("1", "i", "]"), "")):
             mark = note_marks.Mark(box, 1, 30.0, 0.2, 0.5, 236, bracket=(-9, 0, -3, 32))
             self.assertEqual(note_marks._agreed(mark, [(text, 90.0) for text in texts]), wanted)
+        open_ended = note_marks.Mark((0, 0, 5, 20), 1, 30.0, 0.2, 0.5, 236)
+        self.assertEqual(note_marks._agreed(open_ended, [("1", 90.0), ("i", 90.0), ("i", 90.0)]), "")
 
     def test_a_number_the_page_read_already_stays_as_it_is(self):
         self.assertEqual(self.read(*self.line([("14)", 344, 394)])), (0, ["הגן", "נפתח", "14)"]))
@@ -334,6 +336,13 @@ class CarryTest(unittest.TestCase):
 
     def test_a_number_run_into_the_year_before_it_comes_out(self):
         self.assertEqual(self.carry("הגן 301945.", " 30.", before="הגן 1945", after=""), "הגן 1945 30.")
+
+    def test_a_last_letter_read_differently_does_not_hide_the_place(self):
+        self.assertEqual(self.carry("הגן נפתה ראה", "4"), "הגן נפתה4 ראה")
+        self.assertEqual(self.carry("הגן נפתח דאה", "4"), "הגן נפתח4 דאה")
+
+    def test_no_place_where_the_letters_around_it_are_missing(self):
+        self.assertIsNone(self.carry("הגן הלך", "4", before="הגן נפתח", after="ראה הלך"))
 
     def test_a_line_that_has_it_or_whose_letters_differ_there_stays(self):
         for text in ("הגן נפתח4 ראה", "הגן נפתח גם ראה", "הגן נפתחראה", "אחר לגמרי"):
