@@ -57,6 +57,28 @@ class LinesTwiceTest(unittest.TestCase):
                 blocks, count = drop(page([first], [other]))
                 self.assertEqual((len(blocks), count), (2, 0))
 
+    def test_the_same_words_under_the_next_column_stay(self):
+        name = "תולדות העיר ירושלים"
+        for case, whole, box in (
+            ("read once, for the right column", name, (100, 100, 450, 140)),
+            ("read once, for the left column", name, (1150, 100, 1500, 140)),
+            ("with the page's number", "14 " + name, (100, 100, 450, 140)),
+            ("columns close together", name, (100, 100, 750, 140)),
+            ("a sentence that has them at its start", name + " מאת חבר הוועד הראשון של העיר", (100, 100, 560, 140)),
+        ):
+            with self.subTest(case):
+                blocks, count = drop(page([(whole, (100, 100, 1500, 140))], [(name, box)]))
+                self.assertEqual((len(blocks), count), (2, 0))
+
+    def test_the_place_is_found_in_pointed_print_and_with_a_figure(self):
+        for whole, part, box in (
+            ("הַיְלָדִים יָצְאוּ אל הגינה הקטנה שליד הבית", "הַיְלָדִים יָצְאוּ", (1040, 100, 1500, 140)),
+            (WHOLE + " בשנת 1912", "שליד הבית בשנת 1912", (100, 100, 680, 140)),
+            ("הבית הלבן של העיר עמד ליד הבית הלבן של העיר", "הבית הלבן של העיר", (100, 100, 650, 140)),
+        ):
+            with self.subTest(part):
+                self.assertEqual(texts(drop(page([(whole, (100, 100, 1500, 140))], [(part, box)]))[0]), [whole])
+
     def test_a_short_word_or_scattered_letters_stay(self):
         for text in ("הבית", "הדאה יששכר"):
             with self.subTest(text):
