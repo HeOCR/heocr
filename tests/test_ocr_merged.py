@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
@@ -120,19 +121,55 @@ class MergedRowsTest(unittest.TestCase):
             done = self.separate(engine)
             self.assertEqual((self.texts(), done.lines, len(done.unread)), (self.before, 0, 1))
             x0, y0, x1, y1 = done.unread[0]
-            self.assertEqual((x0, x1), (self.nonsense[-1].bbox[0], self.nonsense[0].bbox[2]))
-            self.assertLessEqual(y1 - y0, 2.6 * PITCH)
+            self.assertAlmostEqual(x0, self.nonsense[-1].bbox[0], delta=3)
+            self.assertAlmostEqual(x1, self.nonsense[0].bbox[2], delta=3)
+            self.assertTrue(1.5 * PITCH < y1 - y0 <= 2.6 * PITCH, (y0, y1))
+
+    def only_the_lower_row(self, done):
+        self.assertEqual((self.texts(), len(done.unread)), (self.before, 1))
+        _, y0, _, y1 = done.unread[0]
+        rows = [60 + PITCH * k + LEAN * 410 for k in (2, 3)]  # the tops of the two rows at the right, where they lie over each other
+        self.assertTrue(rows[0] + HEIGHT < y0 < rows[1] and rows[1] + HEIGHT < y1 < rows[1] + PITCH + HEIGHT, (rows, y0, y1))
 
     def test_a_row_that_another_line_holds_is_not_lost(self):
+        """The other row still is: its place alone is reported."""
         self.lines.append(line(*self.row(2, last=3)))
+        self.only_the_lower_row(self.separate(Engine()))
+
+    def test_nothing_is_reported_when_other_lines_hold_both_rows(self):
+        self.lines += [line(*self.row(2, last=3)), line(*self.row(3, last=3))]
         done = self.separate(Engine())
         self.assertEqual((self.texts(), done.unread), (self.before, []))
+
+    def test_a_row_that_the_run_holds_is_not_lost(self):
+        """The words of the run are as high as two rows, but they are the reading of the upper one."""
+        for w, text in zip(self.nonsense, ("ותשב", "התער", "גדנה")):
+            w.text = text
+        self.only_the_lower_row(self.separate(Engine("ותשב התער נדנה", "ויהי השלום לא", confidence=50.0)))
+
+    def test_letters_without_their_uprights_are_one_row(self):
+        """The scan has kept only the tops and the feet of the letters, on the whole page."""
+        self.draw.rectangle((0, 0, 1300, 620), fill=250)
+        for y in range(28, 600, 75):
+            for x in range(40, 1240, 40):
+                self.draw.line([(x, y), (x + 26, y)], fill=30, width=11)
+                self.draw.line([(x, y + 27), (x + 26, y + 27)], fill=30, width=11)
+        left, right = self.nonsense[-1].bbox[0], self.nonsense[0].bbox[2]
+        for w in self.nonsense:
+            w.bbox[1], w.bbox[3] = 28 + 150 - 12.0, 28 + 150 + 27 + 18.0
+        for one in self.lines:  # the page's other lines are level too
+            for w in one.words:
+                if w not in self.nonsense:
+                    w.bbox[1:] = [one.bbox[1], w.bbox[2], one.bbox[1] + HEIGHT]
+        self.assertEqual(find(self.page, OcrResult(self.lines)), [])
+        with patch("heocr.pdf.ocrmerged._halves", return_value=False):
+            self.assertEqual([one.box[::2] for one in find(self.page, OcrResult(self.lines))], [[left, right]])
 
     def test_a_run_does_not_reach_over_a_wide_gap(self):
         far = word("ם", (20, self.nonsense[0].bbox[1], 60, self.nonsense[0].bbox[3]), 9.0)
         self.lines[2] = line(*self.nonsense, far)
         (box,) = self.separate(Engine()).unread
-        self.assertEqual(box[0], self.nonsense[-1].bbox[0])
+        self.assertAlmostEqual(box[0], self.nonsense[-1].bbox[0], delta=3)
 
     def test_no_time_left(self):
         engine = Engine()

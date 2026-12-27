@@ -32,6 +32,10 @@ ROW_HEIGHT = (.35, 1.2)  # times the word height: the body of one row
 ROW_WITHIN = .6  # so much of a row's body lies inside the tall words
 CLEAR = .8  # the paper between the rows has this much less ink than the rows; pointed letters and their points don't come apart so
 EDGE = 4.0  # word heights that the cut may grow by at each side, to end between two words
+RHYTHM = 5  # rows looked at above and below the two, for how evenly the page's rows follow each other
+EVEN, UNEVEN = .3, .6  # the ink is this much alike one row on, at least, or else only farther on: then the two are halves of one row
+RIM = .3  # word heights above and below a row's body, for its ascenders and tails
+SAME_ROW = .6  # how like a row's own reading the words of the run have to be, to be that row
 SURE = 60.0  # mean confidence of a row that takes the place of the nonsense
 MIN_LETTERS = 3
 
@@ -66,7 +70,7 @@ class Separated:
     lines: int = 0  # lines read apart
     characters: int = 0  # how many more the text has now
     words: list[list[float]] = field(default_factory=list)  # the boxes of the words put in
-    unread: list[list[float]] = field(default_factory=list)  # two rows in one line, not read surely
+    unread: list[list[float]] = field(default_factory=list)  # rows run together into one line that the text lacks
 
 
 def _letters(text) -> int:
@@ -176,6 +180,31 @@ def _two_rows(pixels, paper, run, lean, height) -> _Rows | None:
     return best and best[1]
 
 
+def _halves(pixels, paper, box, rows) -> bool:
+    """Whether the two rows are the tops and the feet of one row of letters, whose thin uprights the scan has lost. The page's rows
+    then follow each other unevenly: a half stands near the other half and far from the next row."""
+    import numpy as np
+
+    (top, _), (_, bottom) = rows.bodies
+    apart = (sum(rows.bodies[1]) - sum(rows.bodies[0])) / 2
+    middle, reach = (top + bottom) / 2, (RHYTHM + .5) * apart
+    strip = _level(pixels, int(box[0]), int(box[2]), int(middle - reach), int(middle + reach), rows.slope, rows.middle, paper)
+    ink = np.clip(paper - strip.astype(float) - 20, 0, None).mean(axis=1)
+    smooth = max(1, int(apart / 8))
+    ink = np.convolve(ink, np.ones(smooth) / smooth, "same")
+    ink -= ink.mean()
+
+    def alike(lag) -> float:
+        a, b = ink[:-lag], ink[lag:]
+        return float((a * b).sum() / (np.sqrt((a * a).sum() * (b * b).sum()) + 1e-9))
+
+    first, last = max(1, int(.8 * apart)), int(4 * apart)
+    if last >= len(ink):
+        return False
+    return (max(alike(lag) for lag in range(first, int(1.2 * apart) + 1)) < EVEN
+            and max(alike(lag) for lag in range(int(1.5 * apart), last)) >= UNEVEN)
+
+
 def _paired(words, texts) -> list[str | None]:
     """For each of the ``words`` the one of ``texts`` that stands in its place: the two are readings of the same row."""
     if len(words) == len(texts):
@@ -262,18 +291,46 @@ def _covered(word, others) -> bool:
                and _overlap(y0, y1, box[1], box[3]) >= .4 * min(y1 - y0, _height(box)) for box in others)
 
 
-def _read_elsewhere(run, rows, others) -> bool:
-    """Whether another line holds one of the two rows: then nothing is lost, however high the words of this one are."""
-    left, right = min(word.bbox[0] for word in run), max(word.bbox[2] for word in run)
-    for top, bottom in rows.bodies:
+def _reach(pixels, paper, merged, which) -> tuple[float, float]:
+    """From where to where the ink of one of the two rows goes, within the run."""
+    import numpy as np
+
+    left, _, right, _ = merged.box
+    top, bottom = merged.rows.bodies[which]
+    strip = _level(pixels, int(left), int(right), top, bottom, merged.rows.slope, merged.rows.middle, paper)
+    inked = np.flatnonzero((strip < paper - INK).any(axis=0))
+    return (int(left) + float(inked[0]), int(left) + float(inked[-1]) + 1) if len(inked) else (left, right)
+
+
+def _missing(pixels, paper, merged, readings) -> list[int]:
+    """Which of the two rows the page's text lacks: no other line holds it, and the run is not its reading either."""
+    missing = []
+    for which, (top, bottom) in enumerate(merged.rows.bodies):
+        left, right = _reach(pixels, paper, merged, which)
         wide = 0.0
-        for x0, y0, x1, y1 in others:
-            shift = rows.slope * ((x0 + x1) / 2 - rows.middle)
+        for x0, y0, x1, y1 in merged.others:
+            shift = merged.rows.slope * ((x0 + x1) / 2 - merged.rows.middle)
             if _overlap(y0 - shift, y1 - shift, top, bottom) >= READ * (bottom - top):
                 wide += _overlap(x0, x1, left, right)
         if wide >= READ * (right - left):
-            return True
-    return False
+            continue
+        row = "".join(word.text for word in readings[which] if merged.box[0] <= _center(word) <= merged.box[2])
+        run = "".join(word.text for word in sorted(merged.run, key=lambda word: -_center(word)))
+        if _letters(row) < MIN_LETTERS or _alike(run, row) < SAME_ROW:
+            missing.append(which)
+    return missing
+
+
+def _place(pixels, paper, merged, missing) -> list[float]:
+    """The box of the rows that are ``missing``, on the leaning page."""
+    boxes = []
+    for which in missing:
+        left, right = _reach(pixels, paper, merged, which)
+        top, bottom = merged.rows.bodies[which]
+        shifts = [merged.rows.slope * (x - merged.rows.middle) for x in (left, right)]
+        boxes.append((left, max(0.0, top + min(shifts) - RIM * merged.height), right,
+                      min(float(pixels.shape[0]), bottom + max(shifts) + RIM * merged.height)))
+    return [f(box[k] for box in boxes) for f, k in ((min, 0), (min, 1), (max, 2), (max, 3))]
 
 
 def _alike(one, two) -> float:
@@ -302,7 +359,8 @@ def find(image, result: OcrResult) -> list[Merged]:
     found = []
     for line, runs in suspects:
         lean = _slope(result.lines, line.bbox, height)
-        places = [(run, rows) for run in runs if (rows := _two_rows(pixels, paper, run, lean, height))]
+        places = [(run, rows) for run in runs if (rows := _two_rows(pixels, paper, run, lean, height))
+                  and not _halves(pixels, paper, _around(run), rows)]
         nonsense = [word for run, _ in places for word in run]
         others = _well_read(result.lines, nonsense, height) if places else []
         found += [Merged(line, run, rows, others, height) for run, rows in places]
@@ -323,11 +381,10 @@ def _well_read(lines, nonsense, height) -> list[list[float]]:
             and (_height(word.bbox) < TALL * height or word.confidence >= MAX_CONFIDENCE)]
 
 
-def _rows_read(engine, reader, pixels, paper, merged, dpi) -> tuple[list, list] | None:
+def _surely(readings, merged) -> tuple[list, list] | None:
     """The new words of each row, if both rows were read surely."""
     two = []
-    for which in (0, 1):
-        words = _read_row(engine, reader, pixels, paper, merged.rows, which, merged.run, merged.height, dpi) or []
+    for words in readings:
         new = [word for word in words if not _covered(word, merged.others)]
         # The whole row has to be read well, not only the words that are new.
         if (sum(_letters(word.text) for word in new) < MIN_LETTERS
@@ -382,7 +439,7 @@ def separate(engine, image, places, blocks, records, dpi, *, reader=None, stop=l
     """Read apart the rows of ``places`` (``find``) in the finished ``blocks`` of the page.
 
     If either row can't be read surely, or the words beside the run are not where they should be in the finished line, the line
-    stays as it was and the place is given in ``unread``. ``records`` holds Tesseract's reading of each line, by its ``id``.
+    stays as it was, and what the text lacks, both rows or one, is given in ``unread``. ``records`` holds Tesseract's reading of each line, by its ``id``.
     """
     import numpy as np
 
@@ -401,11 +458,13 @@ def separate(engine, image, places, blocks, records, dpi, *, reader=None, stop=l
         merged.others += _well_read([reading for block in blocks for line in block.lines or ()
                                      if (reading := records.get(id(line))) is not None], merged.run, merged.height)
         alone = sum(other.line is merged.line for other in places) == 1
-        two = _rows_read(engine, reader, pixels, paper, merged, dpi) if at and alone and not stop() else None
+        readings = [_read_row(engine, reader, pixels, paper, merged.rows, which, merged.run, merged.height, dpi) or [] if not stop() else []
+                    for which in (0, 1)]
+        two = _surely(readings, merged) if at and alone else None
         original = at[0].text if at else ""
         if two is None or not _put_apart(*at, merged, two, records, scale):
-            if not _read_elsewhere(merged.run, merged.rows, merged.others):
-                done.unread.append(merged.box)
+            if missing := _missing(pixels, paper, merged, readings):
+                done.unread.append(_place(pixels, paper, merged, missing))
             continue
         block = at[0]
         block.text = "\n".join(line.text for line in block.lines)
