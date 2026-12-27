@@ -48,6 +48,7 @@ CLOSE = 0.9  # a bracket after the number is this near
 BOWED = 0.04  # ... and its middle stands out this much of its height: the letters vav and nun are straight
 TIGHT = 0.3  # a number with a bracket stands apart from the word before it, or this near and joined to it
 CERTAIN = 78.0  # the surest reading of a number that has a bracket: a yod before a bracket is read as a 5, less surely
+_STROKES = ("i", "I", "l", "|", "]", "}", "!")  # what a 1 with a bracket beside it is read as
 _LETTER = re.compile(r"[\u05d0-\u05eaA-Za-z]")
 _HEBREW = re.compile(r"[\u05d0-\u05ea]")
 _END = re.compile(r"[.,:;!?)\]\"'\u05f3\u05f4\u200e\u200f\u201c\u201d\u2019]+\Z")
@@ -83,7 +84,7 @@ class Mark:
     text: str = ""
     bracket: tuple[int, int, int, int] | None = None  # the closing bracket printed after it, as high as the letters
     quoted: bool = False  # quotation marks stand between the word and it
-    above: float = 0.0  # its head over theirs, in heights of the letters
+    soft: bool = False  # found at the softer bound
     put: tuple[OcrWord, int, int] | None = None  # the word it was put in, and where in its text
 
 
@@ -185,7 +186,7 @@ def find(gray, line: OcrLine, raised=RAISED, over=OVER[0], ink=INK[0]) -> list[M
         if after in bowed and left < CLOSE and after[1] < head + 0.25 * letter and after[3] > base - 0.15 * letter:
             bracket = (x0 + after[0], y0 + after[1], x0 + after[2], y0 + after[3])
         quoted = before is not None and right < JOINED and before[3] < base - 0.3 * letter
-        out.append(Mark((x0 + a, y0 + b, x0 + c, y0 + d), len(group), letter, left, right, int(paper), "", bracket, quoted, (head - b) / letter))
+        out.append(Mark((x0 + a, y0 + b, x0 + c, y0 + d), len(group), letter, left, right, int(paper), "", bracket, quoted))
     return out
 
 
@@ -214,6 +215,8 @@ def _crop(gray, mark: Mark, height: int):
 def _agreed(mark: Mark, readings) -> str:
     """The number most readings of a mark give, "" when they do not agree on one with its number of digits."""
     votes: dict[str, list[float]] = {}
+    if mark.bracket and mark.digits == 1 and mark.box[2] - mark.box[0] < THIN * (mark.box[3] - mark.box[1]) and any(text.strip() == "1" for text, _ in readings):
+        readings = [("1" if text.strip() in _STROKES else text, confidence) for text, confidence in readings]
     for text, confidence in readings:
         plain = text.strip(" .,'\u2019:*\u200e\u200f")
         if plain.isascii() and plain.isdigit():
@@ -337,6 +340,10 @@ def _put_closed(line: OcrLine, mark: Mark, text: str) -> bool:
     own = [word for word in ink if word not in beside and word not in after]
     if len(beside) > 1 or len(after) > 1 or any(not _OWN.match(_CLOSED.match(word.text).group(1)) for word in own):
         return False
+    if not own and not beside:
+        near = min(((word.bbox[0] - mark.box[2]) / mark.size for word in line.words if word.bbox[2] > mark.box[2] + mark.size), default=None)
+        if near is not None and near > min(mark.right, AWAY) + 0.5 or near is None and mark.right <= JOINED:
+            return False  # the ink beside it is not of this line: a yod before a bracket in another column
     number, stops = mark.text + ")", ""
     if own:
         stops = _CLOSED.match(own[-1].text).group(2)
@@ -403,10 +410,13 @@ def _read(gray, lines, numbers, engine, stop) -> list[tuple[OcrLine, Mark]]:
             return []
         found += [(line, mark) for mark in [*find(gray, line), *_lifted(gray, line, lines)]]
         # The softer bound finds more that is no number, so there the bracket has to be seen.
-        found += [(line, mark) for mark in find(gray, line, ink=INK[1]) if mark.bracket and _hebrew(line)]
+        for mark in find(gray, line, ink=INK[1]):
+            if mark.bracket and _hebrew(line):
+                mark.soft = True
+                found.append((line, mark))
     seen, single = set(), []
     for line, mark in found:  # two lines' boxes can hold the same ink
-        key = tuple(round(v / 6) for v in mark.box)
+        key = (*(round(v / 6) for v in mark.box), mark.soft)
         if key not in seen:
             seen.add(key)
             single.append((line, mark))

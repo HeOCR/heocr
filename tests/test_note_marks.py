@@ -258,6 +258,22 @@ class ClosedNumberTest(unittest.TestCase):
     def test_a_reading_that_is_not_sure_is_left(self):
         self.assertEqual(self.read(*self.line(), sure=70.0)[0], 0)
 
+    def test_a_yod_before_a_bracket_in_the_next_column_is_no_number(self):
+        image, line = self.line(mark=("5", 290, 96), bracket=270)
+        self.assertEqual(self.read(image, line, number="5")[0], 1)
+        ImageDraw.Draw(image).text((306, 100), "H", font=LETTERS, fill=30)  # the letter before it, which this line does not have
+        self.assertEqual(self.read(image, page((FIRST, SECOND))[1], number="5"), (0, ["הגן", "נפתח"]))
+
+    def test_the_second_look_counts_where_the_first_reads_nothing(self):
+        image, line = self.line()
+        with mock.patch.object(note_marks, "_agreed", side_effect=lambda mark, readings: "14" if mark.soft else ""):
+            self.assertEqual(self.read(image, line), (1, ["הגן", "נפתח", "14)"]))
+
+    def test_a_thin_1_read_as_a_stroke(self):
+        for box, texts, wanted in (((0, 0, 5, 20), ("1", "i", "]"), "1"), ((0, 0, 5, 20), ("i", "i", "]"), ""), ((0, 0, 12, 20), ("1", "i", "]"), "")):
+            mark = note_marks.Mark(box, 1, 30.0, 0.2, 0.5, 236, bracket=(-9, 0, -3, 32))
+            self.assertEqual(note_marks._agreed(mark, [(text, 90.0) for text in texts]), wanted)
+
     def test_a_number_the_page_read_already_stays_as_it_is(self):
         self.assertEqual(self.read(*self.line([("14)", 344, 394)])), (0, ["הגן", "נפתח", "14)"]))
 
