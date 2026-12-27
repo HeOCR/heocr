@@ -36,6 +36,8 @@ RHYTHM = 5  # rows looked at above and below the two, for how evenly the page's 
 EVEN, UNEVEN = .3, .6  # the ink is this much alike one row on, at least, or else only farther on: then the two are halves of one row
 RIM = .3  # word heights above and below a row's body, for its ascenders and tails
 SAME_ROW = .6  # how like a row's own reading the words of the run have to be, to be that row
+UNBROKEN = .98  # ink without a gap over this share of the run is a rule or a stroke of a pen, unless letters were read in it
+SAME_PLACE = .8  # a place that lies so far inside another is the same one: two lines can hold the same rows
 SURE = 60.0  # mean confidence of a row that takes the place of the nonsense
 MIN_LETTERS = 3
 
@@ -302,10 +304,23 @@ def _reach(pixels, paper, merged, which) -> tuple[float, float]:
     return (int(left) + float(inked[0]), int(left) + float(inked[-1]) + 1) if len(inked) else (left, right)
 
 
+def _unbroken(pixels, paper, merged, which) -> bool:
+    """Whether the ink of one of the two rows is a rule or a stroke of a pen: words have gaps between them."""
+    left, right = _reach(pixels, paper, merged, which)
+    top, bottom = merged.rows.bodies[which]
+    strip = _level(pixels, int(left), int(right), top, bottom, merged.rows.slope, merged.rows.middle, paper)
+    return max((b - a for a, b in _spans((strip < paper - INK).any(axis=0))), default=0) >= UNBROKEN * (right - left)
+
+
 def _missing(pixels, paper, merged, readings) -> list[int]:
     """Which of the two rows the page's text lacks: no other line holds it, and the run is not its reading either."""
+    blank = [sum(_letters(word.text) for word in row) < MIN_LETTERS for row in readings]
+    ruled = [blank[which] and _unbroken(pixels, paper, merged, which) for which in (0, 1)]
     missing = []
     for which, (top, bottom) in enumerate(merged.rows.bodies):
+        # A row beside a rule can be another stroke, so it counts only if letters were read in it.
+        if ruled[which] or ruled[1 - which] and blank[which]:
+            continue
         left, right = _reach(pixels, paper, merged, which)
         wide = 0.0
         for x0, y0, x1, y1 in merged.others:
@@ -331,6 +346,16 @@ def _place(pixels, paper, merged, missing) -> list[float]:
         boxes.append((left, max(0.0, top + min(shifts) - RIM * merged.height), right,
                       min(float(pixels.shape[0]), bottom + max(shifts) + RIM * merged.height)))
     return [f(box[k] for box in boxes) for f, k in ((min, 0), (min, 1), (max, 2), (max, 3))]
+
+
+def _report(places, box) -> None:
+    """Add ``box`` to ``places``, of two boxes of the same place only the larger one."""
+    def within(one, two) -> bool:
+        shared = _overlap(one[0], one[2], two[0], two[2]) * _overlap(one[1], one[3], two[1], two[3])
+        return shared >= SAME_PLACE * (one[2] - one[0]) * (one[3] - one[1])
+
+    if not any(within(box, other) for other in places):
+        places[:] = [other for other in places if not within(other, box)] + [box]
 
 
 def _alike(one, two) -> float:
@@ -465,7 +490,7 @@ def separate(engine, image, places, blocks, records, dpi, *, reader=None, stop=l
         original = at[0].text if at else ""
         if two is None or not _put_apart(*at, merged, two, records, scale):
             if missing := _missing(pixels, paper, merged, readings):
-                done.unread.append(_place(pixels, paper, merged, missing))
+                _report(done.unread, _place(pixels, paper, merged, missing))
             continue
         block = at[0]
         block.text = "\n".join(line.text for line in block.lines)

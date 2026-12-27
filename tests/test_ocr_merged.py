@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw
 from heocr.contract import Block, Line
 from heocr.ocr.crnn import LineReading
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord
-from heocr.pdf.ocrmerged import find, separate
+from heocr.pdf.ocrmerged import _report, find, separate
 
 HEIGHT = 30
 LEAN = .012  # the page leans so much, down to the right
@@ -146,6 +146,39 @@ class MergedRowsTest(unittest.TestCase):
         for w, text in zip(self.nonsense, ("ותשב", "התער", "גדנה")):
             w.text = text
         self.only_the_lower_row(self.separate(Engine("ותשב התער נדנה", "ויהי השלום לא", confidence=50.0)))
+
+    def rule_for_a_row(self, k):
+        """Where the rows lie over each other, a leaning rule stands in place of row ``k``."""
+        left, right = self.nonsense[-1].bbox[0] - 4, self.nonsense[0].bbox[2] + 4
+        top, middle = 60 + PITCH * k, HEIGHT / 2
+        lean = [LEAN * (x - 650) for x in (left, right)]
+        self.draw.polygon([(left, top + lean[0] - 6), (right, top + lean[1] - 6), (right, top + lean[1] + HEIGHT + 4),
+                           (left, top + lean[0] + HEIGHT + 4)], fill=250)
+        self.draw.line([(left + 4, top + lean[0] + middle), (right - 4, top + lean[1] + middle)], fill=30, width=round(.7 * HEIGHT))
+        for w in self.nonsense:  # the other row is in heavy print, as dense as a rule almost
+            for j in range(4):
+                x, y = w.bbox[2] - 3 - 26 * j, w.bbox[3] - HEIGHT
+                self.draw.rectangle((x - 18, y, x, y + HEIGHT), fill=30)
+
+    def test_a_rule_is_no_row(self):
+        self.rule_for_a_row(2)
+        self.only_the_lower_row(self.separate(Engine("—", "ויהי השלום לא", confidence=50.0)))
+
+    def test_nothing_is_reported_beside_a_rule_where_no_letters_are_read(self):
+        self.rule_for_a_row(2)
+        done = self.separate(Engine("—", ". ,", confidence=50.0))
+        self.assertEqual((self.texts(), done.unread), (self.before, []))
+
+    def test_a_smeared_row_without_gaps_is_reported_if_letters_are_read_in_it(self):
+        self.rule_for_a_row(2)
+        (box,) = self.separate(Engine("שלטון האב", "ויהי השלום לא", confidence=50.0)).unread
+        self.assertGreater(box[3] - box[1], 1.5 * PITCH)
+
+    def test_a_place_in_two_lines_is_reported_once(self):
+        places = []
+        for box in ([10, 10, 90, 30], [8, 9, 100, 31], [12, 11, 80, 29], [8, 60, 100, 82]):
+            _report(places, box)
+        self.assertEqual(places, [[8, 9, 100, 31], [8, 60, 100, 82]])
 
     def test_letters_without_their_uprights_are_one_row(self):
         """The scan has kept only the tops and the feet of the letters, on the whole page."""
