@@ -241,7 +241,7 @@ class ClosedNumberTest(unittest.TestCase):
         self.assertEqual(self.read(image, line), (1, ["הגן", "נפתח", "14)."]))
 
     def test_a_yod_that_was_the_number_goes_and_a_yod_of_the_word_stays(self):
-        for again, wanted in (("נפתח)", ["הגן", "נפתח", "14)"]), ("גל", ["הגן", "נפתחי)"])):
+        for again, wanted in (("נפתח)", ["הגן", "נפתח", "14)"]), ("גל", ["הגן", "נפתחי)"]), ("נפתע", ["הגן", "נפתחי)"])):
             image, line = self.line()
             line.words[1] = OcrWord("נפתחי)", [344.0, 96.0, 400.0 + WIDTH, 140.0], 80.0)
             self.assertEqual(self.read(image, line, again=again)[1], wanted)
@@ -261,6 +261,16 @@ class ClosedNumberTest(unittest.TestCase):
     def test_a_number_the_page_read_already_stays_as_it_is(self):
         self.assertEqual(self.read(*self.line([("14)", 344, 394)])), (0, ["הגן", "נפתח", "14)"]))
 
+    def test_a_digit_beside_raised_ink_that_was_not_seen_whole_is_not_taken(self):
+        for quoted, right, wanted in ((True, 0.16, ""), (True, 0.5, "1"), (False, 0.16, "1")):
+            mark = note_marks.Mark((0, 0, 9, 20), 1, 30.0, 0.2, right, 236, bracket=(-9, 0, -3, 32), quoted=quoted)
+            self.assertEqual(note_marks._agreed(mark, [("1", 96.0)] * 3), wanted)
+
+    def test_two_readings_of_the_same_ink(self):
+        for texts, wanted in ((("12", "127"), "127"), (("27", ""), "27"), (("47", "17"), None), (("", ""), None)):
+            marks = [note_marks.Mark((0, 0, 9, 20), 1, 30.0, 0.2, 0.5, 236, text) for text in texts]
+            self.assertEqual(getattr(note_marks._settled(marks), "text", None), wanted)
+
 
 class PlaceTest(unittest.TestCase):
     def test_a_sign_before_a_word_within_the_line_is_no_number(self):
@@ -271,8 +281,8 @@ class PlaceTest(unittest.TestCase):
     def test_the_ink_of_another_column_is_no_number(self):
         image, line = page([FIRST, SECOND])
         draw = ImageDraw.Draw(image)
-        draw.text((285, 100), "H", font=LETTERS, fill=30)
-        draw.text((268, 96), "5", font=SMALL, fill=30)
+        draw.text((345, 100), "H", font=LETTERS, fill=30)
+        draw.text((328, 96), "5", font=SMALL, fill=30)
         self.assertEqual(note_marks.read(image, [line], Scripted("5"), Scripted("נפתח", lang="heb")), 0)
 
     def test_the_stop_read_with_the_number_stays_behind_it(self):

@@ -736,6 +736,22 @@ class ReaderTest(unittest.TestCase):
         for got, want in zip(doc.blocks[0].lines[0].bbox, (150, 235, 1050, 265)):
             self.assertAlmostEqual(got, want * scale, delta=0.5)
 
+    def test_raised_numbers_are_read_on_a_grey_scan_and_not_on_a_cameras_own_picture(self):
+        def read(gray, lines, numbers, engine, stop):
+            lines[0].words[0].text = "ראשונה7"
+            lines[0].text = "ראשונה7 אחת"
+            return 1
+
+        for kind, options, count in (("PNG", {}, 1), ("JPEG", {}, 0), ("PNG", {"repairs": False}, 0), ("PNG", {"check_numbers": False}, 0)):
+            engine = Reader(["ראשונה אחת", "שנייה שתיים", "שלישית שלוש"])
+            with mock.patch.object(reader, "number_model_for", return_value=mock.Mock(lang="eng")), \
+                    mock.patch.object(reader.lone, "settle_lines"), mock.patch("heocr.ocr.note_marks.read", side_effect=read) as step:
+                doc = self.extract(self.LINES, engine, kind=kind, **{"check_numbers": "suspect", **options})
+            page = doc.pages[0]
+            self.assertIn("ocr_photo_pieces", page.flags)
+            self.assertEqual((step.call_count, page.signals.get("ocr_note_marks_read", 0), "ocr_note_marks_read" in page.flags), (count, count, bool(count)))
+            self.assertEqual(doc.blocks[0].lines[0].text, "ראשונה7 אחת" if count else "ראשונה אחת")
+
     def read_by_the_line_reader(self, engine, texts, **options):
         """The photo with HeOCR's line reader installed, reading each piece as its text in ``texts``; and that reader."""
         ours = mock.Mock(sha256="0" * 64, version="line reader made up", convention_aware=False,
