@@ -981,7 +981,8 @@ def _replace_damaged_layer(doc: Document, index: int, page, width, height, signa
     digits_lost = sum(ch.isdigit() for ch in layer) - sum(ch.isdigit() for ch in read)
     figures_kept = not Counter(_NUMBER.findall(layer)) - Counter(_NUMBER.findall(read)) and digits_lost <= DAMAGED_DIGITS_LOST
     if (len(doc.pages) == first[2] + 1 and doc.pages[-1].route == "ocr" and 2 * damaged_words(read) <= damaged
-            and _sure_letters(blocks) >= share * _letters_digits(layer) and (figures_kept or not agrees)):
+            and _sure_letters(blocks) + (max(digits_lost, 0) if agrees else 0) >= share * _letters_digits(layer)  # figures_kept judges those digits
+            and (figures_kept or not agrees)):
         return True
     for items, count in zip(lists, first):
         del items[count:]
@@ -4099,7 +4100,9 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
     in_columns = "ocr_columns_no_table" in doc.pages[-1].flags
     misread = (_misread_tables(doc.blocks[first_block:], doc.unread[first_unread:])
                or not in_columns and columns_apart(doc.blocks[first_block:]))
-    whole_page = signals.get("images") == 1 and signals.get("image_coverage", 0.0) >= PAGE_IMAGE  # _photo_in_pdf has judged it
+    whole_page = signals.get("image_coverage", 0.0) >= PAGE_IMAGE and (
+        signals.get("images") == 1  # _photo_in_pdf has judged it
+        or signals.get("invisible_share", 0.0) >= INVISIBLE_SHARE)  # a scan with hidden text, often kept as several pictures
     unread = page is not None and not whole_page and _left_unread(doc.pages[-1]) and "few_text_marks" not in signals
     if not (misread or unread) or time_up(doc):
         return

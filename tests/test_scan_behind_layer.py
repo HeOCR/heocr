@@ -99,6 +99,15 @@ class SamePictureTest(unittest.TestCase):
                 heocr.extract(scan(words), tesseract=FAKE)
                 self.assertEqual(preview.call_count, looks)
 
+    def test_a_scan_kept_as_several_pictures_is_not_read_as_a_photo(self):
+        """Pieces are for print in a picture on the page. A scan short for its ink stays as the ordinary reading has it."""
+        two = [(0, 0, 595, 842, paper()), (0, 0, 595, 842, paper())]
+        for words, tries in ((garbage(), 0), ((), 1)):
+            with self.subTest(words=words[:2]), mock.patch.object(reader, "_ocr_photo_pieces", return_value=(None, None)) as pieces:
+                doc = heocr.extract(make_pdf([PdfPage(lines=rows(list(words)), rasters=two, invisible=True)]), tesseract=FAKE)
+                self.assertIn("ocr_short_for_ink", doc.pages[0].flags)
+                self.assertEqual(pieces.call_count, tries)
+
     def test_ocr_asked_for_reads_the_scan_not_its_layer(self):
         doc, read_as = self.read(scan(ENGLISH), force_ocr=True)
         self.assertEqual((read_as, doc.pages[0].page_class), (["T5"], "T4"))

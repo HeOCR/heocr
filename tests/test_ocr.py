@@ -431,6 +431,14 @@ class OcrRouteTest(unittest.TestCase):
                 self.assertEqual([page.route for page in doc.pages], [route])
                 self.assertIn("1,484", doc.text)
 
+    def test_stray_digits_our_reading_lacks_are_not_missing_letters(self) -> None:
+        with mock.patch("heocr.pdf.reader.DAMAGED_AGREES", 0):  # as above
+            read = [*HEBREW[:-1], HEBREW[-1].rsplit(" ", 1)[0]]
+            doc = self.read_damaged_layer(read, number=" 3 7 5 4 2", ocr_recover_lines=False)
+            self.assertEqual([page.route for page in doc.pages], ["ocr"])
+            doc = self.read_damaged_layer(read[:-1], number=" 3 7 5 4 2", ocr_recover_lines=False)
+            self.assertEqual([page.route for page in doc.pages], ["text_layer"])
+
     def test_without_ocr_a_layer_with_damaged_words_is_reported(self) -> None:
         doc = heocr.extract(make_pdf([self.sandwich(DAMAGED)]), ocr=False)
         self.assertIn("ocr_layer_damaged_kept", doc.pages[0].flags)
