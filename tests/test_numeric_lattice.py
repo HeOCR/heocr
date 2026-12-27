@@ -195,10 +195,59 @@ class LatticeTest(unittest.TestCase):
         self.assertEqual(place([(0, 60), (65, 80), (85, 130)], [0, 1, 2], figures={1}), [0, 1, 2])
         self.assertEqual(place([(0, 60), (70, 130)], [0, 1], lines=["one", "two"]), [0, 1])
 
+    def test_a_row_at_the_edge_takes_the_line_its_words_came_from(self):
+        # A line of low and tall words: the row is fitted at the low ones, and the line's middle lies outside the table.
+        model = lattice.load(self.path, self.write(linear()))
+        for at_end in (False, True):
+            with self.subTest(at_end=at_end):
+                result = rows()
+                body = result.lines[:-2] if at_end else result.lines[2:]
+                y = body[-1].bbox[1] + 21 if at_end else body[0].bbox[1] - 30
+                tall = (y + 2, y + 34) if at_end else (y - 24, y + 8)
+                words = [word for x in range(25, 900, 184) for word in (
+                    OcrWord("שם", [x, y, x + 24, y + 10], 94), OcrWord("גבוה", [x + 60, tall[0], x + 100, tall[1]], 94))]
+                edge = OcrLine("שם גבוה", [25, min(y, tall[0]), 861, max(y + 10, tall[1])], words=words)
+                result.lines = [*body, edge] if at_end else [edge, *body]
+                table, _ = lattice.refine(result, numeric_sheet(), model, lambda: False)
+                self.assertEqual((len(table.rows), len(table.rows[0])), (19, 10))
+                self.assertCountEqual([id(word) for word in words],
+                                      [id(word) for cell in table.rows[-1 if at_end else 0] for piece in cell for word in piece.words])
+
     def test_abstain_on_sparse_or_stopped_reads(self):
         model = lattice.load(self.path, self.write(linear()))
         self.assertIsNone(lattice.refine(rows(2), numeric_sheet(), model, lambda: False))
         self.assertIsNone(lattice.refine(rows(), numeric_sheet(), model, lambda: True))
+
+    def test_a_sheet_outlives_figures_read_again(self):
+        from heocr.pdf import numeric_grid
+
+        pin = self.write(linear())
+        stream = BytesIO()
+        numeric_sheet().save(stream, "PNG", dpi=(300, 300))
+        for fits in (True, False):
+            engine = Mock(lang="heb", psm=3, version="invented", route=None, failures=0)
+            engine.recognize.side_effect = lambda *args, **kw: rows()
+            numbers = Mock(lang="eng", psm=6, version="invented", route=None, failures=0)
+            numbers.recognize.side_effect = lambda *args, **kw: rows()
+            pieces, again = numeric_grid.reconstruct, []
+
+            def reread(*args, **kw):
+                again.append(True)
+                return 1, 1
+
+            with (
+                self.subTest(fits=fits),
+                patch("heocr.pdf.reader.engine_for", return_value=engine),
+                patch("heocr.pdf.reader._ocr_number_engine", return_value=numbers),
+                patch("heocr.pdf.reader._reread_number_words", side_effect=reread),
+                patch.object(numeric_grid, "reconstruct", side_effect=lambda *a, **k: None if again else pieces(*a, **k)),
+                patch.object(lattice, "refine", side_effect=lattice.refine if fits else lambda *args: None),
+            ):
+                doc = heocr.extract(
+                    stream.getvalue(), ocr_numeric_lattice=self.path, ocr_numeric_lattice_sha256=pin, ocr_scan_tables=False,
+                    ocr_try_turns=False, ocr_photo_pieces=False, ocr_line_reader=False, check_numbers=False)
+                self.assertTrue(again)
+                self.assertEqual("ocr_numeric_grid" in doc.pages[0].flags, fits)
 
     def test_cli_and_routing_with_both_fallbacks(self):
         pin = self.write(linear())

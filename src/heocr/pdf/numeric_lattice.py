@@ -406,6 +406,11 @@ def _rows(numbers, tokens, h, scores):
     return np.array(rows), shift
 
 
+def _at_row(word, row, shift, h) -> bool:
+    token = _token(word)
+    return abs(token.y - float(shift(np.array([token.x]))[0]) - row) < 0.56 * h
+
+
 def _token(word):
     x, y, right, bottom = word.bbox
     return Token((x + right) * 0.5, (y + bottom) * 0.5, right - x, bottom - y, word.text)
@@ -499,6 +504,12 @@ def refine(result, gray, model, stop):
     ]
     if not lines:
         return None
+    # Two rows of a heading read as one line stand around its middle, not at it: a row at the table's edge that no kept
+    # line reaches takes the line its words came from.
+    for row, bare in ((rows[0], min(line.bbox[1] for line in lines) > rows[0]), (rows[-1], max(line.bbox[3] for line in lines) < rows[-1])):
+        if bare:
+            held = {id(line) for line in lines}
+            lines = [line for line in result.lines if id(line) in held or any(_at_row(word, row, shift, h) for word in line.words)]
     items = [(line, word) for line in lines for word in line.words]
     actual = [_token(word) for _, word in items]
     tx, ty = np.array([t[:2] for t in actual]).T

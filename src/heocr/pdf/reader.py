@@ -4944,9 +4944,8 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     if numbers is not None and numbers is not engine:
         _reread_number_words(numbers, gray, result, dpi, batch=doc._deadline is None)
         # A number check can join several OCR words. Rebuild pieces from the checked lines.
+        # The page is a sheet already: when a corrected figure upsets these pieces, the fitted table can still hold them.
         found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl, wordy=stacked is not None)
-        if not found:
-            return False
     from heocr.pdf import numeric_lattice
 
     settings = doc._ocr_settings or {}
@@ -4960,6 +4959,8 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         refined = numeric_lattice.refine(result, gray, lattice, lambda: time_up(doc))
         if time_up(doc):
             return False
+    if not refined and not found:
+        return False
     table, rtl = refined or found
     if stacked is not None and rtl != (stacked == "rtl"):
         table = replace(table, rows=[row[::-1] for row in table.rows], cell_boxes=[row[::-1] for row in table.cell_boxes])
