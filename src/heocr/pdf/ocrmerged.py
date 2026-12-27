@@ -36,6 +36,7 @@ RHYTHM = 5  # rows looked at above and below the two, for how evenly the page's 
 EVEN, UNEVEN = .3, .6  # the ink is this much alike one row on, at least, or else only farther on: then the two are halves of one row
 RIM = .3  # word heights above and below a row's body, for its ascenders and tails
 SAME_ROW = .6  # how like a row's own reading the words of the run have to be, to be that row
+DIFFERENT = 5  # a reading with fewer different letters, "בבבה" for example, is like any nonsense: it doesn't show that a row was read
 UNBROKEN = .98  # ink without a gap over this share of the run is a rule or a stroke of a pen, unless letters were read in it
 SAME_PLACE = .8  # a place that lies so far inside another is the same one: two lines can hold the same rows
 SURE = 60.0  # mean confidence of a row that takes the place of the nonsense
@@ -333,14 +334,12 @@ def _missing(pixels, paper, merged, readings, finished) -> list[int]:
         if wide >= READ * (right - left):
             continue
         row = "".join(word.text for word in readings[which] if merged.box[0] <= _center(word) <= merged.box[2])
-        if _letters(row) < MIN_LETTERS:
-            if not _unbroken(pixels, paper, merged, which):
-                missing.append(which)
+        if _letters(row) < MIN_LETTERS and _unbroken(pixels, paper, merged, which):
             continue
         run = " ".join(word.text for word in sorted(merged.run, key=lambda word: -_center(word)))
         there = [text for text, box in finished if _overlap(box[1], box[3], top, bottom) >= READ * (bottom - top)
                  and _overlap(box[0], box[2], left, right)]
-        if not any(_says(text, row) for text in (run, *there)):
+        if len({c for c in row if _letters(c)}) < DIFFERENT or not any(_says(text, row) for text in (run, *there)):
             missing.append(which)
     return missing
 

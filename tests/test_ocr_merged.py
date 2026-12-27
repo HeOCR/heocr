@@ -175,6 +175,11 @@ class MergedRowsTest(unittest.TestCase):
         self.assertLess(box[3] - box[1], 1.5 * PITCH)
         self.assertLess(box[1], 60 + 2 * PITCH + LEAN * 410)  # it is the upper row
 
+    def test_nonsense_that_is_like_nonsense_in_the_text_does_not_count_as_read(self):
+        done = self.separate(Engine("בב ב ה", "בב ב ה", confidence=30.0), tail="בב ב ה מילה מילה")
+        (box,) = done.unread
+        self.assertGreater(box[3] - box[1], 1.5 * PITCH)
+
     def test_a_smeared_row_without_gaps_is_reported_if_letters_are_read_in_it(self):
         self.rule_for_a_row(2)
         (box,) = self.separate(Engine("שלטון האב", "ויהי השלום לא", confidence=50.0)).unread
