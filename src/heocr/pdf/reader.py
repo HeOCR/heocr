@@ -1777,6 +1777,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
             "images": stats.images,
             "image_coverage": round(stats.image_coverage, 4),
             "paths": stats.paths,
+            "outlines": stats.outlines,
             "text_objects": stats.text_objects,
             "control_chars": text.controls,
             "width": round(width, 2),
