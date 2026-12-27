@@ -152,6 +152,34 @@ class PageClassTest(unittest.TestCase):
                 self.assertEqual([line.text for block in doc.blocks for line in block.lines], expected)
                 self.assertEqual(doc.pages[0].coverage["chars_read"], doc.pages[0].coverage["chars_total"])
 
+    def test_mirrored_layer_numbers_beside_other_signs_and_on_a_leaning_scan(self) -> None:
+        rows = [
+            ("המסלול ארוך", "כ-1375", "מטר"),
+            ("בשנים", "1946-1958", "נבנה הגשר"),
+            ("בעמוד", "27", "של הספר"),
+            ("הקו יצא", "ב-18.45", "מהתחנה"),
+            ("שולם", "(3260)", "בקופה"),
+            ("הטלפון", "03-5557134", "בבוקר"),
+        ]
+        expected = [" ".join(row) for row in rows]
+        for lean in (0.0, 0.02, -0.02):
+            with self.subTest(lean=lean):
+                lines = []
+                for row, words in enumerate(rows):
+                    right = 545
+                    for word in words:
+                        lines.append(TextLine(word, right, 780 - 18 * row, reflected=True, lean=lean))
+                        right -= 6 * len(word) + 3
+                page = PdfPage(lines=lines, invisible=True, images=FULL_PAGE, font_name="GlyphLessFont")
+                doc = heocr.extract(make_pdf([page]), ocr=False)
+                self.assertEqual([line.text for block in doc.blocks for line in block.lines], expected)
+
+    def test_a_visible_mirrored_number_is_left_as_drawn(self) -> None:
+        # Only a layer's font is invisible: what a reader of the page sees is what its places say.
+        page = PdfPage(lines=[TextLine("נתונים שנאספו בתחנה", 545, 780), TextLine("1375", 420, 780, reflected=True)])
+        doc = heocr.extract(make_pdf([page]), ocr=False, repairs=False)
+        self.assertIn("5731", doc.blocks[0].lines[0].text)
+
     def test_t5_image_only(self) -> None:
         doc, record = self.assertClass(PdfPage(images=FULL_PAGE), "T5")
         self.assertEqual(record.signals["image_coverage"], 1.0)
