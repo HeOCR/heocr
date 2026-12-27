@@ -75,7 +75,7 @@ from heocr.pdf.ocrforms import needs_form_probe, preserve_form_cell_lines
 from heocr.pdf.ocrmargins import attach_margin_numbers
 from heocr.pdf.ocrorder import order_across_disjoint_gaps
 from heocr.pdf.ocrpanels import TextPanels, headed_panels
-from heocr.pdf.ocrrows import (TableRows, lines_left, page_columns, place_column_lists, split_table_sidebar, table_rows, verse_columns,
+from heocr.pdf.ocrrows import (TableRows, page_columns, place_column_lists, split_table_sidebar, table_rows, verse_columns,
                                with_header_lines)
 from heocr.pdf.ocrfragments import join_camera_line_fragments, recover_narrow_lines, suppress_contained_fragments
 from heocr.pdf.ocrpixel import ink_rows, recover_pixel_lines, uncovered_lines, without_pale
@@ -4900,7 +4900,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     direction of a table that another reading of the page found, with several rows of print in one of its rows: the page
     holds a table then, whose names may be long, and its columns run the way they did there. ``inked`` is the page in its
     colours, to take stamps out of: their rings and strokes can hide figures, or make text look like a sheet."""
-    from heocr.pdf import numeric_grid, numeric_wraps
+    from heocr.pdf import numeric_grid, numeric_stacks, numeric_wraps
 
     dpi = round(scale * 72)
     stamps, under = [], (doc._ocr_settings or {}).get("under_stamps")
@@ -4965,48 +4965,54 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         table = replace(table, rows=[row[::-1] for row in table.rows], cell_boxes=[row[::-1] for row in table.cell_boxes])
         rtl = not rtl
     table = numeric_wraps.join(table) or table
-    tables = numeric_grid.two_lists(table) if stacked is None else [table]  # there one table takes the place of one
-    headers = None
-    if len(tables) == 1 and settings.get("numeric_headers", True):  # lists have no column names
+    held = {id(line) for line in table.lines}
+    loose = [line for line in result.lines if id(line) not in held]
+    lists = numeric_grid.two_lists(table) if stacked is None else [table]  # there one table takes the place of one
+    beside = len(lists) > 1
+    tables = lists if beside or stacked is not None else numeric_stacks.tables_below(table, loose)
+    named = [False] * len(tables)
+    if not beside and settings.get("numeric_headers", True):  # lists have no column names
         from heocr.pdf.numeric_headers import recover
 
-        held = {id(line) for line in table.lines}
-        headers = recover(table, gray, rtl, lambda: time_up(doc), [line for line in result.lines if id(line) not in held])
-        if time_up(doc):
-            return False
-        if headers is not None:
-            table = headers
-            tables = [table]
-    top = min(line.bbox[1] for line in table.lines)
-    other = lines_left(result.lines, table)
-    # Last, so that the words left out change no row, column or heading, and do not come back as text.
-    tables, dropped = zip(*(numeric_grid.without_thin_words(part, gray) for part in tables))
-    before = [line for line in other if line.bbox[1] < top]
-    after = [line for line in other if line.bbox[1] >= top]
-    read = _ocr_blocks(doc, index, engine, OcrResult(before), scale)
+        for k, part in enumerate(tables):
+            headers = recover(part, gray, rtl, lambda: time_up(doc), loose)
+            if time_up(doc):
+                return False
+            if headers is not None:
+                tables[k], named[k] = headers, True
+    other = numeric_stacks.lines_beside(result.lines, table, [table] if beside else tables)
+    start = min(line.bbox[1] for line in table.lines)
     from heocr.ocr.crnn import table_document
 
     table_doc = table_document(doc, engine)
-    blocks, chars = _ocr_row_tables(table_doc, index, engine, tables, scale, gray if table_doc is not doc else None)
-    for block, thin in zip(blocks, dropped):
+    read = 0
+    for k, table in enumerate(tables):
+        # A lower table can hold words of a line that starts in the title above it.
+        top = start if beside else table.bbox[1] if k else min(line.bbox[1] for line in table.lines)
+        # Last, so that the words left out change no row, column or heading, and do not come back as text.
+        table, thin = numeric_grid.without_thin_words(table, gray)
+        read += _ocr_blocks(doc, index, engine, OcrResult([line for line in other if line.bbox[1] < top]), scale)
+        other = [line for line in other if line.bbox[1] >= top]
+        (block,), chars = _ocr_row_tables(table_doc, index, engine, [table], scale, gray if table_doc is not doc else None)
+        read += chars
         block.direction = "rtl" if rtl else "ltr"
         block.flags.append("ocr_numeric_grid")
         if thin:
             block.ocr["thin_words_dropped"] = thin
-    doc.blocks.extend(blocks)
-    read += chars + _ocr_blocks(doc, index, engine, OcrResult(after), scale)
-    flags = flags + ["ocr_tables", "ocr_numeric_grid"] + ["ocr_two_lists"] * (len(tables) > 1)
+        if refined is not None:
+            block.flags.append("ocr_numeric_lattice")
+        if named[k]:
+            block.flags.append("ocr_numeric_headers")
+        doc.blocks.append(block)
+    read += _ocr_blocks(doc, index, engine, OcrResult(other), scale)
+    flags = flags + ["ocr_tables", "ocr_numeric_grid"] + ["ocr_two_lists" if beside else "ocr_tables_below"] * (len(tables) > 1)
     doc.options["ocr"]["numeric_grid"] = True
     doc.options["ocr"]["numeric_headers"] = settings.get("numeric_headers", True)
     if refined is not None:
         if "numeric_lattice" not in settings:
             doc.options["ocr"]["numeric_lattice_sha256"] = numeric_lattice.SHA256
-        for block in blocks:
-            block.flags.append("ocr_numeric_lattice")
         flags.append("ocr_numeric_lattice")
-    if headers is not None:
-        for block in blocks:
-            block.flags.append("ocr_numeric_headers")
+    if any(named):
         flags.append("ocr_numeric_headers")
     if page_class == "T4":
         flags.append("text_layer_ignored")
