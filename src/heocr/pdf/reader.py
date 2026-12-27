@@ -4366,6 +4366,12 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         read, pointed_probe = crnn.pointed_pieces(doc, image, pieces, read)
         if pointed_probe is not None:
             result = OcrResult([line for line, _ in read])
+    # A grey page of a scanned book is read this way too. A camera's own picture keeps what it has: its small ink is too soft.
+    # ``numbers`` is None for a photo by default; these marks have no first reading that a second one could spoil.
+    digits = numbers or (number_model_for(doc) if doc._ocr_numbers and doc.options.get("check_numbers", "suspect") else None)
+    if signals.get("image_format") != "jpeg" and pointed_probe is None and (raised := _raised_numbers(doc, gray, result.lines, digits, engine)):
+        flags = flags + ["ocr_note_marks_read"]
+        signals = {**signals, "ocr_note_marks_read": raised}
     first_block, first_unread = len(doc.blocks), len(doc.unread)
     progress.stage(doc, "order")  # minutes, on a newspaper page
     characters, has_tables, foot_moved = _pieces_to_blocks(doc, index, engine, read, pieces, scale, image.width, ruled, image=image)
@@ -4423,6 +4429,20 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                            "status": "partial" if short else "ocr"}, flags,
                           ink_unread=ink_short and round(outside, 2) >= PLAIN_REREAD_INK))
     return sure, turn
+
+
+def _raised_numbers(doc: Document, gray, lines, numbers, engine) -> int:
+    """Put the raised footnote numbers of a page's lines in their words (``heocr.ocr.note_marks``); how many."""
+    if (not doc._rtl or not doc.options.get("repairs", True) or getattr(numbers, "lang", "") != "eng" or numbers is engine
+            or (doc._ocr_settings or {}).get("capture_type") in ("phone", "iphone", "pixel")
+            or doc._handwriting or _line_model_reads(doc) or time_up(doc)):
+        return 0
+    from heocr.ocr import note_marks
+
+    try:
+        return note_marks.read(gray, lines, numbers, engine, stop=lambda: time_up(doc))
+    except OcrUnavailable:
+        return 0  # the lines are as they were
 
 
 def _move_crnn_numbers(blocks, move) -> None:
@@ -5780,18 +5800,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if split_crops:
             flags = flags + ["ocr_gutter_reread"]
             signals["ocr_gutter_reread"] = split_crops
-    if (doc._rtl and doc.options.get("repairs", True) and getattr(numbers, "lang", "") == "eng" and numbers is not engine
-            and settings.get("capture_type") not in ("phone", "iphone", "pixel")
-            and not (doc._photo or camera_jpeg or doc._handwriting or page_failed or historical or _line_model_reads(doc) or time_up(doc))):
-        from heocr.ocr import note_marks
-
-        try:
-            raised = note_marks.read(gray, untabled.lines, numbers, engine, stop=lambda: time_up(doc))
-        except OcrUnavailable:
-            raised = 0  # the lines are as they were
-        if raised:
-            flags = flags + ["ocr_note_marks_read"]
-            signals["ocr_note_marks_read"] = raised
+    if not (doc._photo or camera_jpeg or page_failed or historical) and (raised := _raised_numbers(doc, gray, untabled.lines, numbers, engine)):
+        flags = flags + ["ocr_note_marks_read"]
+        signals["ocr_note_marks_read"] = raised
     read = _ocr_blocks(doc, index, engine, untabled, scale, form_tables=form_tables, margin_page=margin_page,
                        line_records=line_records, places=places)
     with points.boxes(doc.blocks[first:]):

@@ -199,5 +199,89 @@ class NoteMarksTest(unittest.TestCase):
         self.assertEqual(note_marks._agreed(mark, [("59", 95.0), ("59", 97.0), ("99", 53.0)]), "59")
 
 
+class ClosedNumberTest(unittest.TestCase):
+    """"¹⁴)": a raised number with a closing bracket as high as the letters, as old Hebrew books set it."""
+
+    def line(self, over=(), first=FIRST, mark=("14", 366, 96), bracket=346, shade=30, words=(FIRST, SECOND)):
+        """The line, with ``over`` = (text, left, right) for what the page's recognizer made of the ink at the number."""
+        image, line = page(words)
+        draw = ImageDraw.Draw(image)
+        draw.text(mark[1:], mark[0], font=SMALL, fill=shade)
+        if bracket:
+            draw.text((bracket, 98), "(", font=LETTERS, fill=30)
+        for text, left, right in over:
+            line.words.append(OcrWord(text, [float(left), 96.0, float(right), 146.0], 60.0))
+        return image, line
+
+    def read(self, image, line, number="14", again="נפתח", sure=97.0):
+        count = note_marks.read(image, [line], Scripted(number, sure=sure), Scripted(again, lang="heb"))
+        return count, [w.text for w in line.words]
+
+    def test_the_bracket_is_seen_and_a_straight_letter_is_not_one(self):
+        for text, wanted in (("(", True), ("l", False), (")", False)):
+            image = Image.new("L", (80, 80), 236)
+            ImageDraw.Draw(image).text((30, 20), text, font=LETTERS, fill=30)
+            import numpy as np
+
+            from heocr.ocr.pieces import _components
+
+            (ink,) = _components(np.asarray(image) < 130)
+            self.assertIs(bool(note_marks._bracket(*ink)), wanted, text)
+
+    def test_signs_read_in_its_place_become_the_number_and_its_bracket(self):
+        for seen, wanted in (("*)", "14)"), ("י').", "14)."), ("33),", "14),")):
+            self.assertEqual(self.read(*self.line([(seen, 344, 394)])), (1, ["הגן", "נפתח", wanted]))
+
+    def test_it_is_put_in_where_the_page_passed_over_it(self):
+        self.assertEqual(self.read(*self.line()), (1, ["הגן", "נפתח", "14)"]))
+
+    def test_it_goes_after_the_word_whose_reading_holds_it(self):
+        image, line = self.line()
+        line.words[1] = OcrWord("נפתח״).", [344.0, 96.0, 400.0 + WIDTH, 140.0], 80.0)
+        self.assertEqual(self.read(image, line), (1, ["הגן", "נפתח", "14)."]))
+
+    def test_a_yod_that_was_the_number_goes_and_a_yod_of_the_word_stays(self):
+        for again, wanted in (("נפתח)", ["הגן", "נפתח", "14)"]), ("גל", ["הגן", "נפתחי)"])):
+            image, line = self.line()
+            line.words[1] = OcrWord("נפתחי)", [344.0, 96.0, 400.0 + WIDTH, 140.0], 80.0)
+            self.assertEqual(self.read(image, line, again=again)[1], wanted)
+
+    def test_a_bracket_read_with_the_next_word_leaves_it(self):
+        image, line = self.line(words=(FIRST, SECOND, (")ראה", 200, "HHH")))
+        line.words[2].bbox[2] = 360.0
+        self.assertEqual(self.read(image, line), (1, ["הגן", "נפתח", "14)", "ראה"]))
+
+    def test_thin_grey_digits_are_found_when_the_bracket_is_there(self):
+        for bracket, count in ((346, 1), (None, 0)):
+            self.assertEqual(self.read(*self.line(shade=165, bracket=bracket))[0], count)
+
+    def test_a_reading_that_is_not_sure_is_left(self):
+        self.assertEqual(self.read(*self.line(), sure=70.0)[0], 0)
+
+    def test_a_number_the_page_read_already_stays_as_it_is(self):
+        self.assertEqual(self.read(*self.line([("14)", 344, 394)])), (0, ["הגן", "נפתח", "14)"]))
+
+
+class PlaceTest(unittest.TestCase):
+    def test_a_sign_before_a_word_within_the_line_is_no_number(self):
+        image, line = page([(FIRST[0], 670, FIRST[2]), SECOND])
+        ImageDraw.Draw(image).text((400 + WIDTH + 3, 96), "14", font=SMALL, fill=30)
+        self.assertEqual(note_marks.read(image, [line], Scripted("14"), Scripted("נפתח", lang="heb")), 0)
+
+    def test_the_ink_of_another_column_is_no_number(self):
+        image, line = page([FIRST, SECOND])
+        draw = ImageDraw.Draw(image)
+        draw.text((285, 100), "H", font=LETTERS, fill=30)
+        draw.text((268, 96), "5", font=SMALL, fill=30)
+        self.assertEqual(note_marks.read(image, [line], Scripted("5"), Scripted("נפתח", lang="heb")), 0)
+
+    def test_the_stop_read_with_the_number_stays_behind_it(self):
+        image, line = page([FIRST, SECOND], [("14", 370, 96)])
+        ImageDraw.Draw(image).text((356, 100), ".", font=LETTERS, fill=30)
+        line.words.append(OcrWord("'\".", [354.0, 96.0, 398.0, 142.0], 50.0))
+        note_marks.read(image, [line], Scripted("14"), Scripted("נפתח", lang="heb"))
+        self.assertEqual([w.text for w in line.words], ["הגן", "נפתח14."])
+
+
 if __name__ == "__main__":
     unittest.main()
