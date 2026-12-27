@@ -20,6 +20,9 @@ ENGLISH = ("The box was not on the table, and they had to look for it in the gar
            "All that was left from the picnic was one plate, which their neighbour took with her.").split()
 
 
+HEBREW = "בבוקר יצאנו לדרך עם הילדים ועצרנו ליד הגשר הישן כדי לשתות מים ולנוח מעט לפני העלייה".split()
+
+
 def garbage(count=40, seed=1):
     pick = random.Random(seed)
     return ["".join(pick.choice("nmvwplrtDEJTYbyxiuo") for _ in range(pick.randint(3, 7))) for _ in range(count)]
@@ -93,11 +96,14 @@ class SamePictureTest(unittest.TestCase):
         self.assertEqual(set(doc.pages[0].flags) - set(bare.pages[0].flags), {"foreign_ocr_layer", "text_layer_ignored"})
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
-    def test_pointed_print_is_looked_for_behind_a_useless_layer_only(self):
-        for words, looks in (((), 1), (garbage(), 1), (ENGLISH, 0)):
+    def test_pointed_print_is_looked_for_on_a_hebrew_scan_whatever_lies_behind_it(self):
+        for words, looks in (((), 1), (garbage(), 1), (HEBREW, 1), (ENGLISH, 0)):
             with self.subTest(words=words[:2]), mock.patch("heocr.ocr.pointed_hint.preview_pdf", return_value=None) as preview:
                 heocr.extract(scan(words), tesseract=FAKE)
                 self.assertEqual(preview.call_count, looks)
+        with mock.patch("heocr.ocr.pointed_hint.preview_pdf", return_value=None) as preview:
+            heocr.extract(scan(HEBREW, invisible=False), tesseract=FAKE)  # text that shows is read as text
+        self.assertEqual(preview.call_count, 0)
 
     def test_a_scan_kept_as_several_pictures_is_not_read_as_a_photo(self):
         """Pieces are for print in a picture on the page. A scan short for its ink stays as the ordinary reading has it."""

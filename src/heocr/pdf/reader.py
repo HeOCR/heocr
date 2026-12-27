@@ -711,20 +711,25 @@ COMMON_WORDS_SHARE, COMMON_WORDS_LEAST = 0.02, 20  # under this share of a page'
 _LATIN_WORD = re.compile(r"[A-Za-z]{3,}")
 
 
-def _layer_of_another_script(page, textpage) -> bool:
-    """Whether the page is a scan whose hidden text is no language written in Latin letters."""
+def _scan_with_hidden_text(page, textpage) -> bool:
+    """Whether the page is a picture as large as the page with text behind it that does not show."""
     import pypdfium2.raw as raw
 
     first = next((obj for i in range(raw.FPDFText_CountChars(textpage))
                   if chr(raw.FPDFText_GetUnicode(textpage, i)).isalpha() and (obj := raw.FPDFText_GetTextObject(textpage, i))), None)
     if first is None or raw.FPDFTextObj_GetTextRenderMode(first) != raw.FPDF_TEXTRENDERMODE_INVISIBLE:
         return False
-    words = [word.lower() for word in _LATIN_WORD.findall(textpage.get_text_range())]
-    if len(words) < COMMON_WORDS_LEAST or sum(word in COMMON_LATIN_WORDS for word in words) >= COMMON_WORDS_SHARE * len(words):
-        return False
     width, height = page.get_size()
     boxes = (obj.get_bounds() for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=8))
     return any((x1 - x0) * (y1 - y0) >= PAGE_IMAGE * width * height for x0, y0, x1, y1 in boxes)
+
+
+def _layer_of_another_script(page, textpage) -> bool:
+    """Whether the page is a scan whose hidden text is no language written in Latin letters."""
+    words = [word.lower() for word in _LATIN_WORD.findall(textpage.get_text_range())]
+    if len(words) < COMMON_WORDS_LEAST or sum(word in COMMON_LATIN_WORDS for word in words) >= COMMON_WORDS_SHARE * len(words):
+        return False
+    return _scan_with_hidden_text(page, textpage)
 
 
 RTL_LANGUAGES = frozenset({"heb", "yid", "ara", "fas", "urd", "syr"})
@@ -1310,8 +1315,8 @@ def _read_pdf(body: bytes, doc: Document) -> None:
                     with closing(pdf[index]) as page:
                         if not doc.options.get("force_ocr"):
                             with closing(page.get_textpage()) as text:
-                                if text.count_chars() and not _layer_of_another_script(page, text):
-                                    return None
+                                if text.count_chars() and not (doc._rtl and _scan_with_hidden_text(page, text)):
+                                    return None  # a scan is the same picture whatever hidden text lies behind it
                         return pointed_hint.preview_pdf(page, pointed_hint.EDGE)
                 except (pdfium.PdfiumError, MemoryError) as exc:
                     raise OSError("PDF page could not be sampled") from exc
