@@ -1,8 +1,9 @@
 """A column of codes beside the row names of a number sheet, on invented tables. No OCR executable or weights."""
 import unittest
+from unittest.mock import patch
 
 from heocr.ocr.tesseract import OcrLine, OcrWord
-from heocr.pdf.numeric_codes import apart
+from heocr.pdf.numeric_codes import apart, divided
 from heocr.pdf.ocrrows import Piece, TableRows
 
 WIDE = 760
@@ -86,6 +87,25 @@ class CodesTest(unittest.TestCase):
             code.bbox = [code.bbox[0] + 12, code.bbox[1], code.bbox[2] + 12, code.bbox[3]]
         self.assertEqual([row[:2] for row in texts(apart(table))], [[code, name] for code, name, _ in rows])
 
+    def test_a_strip_that_leans_with_the_page(self):
+        # The page lies a little turned: down the sheet, the codes come to stand where the names began.
+        for lean in (0.016, -0.016):
+            for rtl in (False, True):
+                with self.subTest(lean=lean, rtl=rtl):
+                    many = [(f"{k + 11}-{k + 12}", NAMES[k % 8], 1200 + 11 * k) for k in range(0, 60, 2)]
+                    table = sheet(many, rtl=rtl, name_at=66)
+                    for w in [w for row in table.rows for cell in row for piece in cell for w in piece.words]:
+                        by = lean * (w.bbox[1] - 480)
+                        w.bbox = [w.bbox[0] + by, w.bbox[1], w.bbox[2] + by, w.bbox[3]]
+                    self.assertEqual([row[:2] for row in texts(apart(table))], [[code, name] for code, name, _ in many])
+
+    def test_a_strip_is_not_made_up_by_leaning(self):
+        table = sheet([(code, name, first) for code, name, first in records()], name_at=70)
+        for r, row in enumerate(table.rows):  # each name starts where its own code ends
+            x = max(w.bbox[2] for w in row[0][0].words[: len(CODES[r].split())]) + 4
+            row[0] = [Piece(row[0][0].line, words(CODES[r], 10, 40 + 30 * r) + words(NAMES[r], x, 40 + 30 * r))]
+        self.assertIs(apart(table), table)
+
     def test_letters_and_numbers_are_two_columns(self):
         table = sheet([("Code", "Goods", "")] + records(), code_at=60, name_at=120)
         for row, letter in zip(table.rows, ["Part", *"ABCDEFGH"]):
@@ -146,6 +166,44 @@ class CodesTest(unittest.TestCase):
         ):
             table = sheet(rows)
             self.assertIs(apart(table), table)
+
+
+class ReadingTest(unittest.TestCase):
+    """The text of cells that were taken to pieces for a column of codes."""
+
+    def parts(self, seen):
+        """``seen``: how the reader reads whole cells, by what they hold. The two parts of each cell that are given a text."""
+        from heocr.ocr import crnn
+        from heocr.pdf.reader import _SheetWords
+
+        def reader(doc, image, tables):
+            return {id(piece): (seen[piece.text], None, ()) for table in tables for row in table.rows for cell in row for piece in cell
+                    if piece.text in seen}
+
+        whole = sheet(records())
+        table = apart(whole)
+        cut = divided(whole, table)
+        with patch.object(crnn, "read_row_tables", side_effect=reader):
+            found = _SheetWords(None, None, [cut]).parts(table, cut)
+        return [[(piece.text if found[id(piece)][0] is None else found[id(piece)][0]) if id(piece) in found else None
+                 for cell in row[:2] for piece in cell] for row in table.rows]
+
+    def test_only_the_cells_with_a_code_were_divided(self):
+        whole = sheet([("", "Goods", 1100)] + records())
+        cut = divided(whole, apart(whole))
+        self.assertEqual(texts(cut), [[f"{code} {name}"] for code, name in zip(CODES, NAMES)])
+        self.assertIsNone(divided(whole, whole))
+
+    def test_a_cell_is_read_whole_and_its_words_shared_out(self):
+        out = self.parts({"11 Boats and rafts": "11 Boats and crafts", "12-13 Carts": "12-18 Carts"})
+        self.assertEqual(out, [["11", "Boats and crafts"], ["12-18", "Carts"], *map(list, zip(CODES[2:], NAMES[2:]))])
+
+    def test_a_reading_that_can_t_be_shared_out_is_left(self):
+        # A name in the code's place, a code in the name's, and nothing left for the code: these parts are read one by one.
+        out = self.parts({"12-13 Carts": "12-13,Carts", "17 Bells": "17Bells"})
+        self.assertEqual([out[1], out[4]], [[None, None]] * 2)
+        self.assertEqual(out[0], ["11", "Boats and rafts"])
+
 
 
 if __name__ == "__main__":
