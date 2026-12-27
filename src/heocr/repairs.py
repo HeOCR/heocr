@@ -42,7 +42,7 @@ SYMBOL_FONT_BULLET = Rule(
     reason="Symbol and Wingdings bullets are private-use codes with no meaning outside their font.",
     example=(" סעיף", "• סעיף"),
     formats=("pdf", "docx", "pptx"),
-    evidence="a private-use code at the start of a line, cell or list label, followed by a space or nothing",
+    evidence="a private-use code at the start of a line, cell or list label, followed by a space or nothing; in PPTX also a letter or mark set as a Wingdings or Webdings bullet",
 )
 
 DIRECTION_MARKS = Rule(
