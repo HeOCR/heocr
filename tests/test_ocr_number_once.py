@@ -54,6 +54,12 @@ class NumberOnceTest(unittest.TestCase):
         result = read([line(("7", 100, 120)), line(("47,316", 125, 200))], ("47,316", 100, 200))
         self.assertEqual([part.text for part in result.lines], ["7", "47,316"])
 
+    def test_numbers_of_neighbouring_columns_stay_two(self):
+        for left, together in ((149, True), (152, False), (200, False)):  # the text is 20 high
+            with self.subTest(left=left):
+                result = read([line(("64", 100, 140)), line(("052", left, left + 60))], ("64052", 100, left + 60))
+                self.assertEqual([part.text for part in result.lines], ["64052"] if together else ["64", "052"])
+
 
 if __name__ == "__main__":
     unittest.main()

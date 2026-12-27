@@ -2836,6 +2836,7 @@ def _label_sequence(lines, pending: dict[int, tuple[str, float]], model: str) ->
 PAGE_NUMBER_PASS = True  # one more reading of each OCR page by the number model, for the numbers heb cut or misread
 PAGE_NUMBER_DPI = 150  # the page pass reads at this resolution: eng's page segmentation finds more numbers there than at 300
 PAGE_NUMBER_MIN_OVERLAP = 0.5  # a token covers a word when it overlaps this share of the lower one's height
+PAGE_NUMBER_PART_GAP = 0.5  # in text heights: parts of one number have at most a comma's place between them
 
 
 # A cut label's deeper reading that the sequence guard turned down on the word's crop, and that the page
@@ -2883,7 +2884,8 @@ def _labels_agreed(lines, pending: dict, model: str) -> int:
 def _one_line_each(covers, tokens, overlap) -> dict[int, tuple[OcrLine, list[OcrWord]]]:
     """For each number of the page pass that lies over pieces of more than one line: the one line that may take it, and the
     pieces it stands for. Pieces side by side that hold no more digits than the number are its parts, and the line with the
-    most other words takes them all; otherwise the line it covers best takes it for its own pieces alone."""
+    most other words takes them all; otherwise the line it covers best takes it for its own pieces alone. Pieces side by side
+    with more than ``PAGE_NUMBER_PART_GAP`` between them are not taken for one number: each line keeps to its own."""
     def digits(words) -> int:
         return sum(ch.isdigit() for w in words for ch in w.text)
 
@@ -2894,6 +2896,9 @@ def _one_line_each(covers, tokens, overlap) -> dict[int, tuple[OcrLine, list[Ocr
             continue
         pieces = sorted((w for _, words in held for w in words), key=lambda w: w.bbox[0])
         apart = all((a.bbox[0] + a.bbox[2]) / 2 < b.bbox[0] and a.bbox[2] < (b.bbox[0] + b.bbox[2]) / 2 for a, b in zip(pieces, pieces[1:]))
+        if apart and any(b.bbox[0] - a.bbox[2] > PAGE_NUMBER_PART_GAP * min(a.bbox[3] - a.bbox[1], b.bbox[3] - b.bbox[1])
+                         for a, b in zip(pieces, pieces[1:])):
+            continue  # numbers of neighbouring columns, or of a list
         if apart and digits(pieces) <= digits([token]):
             parts[key] = (max(held, key=lambda h: (len(h[0].words) - len(h[1]), digits(h[1])))[0], pieces)
         else:
