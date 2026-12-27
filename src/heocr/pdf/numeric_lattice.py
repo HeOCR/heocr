@@ -406,6 +406,11 @@ def _rows(numbers, tokens, h, scores):
     return np.array(rows), shift
 
 
+def _at_row(word, row, shift, h) -> bool:
+    token = _token(word)
+    return abs(token.y - float(shift(np.array([token.x]))[0]) - row) < 0.56 * h
+
+
 def _token(word):
     x, y, right, bottom = word.bbox
     return Token((x + right) * 0.5, (y + bottom) * 0.5, right - x, bottom - y, word.text)
@@ -438,8 +443,9 @@ def _whole_phrases(items, tokens, row, col, figure, h):
     return col
 
 
-def refine(result, gray, model, stop):
-    """Return a fitted table or abstain. The caller retains the existing numeric grid on abstention."""
+def refine(result, gray, model, stop, widened: list | None = None):
+    """Return a fitted table or abstain. The caller retains the existing numeric grid on abstention. ``widened`` takes the
+    edge rows that brought a line of their own, without which the sheet would have been refused."""
     width, height = gray.size
     if stop():
         return None
@@ -499,6 +505,15 @@ def refine(result, gray, model, stop):
     ]
     if not lines:
         return None
+    # Two rows of a heading read as one line stand around its middle, not at it: a row at the table's edge that no kept
+    # line reaches takes the line its words came from. Without it the last check below refuses the table.
+    top, bottom = min(w.bbox[1] for line in lines for w in line.words), max(w.bbox[3] for line in lines for w in line.words)
+    for row, bare in ((rows[0], top > rows[0]), (rows[-1], bottom < rows[-1])):
+        if bare:
+            held = {id(line) for line in lines}
+            lines = [line for line in result.lines if id(line) in held or any(_at_row(word, row, shift, h) for word in line.words)]
+            if widened is not None and len(lines) > len(held):
+                widened.append(float(row))
     items = [(line, word) for line in lines for word in line.words]
     actual = [_token(word) for _, word in items]
     tx, ty = np.array([t[:2] for t in actual]).T
