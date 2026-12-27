@@ -2880,6 +2880,27 @@ def _labels_agreed(lines, pending: dict, model: str) -> int:
     return replaced
 
 
+def _one_line_each(covers, tokens, overlap) -> dict[int, tuple[OcrLine, list[OcrWord]]]:
+    """For each number of the page pass that lies over pieces of more than one line: the one line that may take it, and the
+    pieces it stands for. Pieces side by side that hold no more digits than the number are its parts, and the line with the
+    most other words takes them all; otherwise the line it covers best takes it for its own pieces alone."""
+    def digits(words) -> int:
+        return sum(ch.isdigit() for w in words for ch in w.text)
+
+    parts = {}
+    for key, token in tokens.items():
+        held = [(line, cover[key]) for line, cover in covers if key in cover]
+        if len(held) < 2:
+            continue
+        pieces = sorted((w for _, words in held for w in words), key=lambda w: w.bbox[0])
+        apart = all((a.bbox[0] + a.bbox[2]) / 2 < b.bbox[0] and a.bbox[2] < (b.bbox[0] + b.bbox[2]) / 2 for a, b in zip(pieces, pieces[1:]))
+        if apart and digits(pieces) <= digits([token]):
+            parts[key] = (max(held, key=lambda h: (len(h[0].words) - len(h[1]), digits(h[1])))[0], pieces)
+        else:
+            parts[key] = max(held, key=lambda h: sum(overlap(w, token) for w in h[1]))
+    return parts
+
+
 def _page_number_pass(numbers, image, result, dpi: int) -> tuple[tuple[int, int], tuple[OcrResult, tuple[int, int]]]:
     """The whole page read once more by the number model (``--psm 3`` at ``PAGE_NUMBER_DPI``), for the
     numbers no crop restored: heb cuts a label at a line's start to its last level ("1." of "2.3.1.")
@@ -2892,7 +2913,8 @@ def _page_number_pass(numbers, image, result, dpi: int) -> tuple[tuple[int, int]
     digits only when it is surer than heb's words. A
     deeper label at a line's start replaces heb's label when it ends with heb's levels, at any
     confidence, and only through the sequence guard (``_label_sequence``). Each replacement is logged
-    with ``page_pass: true``. Returns the number counts, plus the English reading and its raster size."""
+    with ``page_pass: true``. A number heb cut into two lines side by side is put back together in one of them
+    (``_one_line_each``). Returns the number counts, plus the English reading and its raster size."""
     from PIL import Image
 
     factor = PAGE_NUMBER_DPI / dpi
@@ -2911,12 +2933,10 @@ def _page_number_pass(numbers, image, result, dpi: int) -> tuple[tuple[int, int]
 
     found = replaced = 0
     pending: dict[int, tuple[str, float]] = {}
+    covers = []
+    by_id = {}
     for line in result.lines:
-        if not line.words:
-            continue
-        start = max(line.words, key=lambda w: w.bbox[2])
         cover: dict[int, list] = {}
-        by_id = {}
         for w in line.words:
             if not (_segment_piece(w.text) and any(ch.isdigit() for ch in w.text)):
                 continue
@@ -2924,6 +2944,12 @@ def _page_number_pass(numbers, image, result, dpi: int) -> tuple[tuple[int, int]
             if best is not None and overlap(w, best) > 0:
                 cover.setdefault(id(best), []).append(w)
                 by_id[id(best)] = best
+        covers.append((line, cover))
+    parts = _one_line_each(covers, by_id, overlap)
+    for line, cover in covers:
+        if not line.words:
+            continue
+        start = max(line.words, key=lambda w: w.bbox[2])
         changes = []
         for key, covered in cover.items():
             t = by_id[key]
@@ -2940,6 +2966,10 @@ def _page_number_pass(numbers, image, result, dpi: int) -> tuple[tuple[int, int]
                     else:
                         changes.append((t, reading, covered))
                 continue
+            if key in parts:
+                if parts[key][0] is not line:
+                    continue  # one number is given to one line
+                covered = parts[key][1]
             if not _SEGMENT_TOKEN.match(text) or t.confidence < NUMBER_SEGMENT_MIN_CONFIDENCE:
                 continue
             digits = "".join(ch for ch in text if ch.isdigit())
@@ -2956,18 +2986,25 @@ def _page_number_pass(numbers, image, result, dpi: int) -> tuple[tuple[int, int]
             if [w.text for w in covered] != [text]:
                 changes.append((t, text, covered))
         for t, text, covered in changes:
-            at = next((i for i, w in enumerate(line.words) if w is covered[0]), None)
+            at = next((i for i, w in enumerate(line.words) if any(w is c for c in covered)), None)
             if at is None:
                 continue
             line.number_readings.append({"first": " ".join(w.text for w in covered), "second": text,
                                          "first_confidence": min(w.confidence for w in covered), "second_confidence": t.confidence,
                                          "model": numbers.lang, "wider": False, "page_pass": True})
+            for other, _ in covers:
+                if other is not line and any(w is c for w in other.words for c in covered):
+                    other.words[:] = [w for w in other.words if not any(w is c for c in covered)]
+                    other.text = " ".join(w.text for w in other.words)
+                    line.bbox = [*map(min, line.bbox[:2], t.bbox[:2]), *map(max, line.bbox[2:], t.bbox[2:])]
             line.words[:] = [w for w in line.words if not any(w is c for c in covered)]
             line.words.insert(at, type(covered[0])(text, list(t.bbox), t.confidence, marks_shown=any(w.marks_shown for w in covered)))
             line.numbers_replaced += 1
             replaced += 1
         if changes:
             line.text = " ".join(w.text for w in line.words)
+    emptied = {id(line) for line, cover in covers if cover and not line.words}
+    result.lines[:] = [line for line in result.lines if id(line) not in emptied]
     if pending and LABEL_AGREEMENT:
         replaced += _labels_agreed(result.lines, pending, numbers.lang)
     if pending:

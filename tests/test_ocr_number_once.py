@@ -1,0 +1,59 @@
+"""A printed number that Tesseract cut into two lines side by side comes back once."""
+
+import unittest
+from types import SimpleNamespace
+
+from PIL import Image
+
+from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
+from heocr.pdf.reader import _page_number_pass
+
+
+def line(*words, confidence=80):
+    """(text, left, right) or (text, left, right, top)."""
+    made = [OcrWord(w[0], [w[1], w[3] if len(w) > 3 else 50, w[2], (w[3] if len(w) > 3 else 50) + 20], confidence) for w in words]
+    box = [min(w.bbox[0] for w in made), min(w.bbox[1] for w in made), max(w.bbox[2] for w in made), max(w.bbox[3] for w in made)]
+    return OcrLine(" ".join(w.text for w in made), box, [w.confidence for w in made], words=made)
+
+
+def read(lines, *tokens, confidence=95):
+    english = OcrResult([line(*tokens, confidence=confidence)])
+    result = OcrResult(lines)
+    _page_number_pass(SimpleNamespace(lang="eng", recognize=lambda image, dpi, psm: english), Image.new("L", (600, 300), 255), result, 150)
+    return result
+
+
+class NumberOnceTest(unittest.TestCase):
+    def test_a_number_cut_into_two_lines_comes_back_once(self):
+        result = read([line((",093", 145, 200)), line(("28", 100, 140)), line(("589", 100, 140, 100))], ("28,093", 100, 200))
+        self.assertEqual([part.text for part in result.lines], ["28,093", "589"])
+        self.assertEqual(result.lines[0].bbox, [100, 50, 200, 70])
+        self.assertEqual(result.lines[0].words[0].bbox, [100, 50, 200, 70])
+        self.assertEqual(result.lines[0].number_readings[0]["first"], "28 ,093")
+
+    def test_the_line_with_other_words_keeps_it(self):
+        result = read([line(("28", 100, 140)), line(("סכום", 300, 360), (",093", 145, 200))], ("28,093", 100, 200))
+        self.assertEqual([part.text for part in result.lines], ["סכום 28,093"])
+        result = read([line(("סך", 20, 60), ("28", 100, 140)), line((",093", 145, 200), ("שקל", 220, 260), ("חדש", 270, 300))], ("28,093", 100, 200))
+        self.assertEqual([part.text for part in result.lines], ["סך", "28,093 שקל חדש"])
+
+    def test_a_number_read_whole_in_one_line_is_not_given_to_another(self):
+        result = read([line(("28", 100, 140)), line(("28,093", 100, 200))], ("28,093", 100, 200))
+        self.assertEqual([part.text for part in result.lines], ["28", "28,093"])
+
+    def test_numbers_of_two_rows_stay_two(self):
+        rows = [line(("28,093", 100, 200, 40)), line(("18,514", 100, 200, 62))]
+        self.assertEqual([part.text for part in read(rows, ("28,093", 100, 200, 41)).lines], ["28,093", "18,514"])
+        self.assertEqual([part.text for part in read(rows, ("28,093", 100, 200, 40), ("18,514", 100, 200, 62)).lines], ["28,093", "18,514"])
+
+    def test_an_unsure_reading_leaves_the_pieces(self):
+        result = read([line((",093", 145, 200)), line(("28", 100, 140))], ("28,093", 100, 200), confidence=20)
+        self.assertEqual([part.text for part in result.lines], [",093", "28"])
+
+    def test_neighbours_that_are_not_its_parts_stay(self):
+        result = read([line(("7", 100, 120)), line(("28,093", 125, 200))], ("28,093", 100, 200))
+        self.assertEqual([part.text for part in result.lines], ["7", "28,093"])
+
+
+if __name__ == "__main__":
+    unittest.main()
