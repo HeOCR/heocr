@@ -22,6 +22,7 @@ line break where the page has one. So two lines are joined only when all of thes
   paragraph may start further in, and the lines of a list item further in than its marker;
 - they are of one size, and the second does not start a list item;
 - together the joined lines read as running text: they have a mark inside a line, and a sentence that ends (``_reads_on``).
+  A list item of a PDF's text layer, and lines that cannot end where they do, need no such marks (``_belongs``).
 
 At the end of a column or a page, a paragraph goes on in the next one only when, besides this, its last line
 does not end a sentence and the next line is running text too, not a page's running head.
@@ -93,6 +94,11 @@ _NUMBERED = re.compile(r"\s*\(?\d{1,2}[:./]\d|\s*\d{1,3}[-\u2013. ]")  # a time,
 _NUMBER_END = re.compile(rf"\d[\d.,%]*[{_MARKS}]*\Z")
 
 
+# Words that a sentence, a heading or an entry does not end with.
+_OPEN_WORDS = frozenset("""של את על עם או אל בין כי אשר לפי אם גם רק עד מן אך אבל כדי לשם בגין לצורך באמצעות במסגרת לרבות בדבר ללא בעל בעלי
+בעלת כולל וכן וגם ואת ועל ושל שלא לבין עבור אצל כאשר מתוך בתוך תוך לגבי the of and in to a for with by or""".split())
+
+
 @dataclass
 class _Line:
     text: str
@@ -102,6 +108,7 @@ class _Line:
     bottom: float
     block: int
     page: int | None
+    typed: bool = False  # from a PDF's text layer: its letters and boxes are exact
     rows: bool = False  # in a block flagged ``ocr_rows``: rows of cells, kept one to a line
     run: int = -1  # the column run it belongs to (``_runs``)
     # Set by ``_measure``:
@@ -155,7 +162,8 @@ def _page_lines(blocks: list["Block"], index: dict[int, int], turn) -> list[_Lin
         for line, text in zip(block.lines, block.text.split("\n")):
             x0, y0, x1, y1 = line.bbox if turn is None else _turned(line.bbox, *turn)
             start, end = (-x1, -x0) if rtl else (x0, x1)
-            out.append(_Line(text, start, end, y0, y1, index[id(block)], block.page, rows="ocr_rows" in block.flags))
+            out.append(_Line(text, start, end, y0, y1, index[id(block)], block.page, typed=block.source == "text_layer",
+                             rows="ocr_rows" in block.flags))
     _straighten(out)
     return out
 
@@ -335,10 +343,11 @@ def _start_alike(lines: list[_Line], i: int) -> bool:
 def _runs_on(lines: list[_Line], i: int) -> bool:
     """Whether line ``i`` and the next one are lines of one paragraph, in one column."""
     a, b = lines[i], lines[i + 1]
-    if not a.prose or b.rows or _MARKER.match(b.text) and not _wrapped(lines, i) or _row(b.text) or _LEADER.search(b.text):
+    figures = _row(b.text)
+    if not a.prose or b.rows or _MARKER.match(b.text) and not _wrapped(lines, i) or _LEADER.search(b.text):
         return False
-    if not b.plain:
-        return False
+    if figures and not (a.typed and a.solid and not _finished(a.text)) or not b.plain and not figures:
+        return False  # a line of running text may hold three dates or section numbers; then the line above it is open
     if _FIELD.match(a.text) and _FIELD.match(b.text) or _NUMBER_END.search(a.text) and _NUMBER_END.search(b.text):
         return False  # two rows of a form; two entries of a table of contents or a price list
     if _finished(a.text) and not b.prose and (not _finished(b.text) or b.text.rstrip(_MARKS + " ").endswith(":")):
@@ -439,8 +448,11 @@ def _relations(lines: list[_Line], columns: dict[int, set[int]] | None = None) -
         j = i
         while j < len(out) and out[j] == "join":
             j += 1
-        if j > i and not _reads_on(lines[i:j + 1]):
-            out[i:j] = ["keep"] * (j - i)
+        for first, last in _parts(lines, i, j) if j > i and not _reads_on(lines[i:j + 1]) else ():
+            if not _belongs(lines[first:last + 1]):
+                out[first:last] = ["keep"] * (last - first)
+            if last < j:
+                out[last] = "keep"
         i = j + 1
     listed = bool(lines) and bool(_MARKER.match(lines[0].text))  # the line before is in a list
     for i, (a, b) in enumerate(zip(lines, lines[1:])):
@@ -458,6 +470,29 @@ def _relations(lines: list[_Line], columns: dict[int, set[int]] | None = None) -
             out[i] = "break"
         listed = marker
     return out
+
+
+def _unfinished(a: _Line, b: _Line) -> bool:
+    """Whether the words of ``a`` cannot end there: it stops at a comma or at a word that needs the next one ("של", "or"),
+    or ``b`` closes a bracket that ``a`` opened."""
+    text = a.text.rstrip(_MARKS + " ")
+    if text.endswith(",") or a.text.count("(") > a.text.count(")") and b.text.count(")") > b.text.count("("):
+        return True
+    words = text.split()
+    return bool(words) and _TOKEN_EDGE.sub("", words[-1]).lower() in _OPEN_WORDS and words[-1][-1:].isalpha()
+
+
+def _parts(lines: list[_Line], i: int, j: int) -> list[tuple[int, int]]:
+    """Lines ``i`` to ``j``, parted after each one that ends a sentence or a lead-in (":"): what stands under such a line may
+    be a new paragraph, or the first of some entries that have no marker. A colon in an open bracket ("(להלן:") leads into nothing."""
+    ends = [k for k in range(i, j) if _finished(lines[k].text) and not lines[k].text.count("(") > lines[k].text.count(")")]
+    return list(zip([i, *(k + 1 for k in ends)], [*ends, j]))
+
+
+def _belongs(lines: list[_Line]) -> bool:
+    """Whether joined lines of a PDF's text layer are one paragraph though no mark in them says so (``_reads_on``): the first
+    one starts a list item, or each of them is left unfinished (``_unfinished``). Many items and short paragraphs hold no stop."""
+    return all(line.typed for line in lines) and bool(_MARKER.match(lines[0].text) or all(map(_unfinished, lines, lines[1:])))
 
 
 def _reads_on(lines: list[_Line]) -> bool:
