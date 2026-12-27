@@ -38,6 +38,7 @@ OWN = 0.8  # a row's own gap, where a long cell covers the common one, is at lea
 FILLED = 0.6  # a column is one when at least this share of the rows has words in it
 MARKED = 0.6  # a list whose lines are numbered or lettered, at least this share of them, is no table
 FLUSH, TEXT_GAP = 0.6, 2.5  # rows that all end this near the column's edge, with gaps mostly narrower than this, are running text
+WHOLE = 0.8  # the parts of a line that was cut in two hold at least this share of its letters and digits
 JOINS = "/,-"  # a number goes on after these: no cell ends there
 _LETTER = re.compile(r"[^\w]*(?:[א-ת]{1,2}|[a-z])[^\w]*|[^\w]+")
 _NUMBER = re.compile(r"[^\w]*(\d{1,3})[^\w]*")
@@ -129,11 +130,15 @@ def _run(rows, start: int, height: float):
 def _further_strips(run, strip, height: float) -> list[tuple[float, float]]:
     """The other strips all rows leave free, for lists of more than two columns."""
     found = []
-    for gap in run[0].gaps:
+    # A heading may leave no white where the rows under it do: the row with the most wide gaps is asked too.
+    fullest = max(run, key=lambda row: sum(_width(gap) > WIDE * height for gap in row.gaps))
+    for start, gap in [(row, gap) for row in dict.fromkeys((run[0], fullest)) for gap in row.gaps]:
         if _width(gap) <= NARROW * height or gap[0] < strip[1] and gap[1] > strip[0]:
             continue
         common, others = gap, []
-        for row in run[1:]:
+        for row in run:
+            if row is start:
+                continue
             if narrower := _shared(common, row, NARROW, height):
                 common = narrower
             else:
@@ -373,6 +378,19 @@ def cells_from_text(blocks, first: int, table: TableRows, scale: float) -> dict[
                 return None
             given[id(line)] = [(r, c, share) for (r, c, _), share in zip(inside, _shares(line.text, [piece.text for _, _, piece in inside]))]
             missing -= {id(piece) for _, _, piece in inside}
+    # A later step may cut one line of the list into two, e.g. a heading over two parts of a cell: each part then sits
+    # wholly inside the piece it came from, instead of the piece's middle sitting inside one line.
+    for r, c, piece in places:
+        if id(piece) not in missing:
+            continue
+        px0, py0, px1, py1 = piece.bbox
+        parts = [line for block in blocks[first:] for line in (block.lines or () if block.kind == "text" else ()) if id(line) not in given]
+        parts = [line for line in parts if px0 <= (line.bbox[0] + line.bbox[2]) / 2 * scale <= px1
+                 and py0 <= (line.bbox[1] + line.bbox[3]) / 2 * scale <= py1]
+        if parts and len(_letters("".join(line.text for line in parts))) >= WHOLE * len(_letters(piece.text)):
+            for line in parts:
+                given[id(line)] = [(r, c, line.text)]
+            missing.discard(id(piece))
     return given if given and not missing else None
 
 
@@ -384,8 +402,8 @@ def put_list(blocks, first: int, table: TableRows, given: dict[int, list[tuple[i
     if len(held) != len(given) or held[-1] - held[0] != len(held) - 1:
         return False
     cells = [(r, c) for n in held for r, c, _ in given[id(order[n][2])]]
-    if cells != sorted(cells):
-        return False  # read one column after the other: rows would change the page's order
+    if any(r < max(row for row, _ in cells[:n + 1]) - 1 for n, (r, _) in enumerate(cells)):
+        return False  # read one column after the other: rows would change the page's order. Two rows may be mixed up
     (start, first_line, _), (end, last_line, _) = order[held[0]], order[held[-1]]
     own = blocks[start:end + 1]
     if any(block.kind != "text" or block.text != "\n".join(line.text for line in block.lines) for block in own):

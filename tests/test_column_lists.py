@@ -95,6 +95,12 @@ class FindTests(unittest.TestCase):
             with self.subTest(heading=heading.words[1].bbox):  # evenly spaced words are no row, wide or not
                 self.assertEqual(len(self.page([*self.pairs(*self.PAIRS), heading])[0].rows), 4)
 
+    def test_a_heading_without_the_gap_does_not_hide_a_column(self):
+        body = [("חלקה א", "14", "305"), ("חלקה ב", "27", "118"), ("חלקה ג", "35", "240"), ("חלקה ד", "48", "912")]
+        lines = [row(400, (RIGHT, "שם החלקה בגינה"), (700, "שטח")), *(row(430 + 30 * k, (960, a), (830, b), (700, c)) for k, (a, b, c) in enumerate(body))]
+        table, = self.page(lines)
+        self.assertEqual(rows(table)[1:], [list(r) for r in body])
+
     def test_a_space_inside_some_cells_is_no_column(self):
         lines = [row(400 + 30 * k, (RIGHT, "חלקה"), *more, (700, "דרך")) for k, more in enumerate([[(890, "מקודם")], [], [(890, "אחרת")], []])]
         self.assertEqual([len(table.rows[0]) for table in self.page(lines)], [2])
@@ -215,6 +221,31 @@ class PlaceTests(unittest.TestCase):
         blocks = [block(lines)]
         self.assertTrue(self.put(blocks, lines))
         self.assertEqual(cells(blocks[0]), [list(pair) for pair in PLANS])
+
+    def test_two_rows_that_the_reading_order_mixed_up_stay_a_list(self):
+        lines = [row(400 + 30 * k, (x, pair[c])) for k, pair in enumerate(PLANS) for c, x in enumerate((RIGHT, 850))]
+        lines[1], lines[2] = lines[2], lines[1]  # the second row begins before the first one ends
+        blocks = [block(lines)]
+        self.assertTrue(self.put(blocks, lines))
+        self.assertEqual(cells(blocks[0]), [list(pair) for pair in PLANS])
+
+    def test_a_cell_whose_line_was_cut_in_two_is_still_found(self):
+        def cut(line, *texts):
+            x0, y0, x1, y1 = line.bbox
+            third = (x1 - x0) / 3
+            return [Line(texts[0], [x1 - third, y0, x1, y1]), Line(texts[1], [x0, y0, x0 + third, y1])]
+
+        pairs = [("גינה קטנה", "12"), *PLANS]
+        lines = [row(400 + 30 * k, (x, pair[c])) for k, pair in enumerate(pairs) for c, x in enumerate((RIGHT, 780))]
+        for parts, placed in ((("גינה", "קטנה"), True), (("ג", "ק"), False)):  # the second has lost most of the cell
+            with self.subTest(parts=parts):
+                made = block(lines)
+                made.lines[:1] = cut(made.lines[0], *parts)
+                made.text = "\n".join(line.text for line in made.lines)
+                blocks = [made]
+                self.assertEqual(self.put(blocks, lines), placed)
+                if placed:
+                    self.assertEqual(cells(blocks[0]), [list(pair) for pair in pairs])
 
     def test_a_list_on_a_page_whose_foot_is_read_last(self):
         def part(lines):

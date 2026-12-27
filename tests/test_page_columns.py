@@ -1,5 +1,6 @@
 """Two columns of text on a scanned page are found and read one at a time: drawn pages and a scripted engine, invented text only."""
 
+from dataclasses import replace
 from io import BytesIO
 import random
 import unittest
@@ -11,7 +12,7 @@ from PIL import Image, ImageDraw
 
 from heocr.contract import Page
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
-from heocr.pdf import page_columns, reader
+from heocr.pdf import ocrrows, page_columns, reader
 
 SIZE = 1000, 1400
 LEFT, RIGHT = (60, 480), (520, 940)
@@ -226,6 +227,30 @@ class ReadTest(unittest.TestCase):
                 sheets.clear()
                 self.assertIn("ocr_columns_apart", self.read(image).pages[0].flags)
                 self.assertEqual(sheets, expected)
+
+    def test_a_second_short_list_is_still_looked_for_below_the_first(self):
+        """A column can hold two short lists apart: the search for the second goes on in what the first one left."""
+        first = ROWS[5:8]
+        table = ocrrows.TableRows([[[ocrrows.Piece(None, None)]]], lines=[])  # stands for a table found elsewhere
+        looked = []
+
+        def fake_table_rows(lines, *_, **__):
+            held = [line for line in lines if line.bbox[1] in first]
+            if not held:
+                return []
+            table.lines = held
+            return [replace(table, rows=[[[ocrrows.Piece(line, line.words)] for line in held]])]
+
+        real = reader.lists_in_columns
+
+        def look(lines, width, one=False):
+            looked.append({line.bbox[1] for line in lines})
+            return real(lines, width, one)
+
+        with (patch.object(reader, "table_rows", side_effect=fake_table_rows), patch.object(reader, "lists_in_columns", side_effect=look)):
+            self.read(sheet(head=False), short_list=ROWS[12:18])
+        self.assertTrue(looked, "the short-list search was skipped once a table was found")
+        self.assertFalse(looked[0] & set(first), "the rows already given to a table were looked at again")
 
     def test_short_lists_are_no_reason_to_read_a_column_again(self):
         with patch.object(reader, "_reads_photos", return_value=True), patch.object(reader, "columns_apart", return_value=True) as looked:

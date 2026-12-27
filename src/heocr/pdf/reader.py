@@ -5649,10 +5649,13 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     small_lists = []
     if text_columns:
         flags = flags + ["ocr_columns_no_table"]
-    if (text_columns or (doc._reading_columns and not (unruled or grids or rectified))) and doc._rtl and not (
-            doc._photo or camera_jpeg or page_failed):
-        with places.lines(result.lines):
-            small_lists = lists_in_columns(result.lines, page_image.width, bool(doc._reading_columns))
+    if (text_columns or doc._reading_columns) and doc._rtl and not (doc._photo or camera_jpeg or page_failed):
+        # A column being read on its own may hold a second short list below or beside one already found: the search
+        # goes on in what that table left. Elsewhere on the page a table there means the page isn't columns of text.
+        remaining = result.lines if text_columns else [line for line in result.lines if id(line) not in taken]
+        if remaining:
+            with places.lines(remaining):
+                small_lists = lists_in_columns(remaining, page_image.width, bool(doc._reading_columns))
     if (page is None and settings.get("phone_geometry") and historical is None
             and not (page_failed or unruled or grids or rectified or time_up(doc))):
         from heocr.ocr.phone_geometry import read_lines as read_phone_lines
