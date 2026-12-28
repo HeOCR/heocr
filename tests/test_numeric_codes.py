@@ -1,5 +1,6 @@
 """A column of codes beside the row names of a number sheet, on invented tables. No OCR executable or weights."""
 import unittest
+from unittest.mock import patch
 
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from heocr.pdf.numeric_codes import apart
@@ -86,17 +87,38 @@ class CodesTest(unittest.TestCase):
             code.bbox = [code.bbox[0] + 12, code.bbox[1], code.bbox[2] + 12, code.bbox[3]]
         self.assertEqual([row[:2] for row in texts(apart(table))], [[code, name] for code, name, _ in rows])
 
+    def leaning(self, lean, rtl=False):
+        """A long sheet that lies turned: down the page, the codes come to stand where the names began."""
+        many = [(f"{k + 11}-{k + 12}", NAMES[k % 8], 1200 + 11 * k) for k in range(0, 60, 2)]
+        table = sheet(many, rtl=rtl, name_at=66)
+        for w in [w for row in table.rows for cell in row for piece in cell for w in piece.words]:
+            by = lean * (w.bbox[1] - 480)
+            w.bbox = [w.bbox[0] + by, w.bbox[1], w.bbox[2] + by, w.bbox[3]]
+        return table, [[code, name] for code, name, _ in many]
+
     def test_a_strip_that_leans_with_the_page(self):
-        # The page lies a little turned: down the sheet, the codes come to stand where the names began.
         for lean in (0.016, -0.016):
             for rtl in (False, True):
                 with self.subTest(lean=lean, rtl=rtl):
-                    many = [(f"{k + 11}-{k + 12}", NAMES[k % 8], 1200 + 11 * k) for k in range(0, 60, 2)]
-                    table = sheet(many, rtl=rtl, name_at=66)
-                    for w in [w for row in table.rows for cell in row for piece in cell for w in piece.words]:
-                        by = lean * (w.bbox[1] - 480)
-                        w.bbox = [w.bbox[0] + by, w.bbox[1], w.bbox[2] + by, w.bbox[3]]
-                    self.assertEqual([row[:2] for row in texts(apart(table))], [[code, name] for code, name, _ in many])
+                    table, expected = self.leaning(lean, rtl)
+                    out = apart(table)
+                    self.assertEqual([row[:2] for row in texts(out)], expected)
+                    for row, places in zip(out.rows, out.cell_boxes):  # the line between the two leans as well
+                        for cell, place in zip(row[:2], places):
+                            for w in (w for piece in cell for w in piece.words):
+                                self.assertTrue(place[0] <= w.bbox[0] and w.bbox[2] <= place[2], (w.text, w.bbox, place))
+
+    def test_a_page_turned_too_far_is_left(self):
+        table, _ = self.leaning(0.03)
+        self.assertIs(apart(table), table)
+
+    def test_a_strip_found_as_it_stands_needs_no_tilt(self):
+        # A few names set in can make an upright sheet seem turned. The heading of the codes would go to the names.
+        table = sheet([("Code", "", "")] + [(str(7 * k + 11), NAMES[k % 8], 1200 + 11 * k) for k in range(20)], code_at=60, name_at=130)
+        for w in table.rows[0][0][0].words:
+            w.bbox = [w.bbox[0] + 28, w.bbox[1], w.bbox[2] + 28, w.bbox[3]]
+        with patch("heocr.pdf.numeric_codes._tilt", return_value=0.02):
+            self.assertEqual(texts(apart(table))[0][:2], ["Code", ""])
 
     def test_a_strip_is_not_made_up_by_leaning(self):
         table = sheet([(code, name, first) for code, name, first in records()], name_at=70)

@@ -42,7 +42,7 @@ def _tilt(lines, height, side) -> float:
             name = ordered[coded.index(False)]
             edge.append((name.bbox[0 if side > 0 else 2], (name.bbox[1] + name.bbox[3]) / 2))
     slopes = [(b[0] - a[0]) / (b[1] - a[1]) for i, a in enumerate(edge) for b in edge[i + 1 :] if b[1] - a[1] >= 3 * height]
-    tilt = median(slopes) if len(edge) >= LINES and slopes else 0.0
+    tilt = median(slopes) if slopes else 0.0
     return tilt if abs(tilt) <= TILT else 0.0
 
 
@@ -132,7 +132,7 @@ def apart(table: TableRows) -> TableRows:
             lines = [(r, line) for r in range(body[0], body[-1] + 1) for line in _name_lines(rows[r][c], height)]
             # A single word first: the names it stands before can be a second column of codes.
             texts = [line for _, line in lines]
-            for tilt in (_tilt(texts, height, side), 0.0):
+            for tilt in (0.0, _tilt(texts, height, side)):  # a sheet that isn't turned can seem to be, from a few names set in
                 if found := _strip(texts, height, side, 1, tilt) or _strip(texts, height, side, WORDS, tilt):
                     break
             if found is None:
