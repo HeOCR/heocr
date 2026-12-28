@@ -983,27 +983,44 @@ _NUMBER = re.compile(r"\d[\d,.]*\d")
 def _replace_damaged_layer(doc: Document, index: int, page, width, height, signals, text: PageText, flags, built: PageLines,
                            damaged: int, check: LayerCheck) -> bool:
     """Read by OCR a page whose hidden OCR layer has damaged words. That reading replaces the layer when it has at most half as
-    many of them, enough letters read surely, and the numbers of a layer that is mostly right; otherwise nothing of it stays,
-    and the layer is read as ever."""
+    many of them, enough letters read surely, and the numbers of a layer that is mostly right. If the line reader alone cost
+    the page a number, give the previous OCR route the same test before falling back to the damaged layer."""
     if time_up(doc):
         return False
     lists = doc.blocks, doc.unread, doc.pages, doc.form_fields
     first = [len(items) for items in lists]
-    _ocr_over_layer(doc, index, page, width, height, "T4", dict(signals), text, flags + ["foreign_ocr_layer", "ocr_layer_damaged"])
-    blocks = doc.blocks[first[0]:]
-    read = "\n".join(block.text if block.kind != "table" else "\n".join(cell.text for row in block.cells for cell in row) for block in blocks)
     agrees = check.agreement >= DAMAGED_AGREES
     share = DAMAGED_LETTERS_KEPT if agrees else DAMAGED_LETTERS_KEPT_BAD
     layer = "\n".join(line.text for line in built.lines)
-    digits_lost = sum(ch.isdigit() for ch in layer) - sum(ch.isdigit() for ch in read)
-    figures_kept = not Counter(_NUMBER.findall(layer)) - Counter(_NUMBER.findall(read)) and digits_lost <= DAMAGED_DIGITS_LOST
-    if (len(doc.pages) == first[2] + 1 and doc.pages[-1].route == "ocr" and 2 * damaged_words(read) <= damaged
-            and _sure_letters(blocks) + (max(digits_lost, 0) if agrees else 0) >= share * _letters_digits(layer)  # figures_kept judges those digits
-            and (figures_kept or not agrees)):
-        return True
-    for items, count in zip(lists, first):
-        del items[count:]
+    route = copy.deepcopy(doc._route)
+    for recognize in (_ocr_over_layer, _ocr_page):
+        recognize(doc, index, page, width, height, "T4", dict(signals), text, flags + ["foreign_ocr_layer", "ocr_layer_damaged"])
+        blocks = doc.blocks[first[0]:]
+        read = "\n".join(block.text if block.kind != "table" else "\n".join(cell.text for row in block.cells for cell in row) for block in blocks)
+        digits_lost = sum(ch.isdigit() for ch in layer) - sum(ch.isdigit() for ch in read)
+        missing = Counter(_NUMBER.findall(layer)) - Counter(_NUMBER.findall(read))
+        enough = (len(doc.pages) == first[2] + 1 and doc.pages[-1].route == "ocr" and 2 * damaged_words(read) <= damaged
+                  and _sure_letters(blocks) + (max(digits_lost, 0) if agrees else 0) >= share * _letters_digits(layer))
+        if enough and (not agrees or not missing and digits_lost <= DAMAGED_DIGITS_LOST):
+            return True
+        for items, count in zip(lists, first):
+            del items[count:]
+        if (recognize is _ocr_page or not enough or not missing or time_up(doc) or doc._crnn is not None
+                or not _ordinary_reading(doc) or not _line_reader_lost_numbers(blocks, missing)):
+            break
+        doc._route = route
     return False
+
+
+def _line_reader_lost_numbers(blocks, missing) -> bool:
+    """Every missing figure was in Tesseract's reading before the modern scan reader replaced it."""
+    from heocr.models import LINE_READER
+
+    before = Counter(number for block in blocks if (block.ocr or {}).get("model_sha256") == LINE_READER.sha256
+                     for item in (block.checks or {}).get("number_readings") or ()
+                     if item.get("second_model") == "crnn" and item.get("used")
+                     for number in _NUMBER.findall(item["first"]))
+    return not missing - before
 
 
 def _check_ocr_layer(doc: Document, page, built: PageLines) -> LayerCheck | None:

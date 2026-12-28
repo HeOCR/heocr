@@ -527,6 +527,33 @@ class OcrRouteTest(unittest.TestCase):
                 self.assertEqual([page.route for page in doc.pages], [route])
                 self.assertIn("1,484", doc.text)
 
+    def test_a_number_changed_by_the_line_reader_need_not_keep_the_damaged_layer(self) -> None:
+        from heocr.models import LINE_READER
+        from heocr.pdf import reader
+
+        ordinary = reader._ocr_page
+
+        def recognize(doc, index, page, width, height, page_class, signals, text, flags):
+            if page_class == "T4":
+                return ordinary(doc, index, page, width, height, page_class, signals, text, flags)
+            doc.pages.append(reader.Page(index, width, height, page_class, "ocr", signals, flags=flags))
+            doc.unread.append(reader.Unread("line", "ocr_line_unread", page=index))
+            doc.blocks.append(reader.Block("text", " ".join(HEBREW) + " 768", source="ocr", page=index,
+                                           ocr={"model_sha256": LINE_READER.sha256, "layout_confidence": 95.0},
+                                           checks={"number_readings": [{"first": before, "second": "768",
+                                                                         "second_model": "crnn", "used": True}]}))
+
+        for before, retry, route, calls in (("763", "763", "ocr", 2), ("763", "769", "text_layer", 2),
+                                            ("762", "763", "text_layer", 1)):
+            with self.subTest(before=before, retry=retry), mock.patch.object(reader, "DAMAGED_AGREES", 0), \
+                    mock.patch.object(reader, "_ocr_page", side_effect=recognize) as read:
+                doc = self.read_damaged_layer([*HEBREW[:-1], HEBREW[-1] + " " + retry], number=" 763")
+                self.assertEqual(read.call_count, calls)
+                self.assertEqual([page.route for page in doc.pages], [route])
+                self.assertIn("763", doc.text)
+                self.assertNotIn("768", doc.text)
+                self.assertNotIn("ocr_line_unread", [item.reason for item in doc.unread])
+
     def test_stray_digits_our_reading_lacks_are_not_missing_letters(self) -> None:
         with mock.patch("heocr.pdf.reader.DAMAGED_AGREES", 0):  # as above
             read = [*HEBREW[:-1], HEBREW[-1].rsplit(" ", 1)[0]]
