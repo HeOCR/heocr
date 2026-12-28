@@ -239,7 +239,16 @@ MISSING_ROWS = 2  # at least, that the printed boxes show and the header does no
 
 
 def recover(table: TableRows, gray, rtl: bool, stop, others=()) -> TableRows | None:
-    """Return a new grid only when the scan supports a structural change. ``others``: the page's lines outside the table.
+    """Return a new grid only when the scan supports a structural change. ``others``: the page's lines outside the table."""
+    from heocr.pdf.split_names import join
+
+    found = _levels(table, gray, rtl, stop, others)
+    joined = None if stop() else join(found or table, gray)
+    return found if joined is None else joined
+
+
+def _levels(table, gray, rtl, stop, others) -> TableRows | None:
+    """The header's rows as the scan shows them.
 
     The boxes the column names are printed in decide only where they show ``MISSING_ROWS`` more rows than the header has
     without them: names were left out or run together there. One row more can be a title or an empty line."""
