@@ -1,0 +1,1 @@
+- **Pauses on Hebrew scans.** On scans of Hebrew prose, an ellipsis that the line reader had shortened is kept more often.
