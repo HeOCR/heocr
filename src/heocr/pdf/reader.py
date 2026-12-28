@@ -56,7 +56,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     text_rows,
     unrotate_box,
 )
-from heocr.pdf import numberflags, ocrfound, ocrmerged, ocrretryfigures, ocrspots, regiontext
+from heocr.pdf import layer_numbers, numberflags, ocrfound, ocrmerged, ocrretryfigures, ocrspots, regiontext
 from heocr.pdf.across_columns import tables_without_columns
 from heocr.pdf.column_lists import cells_from_text, lists_in_columns, put_list
 from heocr.pdf.pdfium_lock import PDFIUM
@@ -931,17 +931,16 @@ class LayerCheck:
 
 DAMAGED_WORDS_MIN = 2  # a hidden OCR layer with this many words that hold a stray sign ("עול%מות") is read again by OCR
 DAMAGED_AGREES = 0.9  # a layer whose sampled lines agree with our reading this well is right but for a few words: ...
-# ... our reading must have this share of its letters (a worse layer is padded with junk), every number of two digits or more, and
-# all but this many of its digits: our reading of a table can miss or change numbers that the layer has right.
-DAMAGED_LETTERS_KEPT, DAMAGED_LETTERS_KEPT_BAD, DAMAGED_DIGITS_LOST = 0.95, 0.5, 5
-_NUMBER = re.compile(r"\d[\d,.]*\d")
+# ... our reading must have this share of its letters (a worse layer is padded with junk).
+DAMAGED_LETTERS_KEPT, DAMAGED_LETTERS_KEPT_BAD = 0.95, 0.5
+DAMAGED_DIGITS_LOST = 5  # and at most this many of its digits may be lost in numbers of one digit that the page does have; none in longer ones
 
 
 def _replace_damaged_layer(doc: Document, index: int, page, width, height, signals, text: PageText, flags, built: PageLines,
                            damaged: int, check: LayerCheck) -> bool:
     """Read by OCR a page whose hidden OCR layer has damaged words. That reading replaces the layer when it has at most half as
-    many of them, enough letters read surely, and the numbers of a layer that is mostly right; otherwise nothing of it stays,
-    and the layer is read as ever."""
+    many of them, enough letters read surely, and the numbers of the layer that the page has too (``_layer_numbers_lost``);
+    otherwise nothing of it stays, and the layer is read as ever."""
     if time_up(doc):
         return False
     lists = doc.blocks, doc.unread, doc.pages, doc.form_fields
@@ -949,17 +948,30 @@ def _replace_damaged_layer(doc: Document, index: int, page, width, height, signa
     _ocr_page(doc, index, page, width, height, "T4", dict(signals), text, flags + ["foreign_ocr_layer", "ocr_layer_damaged"])
     blocks = doc.blocks[first[0]:]
     read = "\n".join(block.text if block.kind != "table" else "\n".join(cell.text for row in block.cells for cell in row) for block in blocks)
-    agrees = check.agreement >= DAMAGED_AGREES
-    share = DAMAGED_LETTERS_KEPT if agrees else DAMAGED_LETTERS_KEPT_BAD
+    share = DAMAGED_LETTERS_KEPT if check.agreement >= DAMAGED_AGREES else DAMAGED_LETTERS_KEPT_BAD
     layer = "\n".join(line.text for line in built.lines)
-    digits_lost = sum(ch.isdigit() for ch in layer) - sum(ch.isdigit() for ch in read)
-    figures_kept = not Counter(_NUMBER.findall(layer)) - Counter(_NUMBER.findall(read)) and digits_lost <= DAMAGED_DIGITS_LOST
     if (len(doc.pages) == first[2] + 1 and doc.pages[-1].route == "ocr" and 2 * damaged_words(read) <= damaged
-            and _sure_letters(blocks) >= share * _letters_digits(layer) and (figures_kept or not agrees)):
+            and _sure_letters(blocks) >= share * _letters_digits(layer) and not _layer_numbers_lost(doc, page, built, read)):
         return True
     for items, count in zip(lists, first):
         del items[count:]
     return False
+
+
+def _layer_numbers_lost(doc: Document, page, built: PageLines, read: str) -> bool:
+    """Whether ``read``, our reading of the page, lacks numbers that its hidden layer has right: one of two digits or more, or
+    more than ``DAMAGED_DIGITS_LOST`` single digits. A damaged layer has many that were never printed, Latin words read as
+    figures, so each missing one is read again alone on its own place, and counts only when that gives it too."""
+    numbers = layer_numbers.missing(built.lines, read)
+    if not numbers:
+        return False
+    try:
+        image, scale = _render(page, frame_of(page))
+        numbers = layer_numbers.confirmed(numbers, image.convert("L"), scale, number_engine_for(doc), engine_for(doc))
+    except OcrUnavailable:
+        pass  # nothing tells the right ones from the rest: all count
+    lost = layer_numbers.lost(numbers, read)
+    return any(len(digits) > 1 for digits in lost) or len(lost) > DAMAGED_DIGITS_LOST
 
 
 def _check_ocr_layer(doc: Document, page, built: PageLines) -> LayerCheck | None:

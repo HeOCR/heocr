@@ -1,0 +1,88 @@
+"""The numbers of a damaged hidden OCR layer, read again alone on their own places. Invented text."""
+
+from __future__ import annotations
+
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from heocr.pdf import layer_numbers
+from heocr.pdf.layer_numbers import confirmed, lost, missing
+from heocr.pdf.lines import Atom
+
+
+def line(text: str, visual: str) -> SimpleNamespace:
+    """A line of ``text`` whose characters stand on the page as ``visual``, 6 points wide and 10 high."""
+    return SimpleNamespace(text=text, atoms=[Atom(ch, 6.0 * k, 10.0, 6.0 * k + 5.5, 20.0, 10.0, k) for k, ch in enumerate(visual) if ch != " "])
+
+
+class MissingNumbers(unittest.TestCase):
+    def test_only_numbers_the_reading_lacks_with_their_places(self) -> None:
+        (number,) = missing([line("12 of 345", "12 fo 345")], "12 of 349")
+        self.assertEqual((number.text, number.box), ("345", [36.0, 10.0, 53.5, 20.0]))
+        self.assertEqual(number.limits, (29.5, None))
+
+    def test_other_punctuation_is_the_same_number(self) -> None:
+        self.assertEqual(missing([line("1,484", "1,484")], "1484"), [])
+
+    def test_a_number_stored_from_right_to_left(self) -> None:
+        (number,) = missing([line("24", "42")], "")
+        self.assertEqual(number.text, "24")
+
+    def test_a_number_joined_to_a_letter_is_a_piece_of_a_word(self) -> None:
+        self.assertEqual(missing([line("s550", "s550"), line("10N", "10N")], ""), [])
+
+
+    def test_a_bracket_beside_it_is_noted(self) -> None:
+        self.assertEqual([number.bracketed for number in missing([line("(345) 67", "(345) 67")], "")], [True, False])
+
+
+class LostNumbers(unittest.TestCase):
+    def test_a_number_that_is_in_the_reading_as_often_as_on_the_page_is_not_lost(self) -> None:
+        lines = [line("10", "10"), line("- 10 -", "- 10 -")]  # the first one was never printed: the page has "TO" there
+        numbers = missing(lines, "- 10 -")
+        self.assertEqual(len(numbers), 2)
+        self.assertEqual(lost(numbers[1:], "- 10 -"), [])
+        self.assertEqual(lost(numbers, "- 10 -"), ["10"])
+
+
+class ConfirmedNumbers(unittest.TestCase):
+    def read(self, *readings, text: str = "345", ink: bool = True, bracket: bool = False, bracketed: bool = False):
+        from PIL import Image, ImageDraw
+
+        page = Image.new("L", (400, 100), 255)
+        if ink:
+            for k in range(3):
+                ImageDraw.Draw(page).rectangle((102 + 12 * k, 40, 110 + 12 * k, 60), fill=0)
+        if bracket:
+            ImageDraw.Draw(page).rectangle((138, 34, 170, 66), fill=0)
+        number = layer_numbers.LayerNumber(text, [50.0, 20.0, 68.0, 30.0], (None, None), bracketed)
+        answers = iter(readings)
+        with mock.patch("heocr.pdf.layer_numbers.read_crops", lambda engine, images, *_: [next(answers)] * len(images)):
+            return confirmed([number], page, 2.0, object(), object())
+
+    def test_two_readings_of_three_confirm_a_number(self) -> None:
+        self.assertEqual(len(self.read(("345", 40.0), ("(345)", 90.0), ("גג", 95.0))), 1)
+
+    def test_one_reading_or_unsure_ones_do_not(self) -> None:
+        self.assertEqual(self.read(("345", 95.0), ("343", 95.0), ("", -1.0)), [])
+        self.assertEqual(self.read(("345", 40.0), ("345", 50.0), ("", -1.0)), [])
+
+    def test_a_sure_reading_of_another_number_leaves_it_open(self) -> None:
+        self.assertEqual(self.read(("345", 90.0), ("845", 85.0), ("345", 95.0)), [])
+        self.assertEqual(len(self.read(("345", 90.0), ("845", 30.0), ("345", 95.0))), 1)
+
+    def test_letters_beside_the_digits_do_not(self) -> None:
+        self.assertEqual(self.read(("S345", 95.0), ("S345", 95.0), ("345", 95.0)), [])
+
+    def test_a_number_that_something_touches_is_read_only_beside_a_bracket(self) -> None:
+        same = [("345", 95.0)] * 3
+        self.assertEqual(self.read(*same, bracket=True), [])
+        self.assertEqual(len(self.read(*same, bracket=True, bracketed=True)), 1)
+
+    def test_a_place_without_ink_confirms_nothing(self) -> None:
+        self.assertEqual(self.read(("345", 95.0), ("345", 95.0), ("345", 95.0), ink=False), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

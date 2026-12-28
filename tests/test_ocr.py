@@ -519,13 +519,13 @@ class OcrRouteTest(unittest.TestCase):
                 self.assertIn("נתונים נוספים", doc.text)
                 self.assertEqual([item.reason for item in doc.unread], ["ocr_layer_damaged"])
 
-    def test_a_mostly_right_layer_with_damaged_words_keeps_its_numbers(self) -> None:
-        for read, route in ((" 1,484", "ocr"), (" 1,488", "text_layer")):
-            # The stand-in OCR reads every sampled line alike, so the layer never agrees with it as a mostly right one would.
-            with self.subTest(read=read), mock.patch("heocr.pdf.reader.DAMAGED_AGREES", 0):
+    def test_a_layer_with_damaged_words_stays_when_its_reading_loses_a_number_of_the_page(self) -> None:
+        for read, place, route in ((" 1,484", "1,484", "ocr"), (" 1,488", "1,484", "text_layer"), (" 1,488", "1,488", "ocr"), ("", "SESSION", "ocr")):
+            with self.subTest(read=read, place=place), mock.patch(  # what stands on the page there
+                    "heocr.pdf.layer_numbers.confirmed", lambda numbers, *_: [number for number in numbers if number.text == place]):
                 doc = self.read_damaged_layer([*HEBREW[:-1], HEBREW[-1] + read], number=" 1,484", ocr_recover_lines=False)
                 self.assertEqual([page.route for page in doc.pages], [route])
-                self.assertIn("1,484", doc.text)
+                self.assertEqual("1,484" in doc.text, "1,484" in (read.strip(), place) and (route == "text_layer" or read == " 1,484"))
 
     def test_without_ocr_a_layer_with_damaged_words_is_reported(self) -> None:
         doc = heocr.extract(make_pdf([self.sandwich(DAMAGED)]), ocr=False)
