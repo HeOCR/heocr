@@ -527,6 +527,21 @@ class OcrRouteTest(unittest.TestCase):
                 self.assertEqual([page.route for page in doc.pages], [route])
                 self.assertEqual("1,484" in doc.text, "1,484" in (read.strip(), place) and (route == "text_layer" or read == " 1,484"))
 
+    def test_a_mostly_right_layer_keeps_its_numbers_whatever_else_the_reading_has(self) -> None:
+        # The stand-in OCR reads every sampled line alike, so the layer never agrees with it as a mostly right one would.
+        with mock.patch("heocr.pdf.reader.DAMAGED_AGREES", 0), mock.patch("heocr.pdf.layer_numbers.confirmed", lambda numbers, *_: numbers):
+            doc = self.read_damaged_layer([*HEBREW[:-1], HEBREW[-1] + " 27 1996"], number=" 1,484", ocr_recover_lines=False)
+        self.assertEqual([page.route for page in doc.pages], ["text_layer"])
+
+    def test_a_worse_layer_gives_way_when_the_reading_has_more_numbers_of_its_own(self) -> None:
+        for read, route in (("", "text_layer"), (" 27", "text_layer"), (" 27 1996", "ocr")):
+            with self.subTest(read=read), mock.patch("heocr.pdf.reader.DAMAGED_AGREES", 1.1), \
+                    mock.patch("heocr.pdf.layer_numbers.confirmed", lambda numbers, *_: numbers):
+                doc = self.read_damaged_layer([*HEBREW[:-1], HEBREW[-1] + read], number=" 1,484", ocr_recover_lines=False)
+                self.assertEqual([page.route for page in doc.pages], [route])
+                left = [item.detail for item in doc.unread if item.reason == "ocr_layer_number_unread"]
+                self.assertEqual([detail.rsplit(" ", 1)[1] for detail in left], ["1,484"] if route == "ocr" else [])
+
     def test_without_ocr_a_layer_with_damaged_words_is_reported(self) -> None:
         doc = heocr.extract(make_pdf([self.sandwich(DAMAGED)]), ocr=False)
         self.assertIn("ocr_layer_damaged_kept", doc.pages[0].flags)

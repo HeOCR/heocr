@@ -43,7 +43,11 @@ class LostNumbers(unittest.TestCase):
         numbers = missing(lines, "- 10 -")
         self.assertEqual(len(numbers), 2)
         self.assertEqual(lost(numbers[1:], "- 10 -"), [])
-        self.assertEqual(lost(numbers, "- 10 -"), ["10"])
+        self.assertEqual(lost(numbers, "- 10 -"), numbers[:1])
+
+    def test_the_place_where_nothing_was_read_is_the_lost_one(self) -> None:
+        first, second = (layer_numbers.LayerNumber("24", [x, 10.0, x + 12.0, 20.0], (None, None)) for x in (50.0, 90.0))
+        self.assertEqual(lost([first, second], "24", [[40.0, 8.0, 70.0, 22.0]]), [second])
 
 
 class ConfirmedNumbers(unittest.TestCase):

@@ -85,6 +85,22 @@ def confirmed(numbers: list[LayerNumber], gray, scale: float, engine, other=None
     return out
 
 
-def lost(numbers: list[LayerNumber], read: str) -> list[str]:
-    """The digits of each of ``numbers``, all ``confirmed``, that ``read`` lacks: a number printed twice must be in it twice."""
-    return list((Counter(plain(number.text) for number in numbers) - numbers_in(read)).elements())
+def lost(numbers: list[LayerNumber], read: str, lines=()) -> list[LayerNumber]:
+    """Those of ``numbers``, all ``confirmed``, that ``read`` lacks: a number printed twice must be in it twice. Of two places of
+    one number, that without any of ``lines``, the boxes of what was read, comes first."""
+    left, out = Counter(plain(number.text) for number in numbers) - numbers_in(read), []
+
+    def is_read(number) -> bool:
+        x, y = (number.box[0] + number.box[2]) / 2, (number.box[1] + number.box[3]) / 2
+        return any(box[0] <= x <= box[2] and box[1] <= y <= box[3] for box in lines)
+
+    for number in sorted(numbers, key=is_read):
+        if left[plain(number.text)] > 0:
+            left[plain(number.text)] -= 1
+            out.append(number)
+    return out
+
+
+def long(numbers) -> int:
+    """How many have two digits or more."""
+    return sum(len(plain(getattr(number, "text", number))) > 1 for number in numbers)
