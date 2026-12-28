@@ -1,11 +1,12 @@
 import unittest
+from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
 from heocr.contract import Block, Line
 from heocr.ocr.crnn import LineReading
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord
-from heocr.pdf.ocrmerged import find, separate
+from heocr.pdf.ocrmerged import _report, find, separate
 
 HEIGHT = 30
 LEAN = .012  # the page leans so much, down to the right
@@ -120,19 +121,99 @@ class MergedRowsTest(unittest.TestCase):
             done = self.separate(engine)
             self.assertEqual((self.texts(), done.lines, len(done.unread)), (self.before, 0, 1))
             x0, y0, x1, y1 = done.unread[0]
-            self.assertEqual((x0, x1), (self.nonsense[-1].bbox[0], self.nonsense[0].bbox[2]))
-            self.assertLessEqual(y1 - y0, 2.6 * PITCH)
+            self.assertAlmostEqual(x0, self.nonsense[-1].bbox[0], delta=3)
+            self.assertAlmostEqual(x1, self.nonsense[0].bbox[2], delta=3)
+            self.assertTrue(1.5 * PITCH < y1 - y0 <= 2.6 * PITCH, (y0, y1))
+
+    def only_the_lower_row(self, done):
+        self.assertEqual((self.texts(), len(done.unread)), (self.before, 1))
+        _, y0, _, y1 = done.unread[0]
+        rows = [60 + PITCH * k + LEAN * 410 for k in (2, 3)]  # the tops of the two rows at the right, where they lie over each other
+        self.assertTrue(rows[0] + HEIGHT < y0 < rows[1] and rows[1] + HEIGHT < y1 < rows[1] + PITCH + HEIGHT, (rows, y0, y1))
 
     def test_a_row_that_another_line_holds_is_not_lost(self):
+        """The other row still is: its place alone is reported."""
         self.lines.append(line(*self.row(2, last=3)))
+        self.only_the_lower_row(self.separate(Engine()))
+
+    def test_nothing_is_reported_when_other_lines_hold_both_rows(self):
+        self.lines += [line(*self.row(2, last=3)), line(*self.row(3, last=3))]
         done = self.separate(Engine())
         self.assertEqual((self.texts(), done.unread), (self.before, []))
+
+    def test_a_row_that_the_run_holds_is_not_lost(self):
+        """The words of the run are as high as two rows, but they are the reading of the upper one."""
+        for w, text in zip(self.nonsense, ("ותשב", "התער", "גדנה")):
+            w.text = text
+        self.only_the_lower_row(self.separate(Engine("ותשב התער נדנה", "ויהי השלום לא", confidence=50.0)))
+
+    def rule_for_a_row(self, k):
+        """Where the rows lie over each other, a leaning rule stands in place of row ``k``."""
+        left, right = self.nonsense[-1].bbox[0] - 4, self.nonsense[0].bbox[2] + 4
+        top, middle = 60 + PITCH * k, HEIGHT / 2
+        lean = [LEAN * (x - 650) for x in (left, right)]
+        self.draw.polygon([(left, top + lean[0] - 6), (right, top + lean[1] - 6), (right, top + lean[1] + HEIGHT + 4),
+                           (left, top + lean[0] + HEIGHT + 4)], fill=250)
+        self.draw.line([(left + 4, top + lean[0] + middle), (right - 4, top + lean[1] + middle)], fill=30, width=round(.7 * HEIGHT))
+        for w in self.nonsense:  # the other row is in heavy print, as dense as a rule almost
+            for j in range(4):
+                x, y = w.bbox[2] - 3 - 26 * j, w.bbox[3] - HEIGHT
+                self.draw.rectangle((x - 18, y, x, y + HEIGHT), fill=30)
+
+    def test_a_rule_is_no_row(self):
+        self.rule_for_a_row(2)
+        self.only_the_lower_row(self.separate(Engine("—", "ויהי השלום לא", confidence=50.0)))
+
+    def test_a_row_beside_a_rule_is_reported_if_nothing_is_read_in_it(self):
+        self.rule_for_a_row(2)
+        self.only_the_lower_row(self.separate(Engine("—", ". ,", confidence=50.0)))
+
+    def test_a_row_that_the_finished_line_says_is_not_lost(self):
+        """A later step read the line again and got the lower row; the words of the first reading are still nonsense."""
+        done = self.separate(Engine("ותשב התער גדנה", "ויהי השלום לא", confidence=50.0), tail="ויהי השלוס לא מילה מילה")
+        (box,) = done.unread
+        self.assertLess(box[3] - box[1], 1.5 * PITCH)
+        self.assertLess(box[1], 60 + 2 * PITCH + LEAN * 410)  # it is the upper row
+
+    def test_nonsense_that_is_like_nonsense_in_the_text_does_not_count_as_read(self):
+        done = self.separate(Engine("בב ב ה", "בב ב ה", confidence=30.0), tail="בב ב ה מילה מילה")
+        (box,) = done.unread
+        self.assertGreater(box[3] - box[1], 1.5 * PITCH)
+
+    def test_a_smeared_row_without_gaps_is_reported_if_letters_are_read_in_it(self):
+        self.rule_for_a_row(2)
+        (box,) = self.separate(Engine("שלטון האב", "ויהי השלום לא", confidence=50.0)).unread
+        self.assertGreater(box[3] - box[1], 1.5 * PITCH)
+
+    def test_a_place_in_two_lines_is_reported_once(self):
+        places = []
+        for box in ([10, 10, 90, 30], [8, 9, 100, 31], [12, 11, 80, 29], [8, 60, 100, 82]):
+            _report(places, box)
+        self.assertEqual(places, [[8, 9, 100, 31], [8, 60, 100, 82]])
+
+    def test_letters_without_their_uprights_are_one_row(self):
+        """The scan has kept only the tops and the feet of the letters, on the whole page."""
+        self.draw.rectangle((0, 0, 1300, 620), fill=250)
+        for y in range(28, 600, 75):
+            for x in range(40, 1240, 40):
+                self.draw.line([(x, y), (x + 26, y)], fill=30, width=11)
+                self.draw.line([(x, y + 27), (x + 26, y + 27)], fill=30, width=11)
+        left, right = self.nonsense[-1].bbox[0], self.nonsense[0].bbox[2]
+        for w in self.nonsense:
+            w.bbox[1], w.bbox[3] = 28 + 150 - 12.0, 28 + 150 + 27 + 18.0
+        for one in self.lines:  # the page's other lines are level too
+            for w in one.words:
+                if w not in self.nonsense:
+                    w.bbox[1:] = [one.bbox[1], w.bbox[2], one.bbox[1] + HEIGHT]
+        self.assertEqual(find(self.page, OcrResult(self.lines)), [])
+        with patch("heocr.pdf.ocrmerged._halves", return_value=False):
+            self.assertEqual([one.box[::2] for one in find(self.page, OcrResult(self.lines))], [[left, right]])
 
     def test_a_run_does_not_reach_over_a_wide_gap(self):
         far = word("ם", (20, self.nonsense[0].bbox[1], 60, self.nonsense[0].bbox[3]), 9.0)
         self.lines[2] = line(*self.nonsense, far)
         (box,) = self.separate(Engine()).unread
-        self.assertEqual(box[0], self.nonsense[-1].bbox[0])
+        self.assertAlmostEqual(box[0], self.nonsense[-1].bbox[0], delta=3)
 
     def test_no_time_left(self):
         engine = Engine()

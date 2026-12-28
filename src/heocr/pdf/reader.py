@@ -6245,7 +6245,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 flags = [flag for flag in flags if flag != reason]
     for box in separated.unread:
         doc.unread.append(Unread(scope="line", reason="ocr_line_unread", page=index, bbox=[v / scale for v in box],
-                                 detail="two rows that the page layout ran together into one line; they could not be read apart surely"))
+                                 detail="the page layout ran two rows together into one line; the text lacks what stands here, one of them or both"))
     if separated.unread and not lines_unread:
         flags = flags + ["ocr_line_unread"]
     lines_unread = lines_unread + separated.unread
