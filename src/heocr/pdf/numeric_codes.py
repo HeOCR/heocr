@@ -24,6 +24,7 @@ CODES = 2  # columns of codes at one edge, at most
 WORDS = 4  # of one code, at most: "16, 17, 18"
 COUNTED = 0.7  # of the numbers follow the one before, at least, where they only number the rows
 _CODE = re.compile(r"(?!(18|19|20)\d\d$)\d{1,4}([-–,./]+\d{0,4})*|[A-Z]([-–,][A-Z\d]+)*([-–,]\d+)*")
+_SCRAP = re.compile(r"[^\w*†‡§()\[\]]+")  # a mark that says nothing. An asterisk or a bracket can belong to the code
 
 
 def _strip(lines, height, side, words_of_code):
@@ -93,6 +94,17 @@ def _outside(cell, cut, strip, side, height) -> set[int]:
     return held
 
 
+def _scraps(cell, held, side) -> set[int]:
+    """The marks that stand further out than the code on their line (``held``: the words of the codes): scraps of what is
+    printed beside the table. With one among its words, a name would reach over the code, and be read with it."""
+    out: set[int] = set()
+    for piece in cell:
+        codes = [side * w.bbox[0 if side > 0 else 2] for w in piece.words if id(w) in held]
+        if codes:
+            out.update(id(w) for w in piece.words if _SCRAP.fullmatch(w.text) and side * w.bbox[2 if side > 0 else 0] <= min(codes))
+    return out
+
+
 def apart(table: TableRows) -> TableRows:
     """The table with a column for the codes at each edge that has them, or the table itself."""
     if not table.cell_boxes or table.spans or table.rowspans:
@@ -129,7 +141,8 @@ def apart(table: TableRows) -> TableRows:
                 break  # without a heading over each, the two can be one column
             new, places = [], []
             for row, box, held in zip(rows, boxes, outer):
-                codes, names = ([Piece(piece.line, words) for piece in row[c] if (words := [w for w in piece.words if (id(w) in held) == own])]
+                scraps = _scraps(row[c], held, side)
+                codes, names = ([Piece(piece.line, words) for piece in row[c] if (words := [w for w in piece.words if (id(w) in held) == own and id(w) not in scraps])]
                                 for own in (True, False))
                 a, top, b, bottom = box[c]
                 at = min(max(cut, a), b)
@@ -141,26 +154,3 @@ def apart(table: TableRows) -> TableRows:
                 places.append([*box[:c], *(place for _, place in pair), *box[c + 1 :]])
             rows, boxes = new, places
     return table if rows is table.rows else replace(table, rows=rows, cell_boxes=boxes)
-
-
-def divided(whole: TableRows, table: TableRows) -> list[Piece]:
-    """The pieces of ``whole`` that ``apart`` took to pieces in ``table``, as they were."""
-    held = {tuple(map(id, piece.words)) for row in table.rows for cell in row for piece in cell}
-    return [piece for row in whole.rows for cell in row for piece in cell if tuple(map(id, piece.words)) not in held]
-
-
-def _plain(text: str) -> list[tuple[int, str]]:
-    """The words of the text by their letters and figures alone, each with its place among all of them."""
-    return [(k, plain) for k, word in enumerate(text.split()) if (plain := re.sub(r"\W+", "", word))]
-
-
-def second_code(code: str, name: str, first: bool) -> tuple[str, str] | None:
-    """The code that the reading of a name has too, at the end where the code stands (``first``: before the name), and the name
-    without it. None if it isn't there, or if nothing but it is."""
-    wanted, words, found = [word for _, word in _plain(code)], name.split(), _plain(name)
-    n = len(wanted)
-    if not n or len(found) <= n or [word for _, word in (found[:n] if first else found[-n:])] != wanted:
-        return None
-    at = found[n - 1][0] + 1 if first else found[-n][0]
-    copy, rest = (words[:at], words[at:]) if first else (words[at:], words[:at])
-    return " ".join(copy), " ".join(rest)
