@@ -6240,6 +6240,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         from heocr.ocr.rtl_number_commas import apply
 
         apply(doc, doc.blocks[first:], line_records.by_line, gray)
+    if doc._rtl and doc.options.get("repairs", True):
+        from heocr.ocr.rtl_number_commas import apply_falling
+
+        apply_falling(doc.blocks[first:])
     if print_dot_leaders and not time_up(doc):
         from heocr.ocr.dot_leaders import apply as read_dot_leaders
 

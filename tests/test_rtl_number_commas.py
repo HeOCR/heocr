@@ -9,9 +9,10 @@ from PIL import Image, ImageDraw
 
 import heocr
 from heocr import repairs
+from heocr.contract import Block, Line
 from heocr.models import LINE_READER
 from heocr.ocr.crnn import LineReading
-from heocr.ocr.rtl_number_commas import restore
+from heocr.ocr.rtl_number_commas import apply_falling, falling_apart, restore
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 
 
@@ -59,6 +60,31 @@ class RtlNumberCommasTest(unittest.TestCase):
         self.assertEqual(restore(BEFORE, [replace(words[0], unconfirmed=True), *words[1:]], image), BEFORE)
         self.assertEqual(restore(BEFORE, [replace(words[0], text="47"), *words[1:]], image), BEFORE)
 
+    def test_falling_numbers_can_be_no_single_number(self):
+        for text, expected in (("5, 6, 8,7, 10", "5, 6, 7, 8, 10"), ("גוש: 5, 9,8,7, 10, 11", "גוש: 5, 7, 8, 9, 10, 11"), ("חלקות 14,13,12,11", "חלקות 11, 12, 13, 14"),
+                               ("5, 6, 1804,1803, 7", "5, 6, 1803, 1804, 7"), ("5, 6, 1804,803, 9", "5, 6, 803, 1804, 9"), ("98, 99, 101,100,99", "98, 99, 99, 100, 101"),
+                               ("1801 ,1802 ,1804,1803 ,1805", "1801 ,1802 ,1803 ,1804 ,1805"), ("5, 6, 8,7, 12,345", "5, 6, 7, 8, 12,345")):
+            with self.subTest(text=text):
+                self.assertEqual(falling_apart(text), expected)
+
+    def test_numbers_that_can_be_one_or_are_printed_tight_stay(self):
+        for text in ("5, 6, 812,811, 9", "5, 6, 987,654,321, 9", "5, 6, 7,8,9, 10", "5, 6, 7,7, 10", "5, 6, 9,7,8, 10", "Sections 5, 6, 8,7, 10", "5, 6, 7, 8, 12,3.5", "5, 6, 7, 1/9,8", "גוש 8,7", "5, 6, 7"):
+            with self.subTest(text=text):
+                self.assertEqual(falling_apart(text), text)
+
+    def test_each_change_is_on_record_and_tables_are_left(self):
+        def block(kind="text", engine="crnn", source="ocr", **line):
+            text = "5, 6, 8,7, 9"
+            return Block(kind, text, page=0, source=source, ocr={"engine": engine}, lines=[Line(text, [0, 0, 90, 12], _words=((text, 90.0),), **line)])
+
+        found = block()
+        others = [block("table"), block(engine="tesseract"), block(source="text"), block(_inserted=True), block(number_boxes=[[0, 0, 9, 12]])]
+        apply_falling([found, *others])
+        self.assertEqual((found.text, found.lines[0].text), ("5, 6, 7, 8, 9",) * 2)
+        self.assertEqual([(r["rule"], r["count"]) for r in found.repairs], [("ocr_falling_list_numbers", 1)])
+        for other in others:
+            self.assertEqual((other.text, other.lines[0].text, other.repairs), ("5, 6, 8,7, 9", "5, 6, 8,7, 9", []))
+
     def test_scanned_page_requires_opt_in_and_repairs(self):
         image = Image.new("L", (210, 260), 245)
         draw = ImageDraw.Draw(image)
@@ -87,6 +113,8 @@ class RtlNumberCommasTest(unittest.TestCase):
                                         check_numbers=False, ocr_try_turns=False, ocr_recover_lines=False)
                 activated = [r for block in doc.blocks for r in block.repairs if r["rule"] == "ocr_rtl_number_commas"]
                 self.assertEqual(bool(activated), wanted)
-                self.assertEqual(doc.text.count(AFTER), 4 if wanted else 0)
+                falling = [r for block in doc.blocks for r in block.repairs if r["rule"] == "ocr_falling_list_numbers"]
+                self.assertEqual(bool(falling), repairs and not enabled)  # it needs no asking for, and leaves nothing to do twice
+                self.assertEqual(doc.text.count(AFTER), 4 if repairs else 0)
                 self.assertEqual(doc.options["ocr"].get("rtl_number_commas", False), enabled)
                 self.assertEqual(heocr.validate(doc.to_dict()), [])

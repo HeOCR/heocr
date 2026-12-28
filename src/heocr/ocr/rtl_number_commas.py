@@ -104,3 +104,38 @@ def apply(doc, blocks, sources, image):
         if changes:
             block.text = "\n".join(line.text for line in block.lines)
             block.repairs.extend(repairs.record(repairs.OCR_RTL_NUMBER_COMMAS, changes))
+
+
+def falling_apart(text):
+    """The line of a list with the joined numbers apart that can be no single number. The numbers of a Hebrew list run from
+    right to left, so "11, 12" that lost its space comes out falling, "12,11". One printed that tight, "11,12", comes out
+    rising, and stays. So does "812,811", which can be an amount."""
+    from heocr.ocr.crnn import _JOINED_NUMBERS, may_join_numbers
+
+    if not may_join_numbers(text) or re.search(r"[A-Za-z]", text) and not re.search(r"[א-ת]", text):
+        return text
+    comma = " ," if len(re.findall(r"\d\s+,\d", text)) > len(re.findall(r"\d,\s+\d", text)) else ", "
+
+    def apart(match):
+        numbers = match[0].split(",")
+        amount = len(numbers[0]) <= 3 and all(len(number) == 3 for number in numbers[1:])
+        falling = all(int(a) > int(b) for a, b in zip(numbers, numbers[1:]))
+        return comma.join(reversed(numbers)) if falling and not amount else match[0]
+
+    return _JOINED_NUMBERS.sub(apart, text)
+
+
+def apply_falling(blocks):
+    """``falling_apart`` on the lines that a line model read, each change on record."""
+    for block in blocks:
+        if block.kind == "table" or block.source != "ocr" or (block.ocr or {}).get("engine") != "crnn":
+            continue
+        changes = Counter()
+        for line in block.lines or ():
+            if not line._inserted and not line.number_boxes and (fixed := falling_apart(line.text)) != line.text:
+                changes[line.text, fixed] += 1
+                line.text = fixed
+                line._align_words()
+        if changes:
+            block.text = "\n".join(line.text for line in block.lines)
+            block.repairs.extend(repairs.record(repairs.OCR_FALLING_LIST_NUMBERS, changes))
