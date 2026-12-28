@@ -166,7 +166,7 @@ class CrnnTest(unittest.TestCase):
         self.assertTrue(figures_differ("סעיף", "סעיף 5"))
         self.assertFalse(figures_differ("2 מתוך 40, 15%", "15% מתוך 40 2"))
 
-    def read_lines(self, pairs, inserted=(), sure=80.0, checks=None, flags=()):
+    def read_lines(self, pairs, inserted=(), sure=80.0, checks=None, flags=(), image=None):
         """A block of OCR lines, each Tesseract's reading with the line model's, after ``read_page_lines``."""
         lines = [Line(text, [10, 20 * i, 90, 20 * i + 12], _words=tuple((word, sure + i) for word in text.split()),
                       _inserted=i in inserted) for i, (text, _) in enumerate(pairs)]
@@ -176,8 +176,26 @@ class CrnnTest(unittest.TestCase):
         reader.read_many.return_value = [reading if reading is None else LineReading(reading, tuple((f, 0.97) for f in figures(reading)))
                                          for _, reading in pairs]
         doc = SimpleNamespace(_crnn=reader, _deadline=None, unread=[], options={})
-        read_page_lines(doc, [block], Image.new("L", (100, 220), 255), 1.0)
+        read_page_lines(doc, [block], image or Image.new("L", (100, 220), 255), 1.0)
         return block, doc
+
+    def test_a_dialogue_dash_needs_a_stroke_and_the_same_opening_word(self):
+        image = Image.new("L", (100, 220), 255)
+        for y in (0, 20, 60, 80):
+            image.paste(0, (81, y + 5, 90, y + 7))
+        image.paste(0, (86, 41, 88, 46))  # a real quote
+        image.paste(0, (89, 41, 91, 46))
+        block, _ = self.read_lines([("– שלום רב", '"שָלום לך'), ("—מתי נשוב", " מתי נשוב"),
+                                    ("– שלום רב", '"שלום רב'), ("– מה קרה", "לא קרה"),
+                                    ("-12 מעלות", "12 מעלות")], image=image)
+        self.assertEqual(block.text, '– שָלום לך\n—מתי נשוב\n"שלום רב\nלא קרה\n-12 מעלות')
+
+    def test_ellipses_stay_at_matching_hebrew_word_boundaries(self):
+        block, _ = self.read_lines([("רגע... עוד… מעט !...", "רֶגע. עוד מעט!.."),
+                                    ("אמרו לנו…", "אמרו לנו.."), ("ספר... חדש", "ספר. אחר"),
+                                    ("היה... היה היה", "היה. היה היה"), ("מרחק 1...3", "מרחק 1.3"),
+                                    ("מחר...", "מחר"), ("חכו...", "חכו…")])
+        self.assertEqual(block.text, "רֶגע... עוד… מעט!...\nאמרו לנו…\nספר. אחר\nהיה. היה היה\nמרחק 1.3\nמחר\nחכו…")
 
     def test_lines_whose_figures_differ_keep_both_readings(self):
         block, doc = self.read_lines([("סעיף 9197 ועוד 12", "סעיף 919 ועוד 12"), ("שורה 5", "שורה 5"), ("רק מילים", "רק 3 מילים")])
