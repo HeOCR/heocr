@@ -1,1 +1,0 @@
-- **Scans: a number is no longer given twice when its halves were read as two lines.** Where the reading cut a printed number such as 47,316 into two pieces side by side, the second reading of the page's numbers put the whole number in place of each piece. The number now comes back once.

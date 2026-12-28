@@ -1,1 +1,0 @@
-- **A test of dropped figures no longer depends on the Hebrew model.** With `tessdata_best`'s `heb`, Tesseract reads none of the four figures surely and reports all of them, so the test failed as if HeOCR were wrong. It still checks with every model that no figure is lost in silence.

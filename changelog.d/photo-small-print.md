@@ -1,1 +1,0 @@
-- **Very small, hard photos are no longer left almost empty.** When heocr doubted most of the words it had read piece by piece, it kept the ordinary reading even if that one had found almost nothing. It now keeps the pieces when they hold at least as much text and look like words. Many of the words can still be wrong, and the photo still carries the `ocr_short_for_ink` warning.

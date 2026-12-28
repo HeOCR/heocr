@@ -1,1 +1,0 @@
-- **A row's code no longer appears a second time in its name in some scanned number tables.** Where a small mark stood beyond the column of codes, it was taken for a part of the name. The name was then read together with the code: "16" and "16 Carts". Such a mark is now left out. An asterisk or a bracket stays.
