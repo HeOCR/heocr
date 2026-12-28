@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 from heocr import extract
+from heocr.contract import Block, Line
 from heocr.models import LINE_READER
 from heocr.ocr import crnn, pieces as found
 from heocr.ocr.crnn import LineReading
@@ -119,6 +120,21 @@ class PassTest(unittest.TestCase):
         doc = _doc()
         doc.options["crnn"] = {"pointed_lines": False}
         self.assertEqual(self._page(firsts, [POINTED] * 5, [POINTED] * 5, doc=doc)[2:], (firsts, None))
+
+
+class KeptPointsTest(unittest.TestCase):
+    def test_a_scan_with_hidden_text_loses_no_points_to_the_pointed_reader(self):
+        texts, read = ["זוֹ אבן", "זוֹ אבן", PLAIN], ["זו אבן", "זוֹ אֶבֶן", POINTED]
+        for keep, first in ((True, texts[0]), (False, read[0])):
+            lines = [Line(text, [10, 20 * i, 90, 20 * i + 12]) for i, text in enumerate(texts)]
+            block = Block("text", "\n".join(texts), page=0, bbox=[10, 0, 90, 60], lines=lines, source="ocr")
+            doc = _doc()
+            doc._keep_points = keep
+            with self.subTest(keep=keep), patch.object(crnn, "marks_onto", return_value=(list(read), {})):
+                crnn._mark_page_lines(doc, (None, [0, 1, 2], None, None, None), [(block, line) for line in lines],
+                                      Image.new("L", (100, 60), 255), [(0, 0, 10, 10)] * 3)
+                self.assertEqual([line.text for line in lines], [first, *read[1:]])
+                self.assertEqual(block.text, "\n".join([first, *read[1:]]))
 
 
 class ArbitrateTest(unittest.TestCase):

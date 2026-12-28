@@ -1533,6 +1533,8 @@ def _mark_page_lines(doc, plan, lines, image, boxes) -> int:
         out, counts = marks_onto(pointed, [image.crop(boxes[i]) for i in chosen], texts, sure, arbitrate=mode == "arbitrate",
                                  modern=[modern[i] for i in chosen] if mode == "union" else None,
                                  count=lambda total: counted(doc, total))
+    if doc._keep_points:  # Tesseract's lines with points, which the pointed reader can leave bare
+        out = [before if len(_POINT.findall(after)) < len(_POINT.findall(before)) else after for before, after in zip(texts, out, strict=True)]
     if signal is not None:
         signal.update(lines=len(lines), **counts)
         doc._pointed_probe = signal
