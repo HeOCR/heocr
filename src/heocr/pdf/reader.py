@@ -3533,10 +3533,12 @@ def _own_line_reader(doc: Document, page_class, signals):
 
                 doc._crnn = line_reader_for(doc, lang)
                 selected_lang = lang
+            # The modern reader mostly leaves out the points of single words. Tesseract's lines are what a scan with hidden text had before.
+            doc._keep_points = not named and page_signals.get("invisible_share", 0.0) >= INVISIBLE_SHARE
             reason = None if doc._crnn is not None else "line_reader_unavailable"
         if reason:
             if reason != "line_reader_unavailable":
-                doc._crnn, selected_lang = original, None
+                doc._crnn, selected_lang, doc._keep_points = original, None, False
             if explicit or automatic and settings.get("line_reader"):
                 page_signals["ocr_line_reader_refused"] = {"model": lang, "reason": reason}
         else:
@@ -3550,7 +3552,7 @@ def _own_line_reader(doc: Document, page_class, signals):
                 select(engine_for(doc) if eligible else None, signals)
             yield None
     finally:
-        doc._crnn = original
+        doc._crnn, doc._keep_points = original, False
 
 
 def _print_sure(blocks) -> float:

@@ -151,7 +151,9 @@ def unwritable(text: str, alphabet) -> bool:
     return marks >= NIQQUD_LINE or any(c.isalpha() for c in missing)
 
 
-def _unwritable_for(reader, text: str) -> bool:
+def _unwritable_for(reader, text: str, keep_points: bool = False) -> bool:
+    if keep_points and _POINT.search(text):  # a reader can have the points in its alphabet and still leave them out
+        return True
     if getattr(reader, "convention_aware", False) is True and any(
         ("\u0591" <= char <= "\u05af" or char == "\u05bd") and char not in reader.alphabet
         for char in text
@@ -1405,7 +1407,7 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
             block.flags.append(NUMBER_FLAG)
         readings = [None if line else reading for line, reading in zip(latin, readings, strict=True)]
         readings = [sign or reading for reading, sign in zip(readings, own_sign, strict=True)]
-        kept = [reading is not None and not sign and (line._inserted or _unwritable_for(reader, line.text)
+        kept = [reading is not None and not sign and (line._inserted or _unwritable_for(reader, line.text, doc._keep_points)
                                            or comparison_lost(line.text, reading.text))
                 for line, reading, sign in zip(block.lines, readings, own_sign, strict=True)]
         doubtful = any(reading is None and not line for line, reading in zip(latin, readings, strict=True))
@@ -1571,7 +1573,7 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
             out.append((line, i))
             continue
         if (reading is None or not reading.text.strip() or line is not None and any(word.inserted for word in line.words)
-                or _unwritable_for(reader, before) or comparison_lost(before, reading.text)):
+                or _unwritable_for(reader, before, doc._keep_points) or comparison_lost(before, reading.text)):
             if line is not None:
                 out.append((line, i))
             continue
@@ -1687,7 +1689,7 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> 
             read_any = read_any or latin.text != line.text or any(latin.signs)
             continue
         if reading is not None and line.text.strip() and (
-                any(word.inserted for word in line.words) or _unwritable_for(reader, line.text)
+                any(word.inserted for word in line.words) or _unwritable_for(reader, line.text, doc._keep_points)
                 or comparison_lost(line.text, reading.text) or not reading.text.strip()):
             reading = None
         readings.append(LineReading(line.text, tuple((f, c / 100) for f, c in tesseract_figures((w.text, w.confidence) for w in line.words)))

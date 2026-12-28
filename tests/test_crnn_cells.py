@@ -301,7 +301,7 @@ class RereadLinesTest(unittest.TestCase):
         reader = mock.Mock()
         many_from_one(reader)
         reader.recognize.return_value = text
-        return SimpleNamespace(_crnn=reader, _time_limit=None, _deadline=None)
+        return SimpleNamespace(_crnn=reader, _time_limit=None, _deadline=None, _keep_points=False)
 
     def test_each_line_is_cropped_with_a_margin_clamped_and_read(self) -> None:
         image = Image.new("L", (100, 60), 255)
