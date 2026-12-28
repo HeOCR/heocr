@@ -6045,7 +6045,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         protected = {key for left, right, _ in late_rows for key in (left, right)}
         if gutter_reread and seams:
             protected.update(id(line) for line in running if any(id(word) in seams for word in line.words))
-        running, split_count = split_boxes(page_image, running, scale, protected=protected)
+        running, split_count = split_boxes(page_image, running, scale, protected=protected,
+                                           whole_items=bool(doc._reading_columns))
         if split_count:
             flags = flags + ["ocr_ink_gap_split"]
             signals["ocr_ink_gap_split"] = split_count

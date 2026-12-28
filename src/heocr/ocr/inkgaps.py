@@ -1,8 +1,10 @@
 """Separate OCR line boxes where several visual rows establish the same gap."""
 
+from collections import Counter
 from dataclasses import dataclass
 from itertools import pairwise
 from math import ceil, floor
+import re
 from statistics import median
 
 import numpy as np
@@ -11,6 +13,8 @@ from heocr.ocr.beside import _pieces
 from heocr.ocr.regions import INK_LEVEL
 from heocr.pdf.ocrhorizontal import _rule_runs
 from heocr.pdf.ocrtables import image_rulings
+
+_ITEM = re.compile(r"[^\w]*(\d{1,3}|[^\W\d_])[^\w]*")
 
 
 @dataclass(frozen=True)
@@ -73,11 +77,20 @@ def _gaps(image, lines, scale):
     return gaps, height
 
 
-def split_boxes(image, lines, scale, *, protected=()):
-    """Keep the source words and split before the normal layout and crop readers."""
+def _after_item_number(line, cut: int) -> bool:
+    """Whether the cut parts nothing but the number or letter of a list's item, at the line's right end, from its text."""
+    return cut == len(line.words) - 1 and _ITEM.fullmatch(max(line.words, key=lambda word: word.bbox[0]).text) is not None
+
+
+def split_boxes(image, lines, scale, *, protected=(), whole_items=False):
+    """Keep the source words and split before the normal layout and crop readers. ``whole_items``: a line that is a list's
+    item number and its text stays whole; read apart from its text, a number of one digit is easily taken for a letter."""
     if len(lines) < 4:
         return lines, 0
     gaps, height = _gaps(image, lines, scale)
+    if whole_items:
+        several = Counter(gap.line for gap in gaps)
+        gaps = [gap for gap in gaps if gap.ruled or several[gap.line] > 1 or not _after_item_number(lines[gap.line], gap.cut)]
     gaps = [gap for gap in gaps if id(lines[gap.line]) not in protected]
     cuts = {}
     for gap in gaps:

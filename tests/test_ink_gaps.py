@@ -39,6 +39,19 @@ class InkGapTest(unittest.TestCase):
         self.assertEqual([part.words for part in parts], [[word] for line in lines for word in line.words])
         self.assertEqual([part.bbox for part in parts], [word.bbox for line in lines for word in line.words])
 
+    def test_an_item_number_stays_with_its_text_in_a_column(self):
+        for numbers in (("1.", "2.", "3.", "4."), ("א.", "ב.", "ג.", "ד.")):
+            image, lines = columns()
+            items = []
+            for line, number in zip(lines, numbers):
+                first, second = line.words
+                words = [OcrWord(number, first.bbox, 90), OcrWord("פריט", second.bbox, 90)]
+                items.append(OcrLine(f"{number} פריט", line.bbox, words=words))
+            self.assertEqual(split_boxes(image, items, 2, whole_items=True), (items, 0))
+            self.assertEqual(split_boxes(image, items, 2)[1], 4)
+        image, lines = columns()  # words at the right end are no item numbers
+        self.assertEqual(split_boxes(image, lines, 2, whole_items=True)[1], 4)
+
     def test_dark_print_bridging_the_gap_blocks_the_cut(self):
         image, lines = columns()
         ImageDraw.Draw(image).line((208, 60, 356, 60), fill=0, width=2)

@@ -108,6 +108,17 @@ class CrnnTest(unittest.TestCase):
         sequence = LineReading("קוד: ATA-ACC-CGG")  # Tesseract's own order is not taken over
         self.assertEqual(ordered_as(sequence, "קוד: CGG-ACC-ATA").text, "קוד: ATA-ACC-CGG")
 
+    def test_figures_after_an_item_number_in_a_column(self):
+        for left, text in (("4321/2019 .1", "1. 4321/2019"), ("3.5.2019 .2", "2. 3.5.2019"), ("3.5.2019 2", "2 3.5.2019"),
+                           ("9.8.2020 - 3.5.2019 .8", "8. 3.5.2019 - 9.8.2020")):
+            with self.subTest(left):
+                reading = LineReading(text, (), left)
+                self.assertEqual(ordered_as(reading, left, in_column=True).text, text)
+                self.assertEqual(ordered_as(reading, left).text, left)  # elsewhere Tesseract's order stands
+                self.assertEqual(ordered_as(reading, left, in_column=True, english_above=lambda: True).text, left)
+        for left, text in (("12 34", "34 12"), ("1 234 567", "567 234 1")):
+            self.assertEqual(ordered_as(LineReading(text, (), left), left, in_column=True).text, left)
+
     def test_quotation_marks_without_a_partner(self):
         for text in ("קנינו (Latitude) ״Dell חדש", "Dell״ (Latitude)", '"(Latitude) ״Dell', "'Dell", "ר׳ יהודה (Dell) ״Lenovo"):
             with self.subTest(text=text):
