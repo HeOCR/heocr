@@ -15,6 +15,7 @@ from heocr.pdf.ocrhorizontal import _rule_runs
 from heocr.pdf.ocrtables import image_rulings
 
 _ITEM = re.compile(r"[^\w]*(\d{1,3}|[^\W\d_])[^\w]*")
+LISTED = 0.5  # of the lines start with an item's number, at least: the lines are a numbered list
 
 
 @dataclass(frozen=True)
@@ -77,20 +78,22 @@ def _gaps(image, lines, scale):
     return gaps, height
 
 
-def _after_item_number(line, cut: int) -> bool:
-    """Whether the cut parts nothing but the number or letter of a list's item, at the line's right end, from its text."""
-    return cut == len(line.words) - 1 and _ITEM.fullmatch(max(line.words, key=lambda word: word.bbox[0]).text) is not None
+def _starts_with_item(line) -> bool:
+    """Whether the number or letter of a list's item stands at the line's right end."""
+    return bool(line.words) and _ITEM.fullmatch(max(line.words, key=lambda word: word.bbox[0]).text) is not None
 
 
 def split_boxes(image, lines, scale, *, protected=(), whole_items=False):
-    """Keep the source words and split before the normal layout and crop readers. ``whole_items``: a line that is a list's
-    item number and its text stays whole; read apart from its text, a number of one digit is easily taken for a letter."""
+    """Keep the source words and split before the normal layout and crop readers. ``whole_items``: where the lines are a
+    numbered list, a line that is an item's number and its text stays whole; read alone, a number of one digit is easily taken
+    for a letter. The few numbers of a law's sections are no list: side headings stand beside them."""
     if len(lines) < 4:
         return lines, 0
     gaps, height = _gaps(image, lines, scale)
-    if whole_items:
+    if whole_items and sum(_starts_with_item(line) for line in lines) >= LISTED * len(lines):
         several = Counter(gap.line for gap in gaps)
-        gaps = [gap for gap in gaps if gap.ruled or several[gap.line] > 1 or not _after_item_number(lines[gap.line], gap.cut)]
+        gaps = [gap for gap in gaps if gap.ruled or several[gap.line] > 1 or gap.cut != len(lines[gap.line].words) - 1
+                or not _starts_with_item(lines[gap.line])]
     gaps = [gap for gap in gaps if id(lines[gap.line]) not in protected]
     cuts = {}
     for gap in gaps:

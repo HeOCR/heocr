@@ -1426,6 +1426,14 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
             block.flags.append("crnn_empty_line")
             readings = [None if nothing and _sureness(line) >= EMPTY_LINE_SURE else reading
                         for line, nothing, reading in zip(block.lines, empty, readings, strict=True)]
+        if getattr(doc, "_reading_columns", False):
+            turned = [line for line, reading in zip(block.lines, readings, strict=True)
+                      if reading is None and _ITEM_AT_RIGHT.fullmatch(line.text.strip())]
+            for line in turned:  # Tesseract's own line, read from the left
+                line.text = logical_with_order(line.text.strip())[0]
+                line._align_words()
+            if turned:
+                block.text = "\n".join(line.text for line in block.lines)
         if all(reading is None for reading in readings):
             if notes:
                 block.checks = {**(block.checks or {}), "number_readings": [*((block.checks or {}).get("number_readings") or ()), *notes]}

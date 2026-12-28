@@ -49,6 +49,9 @@ class InkGapTest(unittest.TestCase):
                 items.append(OcrLine(f"{number} פריט", line.bbox, words=words))
             self.assertEqual(split_boxes(image, items, 2, whole_items=True), (items, 0))
             self.assertEqual(split_boxes(image, items, 2)[1], 4)
+            sections = items + [OcrLine("פריט", [355, y, 445, y + 10], words=[OcrWord("פריט", [355, y, 445, y + 10], 90)])
+                                for y in range(150, 240, 15)]  # few numbers among many lines are no list
+            self.assertEqual(split_boxes(image, sections, 2, whole_items=True)[1], 4)
         image, lines = columns()  # words at the right end are no item numbers
         self.assertEqual(split_boxes(image, lines, 2, whole_items=True)[1], 4)
 
