@@ -41,7 +41,7 @@ HEIGHTS = (30, 44, 60)  # pixels: the mark is read at each
 VOTES = 2  # of those readings agree ...
 LIKELY = 50.0  # ... the surest of them this sure
 THIN = 0.46  # width to height: of all digits only a 1 is thinner than this
-SURE = 80.0  # and every one of them, where the ink may be something else
+SURE = 80.0  # and every one of them, where the ink may be something else or a reading differs
 EDGE = 1.5  # looked at beyond that, so that no number is cut
 INK = (0.5, 0.22)  # how dark, from paper to the line's blackest: the thin strokes of a small digit are grey, and it falls in pieces at the first
 CLOSE = 0.9  # a bracket after the number is this near
@@ -139,6 +139,7 @@ def find(gray, line: OcrLine, raised=RAISED, over=OVER[0], ink=INK[0]) -> list[M
         parts.append((int(first.min()), int(rows.min()), int(last.max()) + 1, int(rows.max()) + 1))
         if _bracket(rows, first, last):
             bowed.add(parts[-1])
+    specks = [part for part in parts if part[3] - part[1] >= 2 and part[2] - part[0] >= 2]  # the dot of a small question mark is no more
     parts = [part for part in parts if part[3] - part[1] >= 3]
     signs = [part for part in parts if 0.4 * high < part[3] - part[1] < 1.25 * high and (part[1] + part[3]) / 2 > top - y0]  # not the line above
     if len(signs) < 4:
@@ -171,6 +172,8 @@ def find(gray, line: OcrLine, raised=RAISED, over=OVER[0], ink=INK[0]) -> list[M
         rest = [part for part in parts if part not in group and part[3] > head + 0.1 * letter and part[1] < base + 0.1 * letter]
         lean = 0.15 * (c - a)  # the dot of a slanted question mark does not stand straight under it
         if any(part[1] >= d - 1 and a - lean <= (part[0] + part[2]) / 2 <= c + lean for part in rest):
+            continue
+        if any(d <= part[1] < d + 0.35 * letter and part[3] <= base + 0.1 * letter and a <= (part[0] + part[2]) / 2 <= c for part in specks):
             continue
         if any(part[0] < c - 1 and part[2] > a + 1 for part in rest):
             continue
@@ -227,6 +230,8 @@ def _agreed(mark: Mark, readings) -> str:
     text, sure = max(votes.items(), key=lambda vote: (len(vote[1]), max(vote[1])))
     if len(sure) < VOTES or max(sure) < LIKELY or text[0] == "0":
         return ""
+    if len(sure) < len(readings) and min(sure) < SURE and (not mark.bracket or text == "5" or len(votes) > 1):
+        return ""  # a faint 8 is read as a 5 twice, and once as a letter; with a bracket after it any other number is one
     if len(text) != mark.digits and not (len(text) < mark.digits and len(sure) == len(readings) and min(sure) >= SURE):
         return ""  # a digit in two pieces is let through only when every reading is sure
     if mark.digits == 1 and text != "1" and mark.box[2] - mark.box[0] < THIN * (mark.box[3] - mark.box[1]):
@@ -343,8 +348,9 @@ def _put_closed(line: OcrLine, mark: Mark, text: str) -> bool:
         return False
     if not own and not beside:
         near = min(((word.bbox[0] - mark.box[2]) / mark.size for word in line.words if word.bbox[2] > mark.box[2] + mark.size), default=None)
-        if near is not None and near > min(mark.right, AWAY) + 0.5 or near is None and mark.right <= JOINED:
-            return False  # the ink beside it is not of this line: a yod before a bracket in another column
+        out = (mark.bracket[0] - max(word.bbox[2] for word in line.words)) / mark.size  # how far it stands before the line's first word
+        if near is not None and near > min(mark.right, AWAY) + 0.5 or near is None and mark.right <= max(JOINED, out):
+            return False  # the ink beside it is not of this line: a yod before a bracket in another column, or that column's own number
     number, stops = mark.text + ")", ""
     if own:
         stops = _CLOSED.match(own[-1].text).group(2)
@@ -469,6 +475,8 @@ def _put(line: OcrLine, mark: Mark, word: OcrWord, side: str, text: str) -> bool
     if alone and re.fullmatch(r"\d+", alone[0].text) and len(alone[0].text) > len(mark.text) and (
             alone[0].text.startswith(mark.text) or alone[0].text.endswith(mark.text)):
         return False  # the page read more of its digits
+    if mark.text in ("66", "99") and any(_QUOTE.search(other.text) for other in (word, *alone)):
+        return False  # the quotation mark itself
     own = None if alone and not _over(word, mark) else _reread(word, text, follows)
     if own is None:
         if _over(word, mark):
@@ -578,7 +586,7 @@ def carry(text: str, raised: Raised) -> str | None:
         return None  # letters that the other reading has here
     if raised.after and before >= 0 and " " not in between:
         return None  # one word there: a formula, or two words run together
-    if (there := re.search(r"\d+", between)) and there.group() not in (number[:len(there.group())], number[-len(there.group()):]) and not raised.sure:
+    if re.search(r"\d", between) and not raised.sure:
         return None  # the two readings give different numbers
     head, bracket, stop = _PUT.fullmatch(raised.text).groups()
     closes = [i for i, sign in enumerate(between) if sign == ")"] if bracket else []

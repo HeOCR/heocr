@@ -185,6 +185,14 @@ class NoteMarksTest(unittest.TestCase):
         for left in (388, 381):  # straight under it, and beside its foot as in a slanted letter
             dot = lambda draw, left=left: draw.rectangle((left, 130, left + 3, 135), fill=30)
             self.assertEqual(self.marks(("2", 383, 96), change=dot), [])
+        tiny = lambda draw: draw.rectangle((388, 124, 389, 125), fill=30)  # two pixels, as in small print on a rough scan
+        self.assertEqual(self.marks(("2", 383, 96), change=tiny), [])
+
+    def test_a_quotation_mark_is_not_the_number_99(self):
+        end = 400 + WIDTH
+        for number, wanted in (("99", 'word"'), ("98", 'word98')):
+            words, _ = self.run_on([("another", 100, "HHHHH"), ('word"', 400, "HHHHHH")], [(number, end + 4, 96)], [number], ["word"])
+            self.assertEqual(words[1], wanted)
 
     def test_a_number_cut_by_the_edge_of_the_look_is_not_taken(self):
         short, end = ("הגן", 400, "HHHH"), 400 + round(LETTERS.getlength("HHHH"))
@@ -197,6 +205,17 @@ class NoteMarksTest(unittest.TestCase):
         mark = note_marks.Mark((0, 0, 20, 15), 2, 30.0, 0.2, 9.0, 236)
         self.assertEqual(note_marks._agreed(mark, [("59", 65.0), ("59", 57.0), ("99", 53.0)]), "")
         self.assertEqual(note_marks._agreed(mark, [("59", 95.0), ("59", 97.0), ("99", 53.0)]), "59")
+
+    def test_where_one_reading_differs_the_others_must_be_sure(self):
+        mark = note_marks.Mark((0, 0, 14, 20), 1, 30.0, 0.2, 9.0, 236)
+        for bracket in (None, (-9, 0, -3, 32)):
+            mark.bracket = bracket
+            self.assertEqual(note_marks._agreed(mark, [("5", 88.0), ("5", 62.0), ("s", 73.0)]), "")
+            self.assertEqual(note_marks._agreed(mark, [("4", 97.0), ("4", 97.0), ("d", 7.0)]), "4")
+            self.assertEqual(note_marks._agreed(mark, [("5", 88.0), ("5", 62.0), ("5", 73.0)]), "5")
+            # The bracket after it shows that a number stands there: then two are enough, unless the third is another number.
+            self.assertEqual(note_marks._agreed(mark, [("a", 72.0), ("7", 70.0), ("7", 93.0)]), "7" if bracket else "")
+            self.assertEqual(note_marks._agreed(mark, [("8", 80.0), ("8", 51.0), ("5", 45.0)]), "")
 
 
 class ClosedNumberTest(unittest.TestCase):
@@ -263,6 +282,14 @@ class ClosedNumberTest(unittest.TestCase):
         self.assertEqual(self.read(image, line, number="5")[0], 1)
         ImageDraw.Draw(image).text((306, 100), "H", font=LETTERS, fill=30)  # the letter before it, which this line does not have
         self.assertEqual(self.read(image, page((FIRST, SECOND))[1], number="5"), (0, ["הגן", "נפתח"]))
+
+    def test_a_number_nearer_to_the_next_column_is_not_this_lines(self):
+        right = 700 + round(LETTERS.getlength("HHHHH"))
+        for bracket, letter, count in ((right + 12, None, 1), (right + 60, right + 102, 0)):
+            image, line = self.line(mark=("5", bracket + 20, 96), bracket=bracket)
+            if letter:
+                ImageDraw.Draw(image).text((letter, 100), "H", font=LETTERS, fill=30)
+            self.assertEqual(self.read(image, line, number="5", again="הגן")[0], count)
 
     def test_the_second_look_counts_where_the_first_reads_nothing(self):
         image, line = self.line()
@@ -355,8 +382,9 @@ class CarryTest(unittest.TestCase):
             plain = ("", "ראההגן") if text.startswith("5") else ("הגןנפתח", "ראה")
             self.assertEqual(note_marks.carry(text, note_marks.Raised(*plain, "4", sure=True)), wanted)
             self.assertIsNone(note_marks.carry(text, note_marks.Raised(*plain, "4", sure=False)), text)
-        # A part of the same number is no other number.
-        self.assertEqual(note_marks.carry("הגן נפתח4 ראה", note_marks.Raised("הגןנפתח", "ראה", "47", sure=False)), "הגן נפתח47 ראה")
+        # The same for one with a digit more: that can be the bracket after the number.
+        for sure, wanted in ((True, "הגן נפתח47 ראה"), (False, None)):
+            self.assertEqual(note_marks.carry("הגן נפתח4 ראה", note_marks.Raised("הגןנפתח", "ראה", "47", sure=sure)), wanted)
 
     def test_a_digit_of_the_number_is_not_taken_for_a_letter_before_it(self):
         # The page's recognizer saw a letter more before the number than the reader did: it is there already.
