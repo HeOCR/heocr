@@ -7,7 +7,7 @@
 - our own readers for office files and web pages;
 - OCR, where the text exists only as an image.
 
-Every decision is recorded in the output. Text that could not be read is reported in `unread`, never dropped silently.
+Every decision is recorded in the output. Text that heocr knows it could not read is reported in `unread`; OCR can also miss text without noticing.
 
 The [measured OCR models](#automatic-ocr-routing) are available on Hugging Face and Zenodo.
 
