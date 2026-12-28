@@ -24,6 +24,7 @@ CODES = 2  # columns of codes at one edge, at most
 WORDS = 4  # of one code, at most: "16, 17, 18"
 COUNTED = 0.7  # of the numbers follow the one before, at least, where they only number the rows
 _CODE = re.compile(r"(?!(18|19|20)\d\d$)\d{1,4}([-–,./]+\d{0,4})*|[A-Z]([-–,][A-Z\d]+)*([-–,]\d+)*")
+_SCRAP = re.compile(r"[^\w*†‡§()\[\]]+")  # a mark that says nothing. An asterisk or a bracket can belong to the code
 
 
 def _strip(lines, height, side, words_of_code):
@@ -93,6 +94,17 @@ def _outside(cell, cut, strip, side, height) -> set[int]:
     return held
 
 
+def _scraps(cell, held, side) -> set[int]:
+    """The marks that stand further out than the code on their line (``held``: the words of the codes): scraps of what is
+    printed beside the table. With one among its words, a name would reach over the code, and be read with it."""
+    out: set[int] = set()
+    for piece in cell:
+        codes = [side * w.bbox[0 if side > 0 else 2] for w in piece.words if id(w) in held]
+        if codes:
+            out.update(id(w) for w in piece.words if _SCRAP.fullmatch(w.text) and side * w.bbox[2 if side > 0 else 0] <= min(codes))
+    return out
+
+
 def apart(table: TableRows) -> TableRows:
     """The table with a column for the codes at each edge that has them, or the table itself."""
     if not table.cell_boxes or table.spans or table.rowspans:
@@ -129,7 +141,8 @@ def apart(table: TableRows) -> TableRows:
                 break  # without a heading over each, the two can be one column
             new, places = [], []
             for row, box, held in zip(rows, boxes, outer):
-                codes, names = ([Piece(piece.line, words) for piece in row[c] if (words := [w for w in piece.words if (id(w) in held) == own])]
+                scraps = _scraps(row[c], held, side)
+                codes, names = ([Piece(piece.line, words) for piece in row[c] if (words := [w for w in piece.words if (id(w) in held) == own and id(w) not in scraps])]
                                 for own in (True, False))
                 a, top, b, bottom = box[c]
                 at = min(max(cut, a), b)

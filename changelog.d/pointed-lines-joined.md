@@ -1,0 +1,1 @@
+- **Text views: lines with vowel points are joined into paragraphs by the same rules as lines without them.** The points were counted as letters, and words were compared with their points on. So the last line of a paragraph could stand apart, and a word broken at the end of a line could keep its hyphen, or get a space after it. The record is unchanged.
