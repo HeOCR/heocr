@@ -75,7 +75,6 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 - **Scans: more places where two printed rows ran together are now listed as unread.** Where the two could not be read apart, a place was left out of `unread` as soon as either row stood in another line, even if the text lacked the other one. Now heocr looks for each of the two by itself, and the box (`ocr_line_unread`) covers what it did not find. A lost row can still go unlisted, and a place where nothing is missing can be listed. Letters whose thin strokes the scan has lost are no longer taken for two rows, nor is a ruled line for a row.
 
-- **Hard photos keep more of their text.** When heocr doubted most of the words it had read piece by piece, it kept the ordinary reading, even if that one had found much less. It now keeps the pieces when they hold at least as much text and look like words, so some very small photos are no longer left almost empty. This can also happen on a scan that heocr takes for a photo. Many of the words can still be wrong. The page carries the `ocr_short_for_ink` warning when at least a tenth of the text found on it gave no words or only doubtful ones.
 
 - **Numbers in scanned tables lose fewer decimal points.** Where the table reader was not sure enough of a cell, Tesseract's reading stayed, and that often has no point: 79 for 7.9. If the two readings have the same digits and differ only in the point, the cell now gets the point.
 
