@@ -350,12 +350,32 @@ class CarryTest(unittest.TestCase):
         for text in ("הגן נפתח4 ראה", "הגן נפתח גם ראה", "הגן נפתחראה", "אחר לגמרי"):
             self.assertIsNone(self.carry(text, "4"), text)
 
+    def test_a_number_the_reader_read_otherwise_goes_only_for_a_sure_one(self):
+        for text, wanted in (("הגן נפתח5 ראה", "הגן נפתח4 ראה"), ("5 ראה הגן", "4 ראה הגן")):
+            plain = ("", "ראההגן") if text.startswith("5") else ("הגןנפתח", "ראה")
+            self.assertEqual(note_marks.carry(text, note_marks.Raised(*plain, "4", sure=True)), wanted)
+            self.assertIsNone(note_marks.carry(text, note_marks.Raised(*plain, "4", sure=False)), text)
+        # A part of the same number is no other number.
+        self.assertEqual(note_marks.carry("הגן נפתח4 ראה", note_marks.Raised("הגןנפתח", "ראה", "47", sure=False)), "הגן נפתח47 ראה")
+
+    def test_a_digit_of_the_number_is_not_taken_for_a_letter_before_it(self):
+        # The page's recognizer saw a letter more before the number than the reader did: it is there already.
+        self.assertIsNone(self.carry('הגן הנפ"ח17, ראה', "17,", before="הגן הנפיחי"))
+        self.assertIsNone(self.carry("17 ראה הגן", "17", before="י", after="ראההגן"))
+
+    def test_a_number_read_before_the_figure_it_follows_is_not_put_twice(self):
+        self.assertIsNone(self.carry("הגן נפתח ב-45.919/15", " 45", before="הגן נפתח ב91915", after=""))
+        self.assertEqual(self.carry("הגן נפתח ב-919/15.", ". 45", before="הגן נפתח ב91915", after=""), "הגן נפתח ב-919/15. 45")
+
     def test_the_lines_that_were_looked_at_stay_as_they_were(self):
         image, line = page([FIRST, SECOND], [("14", 370, 96)])
         before = [word.text for word in line.words]
         found = note_marks.look(image, [line], Scripted("14"), Scripted("נפתח", lang="heb"))
         self.assertEqual([word.text for word in line.words], before)
         self.assertEqual([(one.before, one.after, one.text) for one in found[0]], [("הגןנפתח", "", "14")])
+        self.assertTrue(found[0][0].sure)
+        found = note_marks.look(image, [line], Scripted("14", sure=70.0), Scripted("נפתח", lang="heb"))
+        self.assertEqual((found[0][0].text, found[0][0].sure), ("14", False))
 
     def test_words_keep_their_boxes_and_a_new_one_gets_the_numbers(self):
         line = OcrLine("הגן נפתח)", [400.0, 0.0, 900.0, 40.0], [90.0, 80.0], words=[OcrWord("הגן", [700.0, 0.0, 900.0, 40.0], 90.0), OcrWord("נפתח)", [400.0, 0.0, 600.0, 40.0], 80.0)])

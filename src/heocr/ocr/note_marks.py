@@ -86,6 +86,7 @@ class Mark:
     quoted: bool = False  # quotation marks stand between the word and it
     soft: bool = False  # found at the softer bound
     put: tuple[OcrWord, int, int] | None = None  # the word it was put in, and where in its text
+    sure: bool = False  # every reading gave this number, and surely
 
 
 def _letters(text: str) -> str:
@@ -425,7 +426,9 @@ def _read(gray, lines, numbers, engine, stop) -> list[tuple[OcrLine, Mark]]:
     crops = [_crop(gray, mark, height) for _, mark in single for height in HEIGHTS]
     readings = read_crops(numbers, crops, psm=7)
     for k, (_, mark) in enumerate(single):
-        mark.text = _agreed(mark, readings[k * len(HEIGHTS):(k + 1) * len(HEIGHTS)])
+        own = readings[k * len(HEIGHTS):(k + 1) * len(HEIGHTS)]
+        mark.text = _agreed(mark, own)
+        mark.sure = all(_numbers(text) == mark.text and confidence >= SURE for text, confidence in own)
     marks, done = [], set()
     for k, (line, mark) in enumerate(single):
         if k in done:
@@ -505,6 +508,7 @@ class Raised(NamedTuple):
     after: str  # ... and after it
     text: str  # what stands from the last of those before it up to the next space: signs, the number, its bracket and stop
     box: tuple = ()  # its place on the page, in pixels
+    sure: bool = True  # whether it may stand in place of another number that the other reading has there
 
 
 def look(gray, lines, numbers, engine, stop=lambda: False) -> dict[int, list[Raised]]:
@@ -514,21 +518,38 @@ def look(gray, lines, numbers, engine, stop=lambda: False) -> dict[int, list[Rai
     done = _read(gray, copies, numbers, engine, stop)
     out: dict[int, list[Raised]] = {}
     for k, line in enumerate(copies):
-        own = [(*mark.put, mark.box) for of, mark in done if of is line]
+        own = [(*mark.put, mark) for of, mark in done if of is line]
         if not own:
             continue
         spans, at = [], 0
         for word in line.words:
-            spans += [(at + start, at + end, box) for put, start, end, box in own if put is word]
+            spans += [(at + start, at + end, mark) for put, start, end, mark in own if put is word]
             at += len(word.text) + 1
         text = " ".join(word.text for word in line.words)
         plain = [i for i, letter in enumerate(text) if letter.isalnum() and not any(a <= i < b for a, b, _ in spans)]
-        for start, end, box in spans:
+        for start, end, mark in spans:
             before, after = [i for i in plain if i < start], [i for i in plain if i >= end]
             last = text.find(" ", end)
             out.setdefault(k, []).append(Raised("".join(text[i] for i in before), "".join(text[i] for i in after),
-                                                text[before[-1] + 1 if before else 0:last if last >= 0 else len(text)], tuple(box)))
+                                                text[before[-1] + 1 if before else 0:last if last >= 0 else len(text)], tuple(mark.box), mark.sure))
     return out
+
+
+def _beside(line: str, seen: str, pairs: dict[int, int], at: int, step: int) -> int | None:
+    """The place in ``seen`` of the sign at ``at`` in ``line``, or of the nearest one beyond it (against ``step``) that both readings
+    have, moved on by the signs between the two. A digit there is not taken for a letter: it may be of the number itself."""
+    for k in range(SLIP):
+        if (place := pairs.get(at - step * k)) is None:
+            continue
+        for j in range(k):
+            sign = place + step
+            if not 0 <= sign < len(seen):
+                return None
+            if seen[sign].isdecimal() != line[at - step * (k - 1 - j)].isdecimal():
+                break
+            place = sign
+        return place
+    return None
 
 
 def carry(text: str, raised: Raised) -> str | None:
@@ -537,8 +558,8 @@ def carry(text: str, raised: Raised) -> str | None:
     seen, line = "".join(text[i] for i in units), raised.before + raised.after
     pairs = {a + k: b + k for a, b, size in SequenceMatcher(None, line, seen, autojunk=False).get_matching_blocks() for k in range(size)}
     at = len(raised.before)
-    before = next((pairs[at - 1 - k] + k for k in range(min(SLIP, at)) if at - 1 - k in pairs), None) if at else -1
-    after = next((pairs[at + k] - k for k in range(min(SLIP, len(raised.after))) if at + k in pairs), None) if raised.after else len(units)
+    before = _beside(line[:at], seen, {a: b for a, b in pairs.items() if a < at}, at - 1, 1) if at else -1
+    after = _beside(line, seen, {a: b for a, b in pairs.items() if a >= at}, at, -1) if raised.after else len(units)
     if before is None or after is None or before >= after:
         return None
     start, end = units[before] + 1 if before >= 0 else 0, units[after] if after < len(units) else len(text)
@@ -549,10 +570,16 @@ def carry(text: str, raised: Raised) -> str | None:
         return None  # read already
     if (figure := re.search(r"\d+\Z", raised.before)) and re.search(rf"(?<!\d){number}{figure.group()}\Z", text[:start]):
         text, start, end = text[:start - len(figure.group()) - len(number)] + figure.group() + text[start:], start - len(number), end - len(number)
+    elif figure and (run := re.search(r"\d[\d.,:/\u2013-]*\Z", text[:start])):
+        digits = _numbers(run.group())
+        if len(digits) > len(number) and digits.startswith(number) and digits[len(number):] == figure.group():
+            return None  # read already, before the figure it follows: "45.919/15" for "919/15.45"
     if not re.fullmatch(r"[\u05d5\u05d9]{0,2}[^\u05d0-\u05eaA-Za-z]*", between):
         return None  # letters that the other reading has here
     if raised.after and before >= 0 and " " not in between:
         return None  # one word there: a formula, or two words run together
+    if (there := re.search(r"\d+", between)) and there.group() not in (number[:len(there.group())], number[-len(there.group()):]) and not raised.sure:
+        return None  # the two readings give different numbers
     head, bracket, stop = _PUT.fullmatch(raised.text).groups()
     closes = [i for i, sign in enumerate(between) if sign == ")"] if bracket else []
     closes = closes[min(head.count(")"), len(closes) - 1):] if closes else []
