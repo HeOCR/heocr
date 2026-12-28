@@ -1,1 +1,0 @@
-- **Scans: an upright page with a ruled table is no longer read on its side.** The lines of the table could hide its words from the check of which way up the page lies; heocr then turned the page and returned the table as a few rows of nonsense. Before heocr turns such a page, it now looks again without the table's lines.
