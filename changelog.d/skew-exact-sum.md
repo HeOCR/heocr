@@ -1,1 +1,0 @@
-- **Python 3.11 no longer finds a straight page slightly tilted.** When two angles looked equally good, rounding could choose the wrong one, and the page was turned by a degree before it was read.

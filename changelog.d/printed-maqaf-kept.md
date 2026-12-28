@@ -1,1 +1,0 @@
-- **Scans: a printed maqaf is kept more often where the line reader had written a hyphen.** In some typefaces the line reader wrote a hyphen for it ("אחר-כך", "ב-23"), though Tesseract had seen the maqaf. Now Tesseract's maqaf is kept where the stroke stands at the top of the letters in the picture. A printed hyphen stands lower, at the middle of the letters.
