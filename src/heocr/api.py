@@ -1110,6 +1110,10 @@ def extract(
         repair_ocr_ellipses(doc)
         repair_ocr_sign_order(doc)
         repair_ocr_range_order(doc)
+        if ocr and getattr(doc, "_rtl", False):
+            from heocr.ocr.rtl_number_commas import apply_falling
+
+            apply_falling(doc.blocks)
     from heocr.ocr import call_failures
 
     if ocr and ocr_note_order and (kind.format == "pdf" or kind.format in IMAGE_FORMATS):

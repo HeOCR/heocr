@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw
 
 import heocr
 from heocr import repairs
-from heocr.contract import Block, Line
+from heocr.contract import Block, Line, Page
 from heocr.models import LINE_READER
 from heocr.ocr.crnn import LineReading
 from heocr.ocr.rtl_number_commas import apply_falling, falling_apart, restore
@@ -61,14 +61,14 @@ class RtlNumberCommasTest(unittest.TestCase):
         self.assertEqual(restore(BEFORE, [replace(words[0], text="47"), *words[1:]], image), BEFORE)
 
     def test_falling_numbers_can_be_no_single_number(self):
-        for text, expected in (("5, 6, 8,7, 10", "5, 6, 7, 8, 10"), ("גוש: 5, 9,8,7, 10, 11", "גוש: 5, 7, 8, 9, 10, 11"), ("חלקות 14,13,12,11", "חלקות 11, 12, 13, 14"),
+        for text, expected in (("5, 6, 8,7, 10", "5, 6, 7, 8, 10"), ("גוש: 5, 9,8,7, 10, 11", "גוש: 5, 7, 8, 9, 10, 11"), ("4, 505,504,503,502,501, 9", "4, 501, 502, 503, 504, 505, 9"), ("חלקות 14,13,12,11", "חלקות 11, 12, 13, 14"),
                                ("5, 6, 1804,1803, 7", "5, 6, 1803, 1804, 7"), ("5, 6, 1804,803, 9", "5, 6, 803, 1804, 9"), ("98, 99, 101,100,99", "98, 99, 99, 100, 101"),
                                ("1801 ,1802 ,1804,1803 ,1805", "1801 ,1802 ,1803 ,1804 ,1805"), ("5, 6, 8,7, 12,345", "5, 6, 7, 8, 12,345")):
             with self.subTest(text=text):
                 self.assertEqual(falling_apart(text), expected)
 
     def test_numbers_that_can_be_one_or_are_printed_tight_stay(self):
-        for text in ("5, 6, 812,811, 9", "5, 6, 987,654,321, 9", "5, 6, 7,8,9, 10", "5, 6, 7,7, 10", "5, 6, 9,7,8, 10", "Sections 5, 6, 8,7, 10", "5, 6, 7, 8, 12,3.5", "5, 6, 7, 1/9,8", "גוש 8,7", "5, 6, 7"):
+        for text in ("5, 6, 812,811, 9", "5, 6, 987,654,321, 9", "5, 6, 987,654,321,210, 9", "5, 6, 7,8,9, 10", "5, 6, 7,7, 10", "5, 6, 9,7,8, 10", "Sections 5, 6, 8,7, 10", "5, 6, 7, 8, 12,3.5", "5, 6, 7, 1/9,8", "גוש 8,7", "5, 6, 7"):
             with self.subTest(text=text):
                 self.assertEqual(falling_apart(text), text)
 
@@ -84,6 +84,26 @@ class RtlNumberCommasTest(unittest.TestCase):
         self.assertEqual([(r["rule"], r["count"]) for r in found.repairs], [("ocr_falling_list_numbers", 1)])
         for other in others:
             self.assertEqual((other.text, other.lines[0].text, other.repairs), ("5, 6, 8,7, 9", "5, 6, 8,7, 9", []))
+        joined, apart = block(), block()
+        joined.text, apart.text = "חלקות 5, 6, 8,7, 9 בגוש", "חלקות"  # the paragraph isn't its lines one under the other
+        apply_falling([joined, apart])
+        self.assertEqual((joined.text, joined.lines[0].text), ("חלקות 5, 6, 7, 8, 9 בגוש", "5, 6, 7, 8, 9"))
+        self.assertEqual((apart.text, apart.lines[0].text, apart.repairs), ("חלקות", "5, 6, 8,7, 9", []))
+
+    def test_a_page_read_in_pieces_is_repaired_too(self):
+        def in_pieces(doc, index, page, width, height, *_, **__):
+            doc._rtl = True
+            line = Line("5, 6, 8,7, 9", [0, 0, 90, 12], _words=(("5, 6, 8,7, 9", 90.0),))
+            doc.blocks.append(Block("text", line.text, page=index, bbox=[0, 0, 90, 12], source="ocr", ocr={"engine": "crnn"}, lines=[line], flags=["ocr_photo_pieces"]))
+            doc.pages.append(Page(index, width, height, "T5", "ocr", {}, {"chars_total": 0, "chars_read": 0, "chars_ocr": 8, "status": "ocr"}, ["ocr_photo_pieces"]))
+
+        image, raster = Image.new("L", (210, 260), 245), BytesIO()
+        ImageDraw.Draw(image).rectangle((30, 100, 180, 130), fill=18)
+        image.save(raster, "PNG", dpi=(300, 300))
+        for on, text in ((True, "5, 6, 7, 8, 9"), (False, "5, 6, 8,7, 9")):
+            with self.subTest(repairs=on), patch("heocr.pdf.reader._ocr_page_routed", side_effect=in_pieces):
+                doc = heocr.extract(raster.getvalue(), repairs=on)
+                self.assertEqual(doc.text.strip(), text)
 
     def test_scanned_page_requires_opt_in_and_repairs(self):
         image = Image.new("L", (210, 260), 245)
