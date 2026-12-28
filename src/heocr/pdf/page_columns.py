@@ -36,6 +36,8 @@ CROSSING, MOST_CROSSING = 0.6, 3  # of the white that every other row leaves at 
 CENTRED = 0.12  # of the width of the two columns: a heading over both leaves this much free at either side, a column's line does not
 THIN = 0.4  # line heights: a lower row is a ruling, and goes with a row close to it
 FAR, MARK = 4, 9  # line heights of white before the outermost of them, and how high it may be then: a stamp or a mark in the corner
+NOTE_RULE, NOTES, ENDED = 0.12, 0.06, 0.25  # of a column's width: a ruling this long at the foot of one column stands over the page's
+# footnotes; how near the gap's end it is, of the page's height; and how much print the other column has beside it at most, a catchword
 RULING_REACH = 0.012  # of the page's height: a ruling this near the gap's end that goes on across it closes a table
 DOT = 0.35, 0.5  # line heights: a mark this low and narrow is a full stop or one of the dots that lead to a page number
 PAIRED, OFF, FEW_FULL = 0.65, 0.2, 0.3  # of one column's rows with a row of the other beside them; how many line heights off that may be;
@@ -296,6 +298,7 @@ def _own_rows(ink, middle: int, top: int, bottom: int) -> tuple[int, int]:
             rows.append((a, b))
     rows = [(a, b) for a, b in rows if b > top and a < bottom and b - a >= THIN * line]  # nor is dirt a row
     top, bottom = _uncrossed(ink, middle, top, bottom, rows)
+    bottom = _over_notes(ink, middle, top, bottom)
     rows = [(a, b) for a, b in rows if b > top and a < bottom]
     for foot in (True, False):
         for step in range(MOST_LOOSE):
@@ -309,6 +312,23 @@ def _own_rows(ink, middle: int, top: int, bottom: int) -> tuple[int, int]:
             top, bottom = (top, min(bottom, cut)) if foot else (max(top, cut), bottom)
             rows.pop(-1 if foot else 0)
     return top, bottom
+
+
+def _over_notes(ink, middle: int, top: int, bottom: int) -> int:
+    """The columns' foot above the ruling over the page's footnotes, where the gap runs on into them: a word space of a note's first
+    line can stand at the gap, and the line belongs to the page all the same where the next one goes across. Beside the ruling the
+    other column has ended."""
+    height, narrow = len(ink), round(NARROWEST * ink.shape[1] / 2)
+    if not ink[bottom:bottom + round(BAND * height), middle - narrow:middle + narrow].any():
+        return bottom
+    for side, other in ((ink[:, middle:], ink[:, :middle]), (ink[:, :middle], ink[:, middle:])):
+        for y in range(bottom - 1, max(top, bottom - round(NOTES * height)), -1):
+            if max((b - a for a, b in _runs(side[y])), default=0) >= NOTE_RULE * side.shape[1]:
+                near = round(BAND / 2 * height)  # on paper that is not flat the note's other end can stand as high as the ruling
+                if other[y - near // 2:y - 1].any(0).mean() > ENDED:
+                    break
+                return min(range(y - near, min(bottom, y + near)), key=lambda row: (int(ink[row].sum()), abs(row - y)))
+    return bottom
 
 
 def _uncrossed(ink, middle: int, top: int, bottom: int, rows) -> tuple[int, int]:

@@ -174,6 +174,22 @@ class FindTest(unittest.TestCase):
         self.assertGreater(page_columns.find(sheet_with((400, 494), (506, 600))).top * 1400, 188)
         self.assertLess(page_columns.find(sheet_with((60, 480), (520, 940))).top * 1400, 180)  # a line of each column
 
+    def test_footnotes_under_a_ruling(self):
+        """The first line of the page's notes leaves a word space at the gap, the next one goes across: both are the page's."""
+        def sheet_with(*lines):
+            image = sheet(head=False)
+            draw = ImageDraw.Draw(image)
+            draw.rectangle((720, 1194, 940, 1195), fill=40)  # the last line of the columns ends at 1186
+            for y, *parts in lines:
+                for x0, x1 in parts:
+                    words(draw, x0, x1, y)
+            return image
+
+        first, across, own = (1206, LEFT, RIGHT), (1231, (60, 470), (470, 940)), (1231, LEFT, RIGHT)
+        columns = page_columns.find(sheet_with(first, across))
+        self.assertTrue(1186 <= columns.bottom * 1400 <= 1206, columns)
+        self.assertGreater(page_columns.find(sheet_with(first, own)).bottom * 1400, 1240)  # each column has notes of its own
+
     def test_marks_beside_the_print_are_no_headings(self):
         """The dark edge of a scan and marks on it leave no white at the gap: only so many rows may, and a heading is one of them."""
         ink, rows = np.zeros((1000, 900), bool), []
