@@ -20,7 +20,7 @@ class HelpTest(unittest.TestCase):
         positions = [help_text.index("\n" + heading) for heading in headings]
         self.assertEqual(positions, sorted(positions))
         common = help_text[positions[0]:positions[1]]
-        for flag in ("-o ", "--output", "-f ", "--format", "--no-ocr", "--force-ocr", "--ocr-lang", "-q", "--quiet"):
+        for flag in ("\n  -o", "--output", "\n  -f", "--format", "--no-ocr", "--force-ocr", "--ocr-lang", "\n  -q", "--quiet"):
             self.assertIn(flag, common)
 
     def test_ocr_switches_remain_mutually_exclusive(self):
