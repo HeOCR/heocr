@@ -1,1 +1,1 @@
-- **Dialogue and pauses on Hebrew scans.** The line reader sometimes replaced an opening dash with a quote or shortened an ellipsis. Where the first reading saw a dash and the same opening word, heocr checks for a horizontal stroke in the scan. It also keeps an ellipsis where the readings agree on the surrounding words, or on the last word and a trailing stop. Signs missed by both readers can still be lost.
+- **Pauses on Hebrew scans.** On scans of Hebrew prose, an ellipsis that the line reader had shortened is kept more often.
