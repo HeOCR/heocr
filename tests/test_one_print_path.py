@@ -123,6 +123,28 @@ class PassTest(unittest.TestCase):
 
 
 class KeptPointsTest(unittest.TestCase):
+    def test_kept_lines_give_the_pointed_reader_the_page_readers_confidence(self):
+        doc = _doc()
+        doc._keep_points = True
+        reader = SimpleNamespace(sha256=LINE_READER.sha256)
+        lines = [Line(t, [0, 0, 20, 10], _words=((t, 54.0),)) for t in (SOME, PLAIN)]
+        readings = [LineReading(PLAIN, confidence=0.99), LineReading(PLAIN, confidence=0.97)]
+        with patch.object(crnn, "probe_page", return_value=(object(), {})) as probe:
+            plan = crnn._pointed_plan(doc, reader, None, [], lines, readings)
+        self.assertEqual(probe.call_args.args[2], [SOME, PLAIN])
+        self.assertEqual(plan[3], [0.54, 0.97])
+
+    def test_pointed_reader_can_settle_a_stop_but_cannot_swap_figures(self):
+        doc = _doc()
+        doc._keep_points = True
+        texts = ["שָם…", "שָם 34 56"]
+        lines = [Line(t, [0, 0, 20, 10]) for t in texts]
+        block = Block("text", "\n".join(texts), page=0, lines=lines, source="ocr")
+        with patch.object(crnn, "marks_onto", return_value=(["שָם.", "שָם 56 34"], {})):
+            crnn._mark_page_lines(doc, (None, [0, 1], None, None, None), [(block, line) for line in lines],
+                                  _crop(0), [(0, 0, 20, 10)] * 2)
+        self.assertEqual(block.text, "שָם.\nשָם 34 56")
+
     def test_a_scan_with_hidden_text_loses_no_points_to_the_pointed_reader(self):
         texts, read = ["זוֹ אבן", "זוֹ אבן", PLAIN], ["זו אבן", "זוֹ אֶבֶן", POINTED]
         for keep, first in ((True, texts[0]), (False, read[0])):

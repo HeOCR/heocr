@@ -5372,6 +5372,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             flags = flags + ["ocr_page_turned"]
             signals["ocr_page_turn_degrees"] = quarter_turn
         quarter_read = (image, reading)
+    hidden_scan = signals.get("invisible_share", 0.0) >= INVISIBLE_SHARE
     settings = doc._ocr_settings or {}
     from heocr.pdf.table_edges import faint_forms, sparse_form
 
@@ -5543,8 +5544,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             # Keep the original layout on a scan with a hidden layer. Joining faint strokes can
             # change the line breaks or clip a folio or speech dash before the line reader sees it.
             if (page is not None and page_class == "T5" and doc._rtl and dpi == RENDER_DPI and engine.psm == 3
-                    and signals.get("invisible_share", 0.0) < INVISIBLE_SHARE
-                    and not (grids or rectified or routes.pending(doc))):
+                    and not (hidden_scan or grids or rectified or routes.pending(doc))):
                 from heocr.ocr.scan_gaps import bridge_scan_stroke_gaps, has_prose_column
 
                 # Keep a corroborated repair at the current angle. When tilt
@@ -6010,7 +6010,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         seams = note_seams(running, page_image.width)
         if seams and verify_gutters and line_records is None:
             line_records = _OcrLineRecords()
-    if (settings.get("ink_gap_split") and gutter_scan
+    # A gap inside a line can be the space before a marginal date. On scans with a
+    # discarded layer, keep the original line boxes and their order through both passes.
+    if (settings.get("ink_gap_split") and gutter_scan and not hidden_scan
             and not (panels or unruled or column_lists or form_grid or gated or scan_marks or time_up(doc))):
         from heocr.ocr.inkgaps import split_boxes
 
@@ -6072,7 +6074,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if columns is None and not (unruled or grids or rectified):
         if _order_ocr_bands(doc.blocks, first, image, scale, place=points.box):
             flags = flags + ["reading_order_ocr_bands_unverified"]
-        elif record_lines and _order_ocr_gaps(doc.blocks, first, index, engine, scale, line_records, places=points):
+        elif record_lines and not hidden_scan and _order_ocr_gaps(doc.blocks, first, index, engine, scale, line_records, places=points):
             flags = flags + ["reading_order_ocr_disjoint_gaps_unverified"]
     if unruled:
         progress.stage(doc, "tables")

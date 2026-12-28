@@ -1381,7 +1381,8 @@ def signed_figures(reader, crops, texts, **options) -> dict[int, LineReading]:
     return out
 
 
-_SPEECH = re.compile(r"""^\s*["'״׳“”„(\[]*\s*[-–—]\s*(?=[א-ת])""")
+_SPEECH_EDGE = r"""[\s"'״׳“”„«»()\[\]]*"""
+_SPEECH = re.compile(rf"^{_SPEECH_EDGE}[-–—]{_SPEECH_EDGE}(?=[א-ת])")
 _PAUSE_RUN = re.compile(r"[.…]+")
 
 
@@ -1391,7 +1392,7 @@ def _lost_in_scan(first: str, second: str) -> bool:
     The page reader saw the whole margin. A tight line crop can clip the folio or the dash.
     Compare figures in order, including repeats. A quote or a bracket can adjoin a pause.
     """
-    if (numbers := figures(first)) and numbers != figures(second):
+    if figures(first) != figures(second):
         return True
     if _SPEECH.match(first) and not _SPEECH.match(second):
         return True
@@ -1530,20 +1531,26 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
 
 
 def _pointed_plan(doc, reader, image, boxes, lines, readings):
-    """Before a page read by the modern line reader is settled: whether the pointed reader will add marks to its lines, and
-    to which. The page probe reads with the modern reader's reading of each line as the first one, or Tesseract's line where
-    it had none; where it finds no marks, the lines in which the modern reader saw niqqud (``pointed_lines``). Returns the
-    pointed reader, the lines, the probe's signal, the lines' first confidences and their modern readings (the last three None
-    for the older rule), or None."""
+    """Choose the lines to read with the pointed model.
+
+    The probe uses the modern reading, or Tesseract's text and confidence where the modern reader
+    abstains or the scan keeps Tesseract's pointed line. If the probe finds no marks, try the lines
+    where the modern reader saw niqqud (``pointed_lines``). Return the reader, line indices, probe
+    signal, first confidences and modern readings (the last three None for the older rule), or None.
+    """
     from heocr.models import LINE_READER
 
     if getattr(reader, "sha256", None) != LINE_READER.sha256 or getattr(reader, "convention_aware", False) is True:
         return None
-    texts = [reading.text if reading is not None else line.text for line, reading in zip(lines, readings, strict=True)]
+    # On a scan with a hidden layer, Tesseract's pointed lines stay. A rejected
+    # reading's confidence must not veto the pointed reader's correction of those lines.
+    first = [None if doc._keep_points and _POINT.search(line.text) else reading
+             for line, reading in zip(lines, readings, strict=True)]
+    texts = [reading.text if reading is not None else line.text for line, reading in zip(lines, first, strict=True)]
     probed = probe_page(doc, lambda i: image.crop(boxes[i]), texts)
     if probed is not None:
         sure = [reading.confidence if reading is not None else _sureness(line) / 100
-                for line, reading in zip(lines, readings, strict=True)]
+                for line, reading in zip(lines, first, strict=True)]
         return probed[0], list(range(len(lines))), probed[1], sure, [reading and reading.text for reading in readings]
     older = pointed_lines(doc, reader, readings)
     return None if older is None else (*older, None, None, None)
@@ -1562,9 +1569,18 @@ def _mark_page_lines(doc, plan, lines, image, boxes) -> int:
         out, counts = marks_onto(pointed, [image.crop(boxes[i]) for i in chosen], texts, sure, arbitrate=mode == "arbitrate",
                                  modern=[modern[i] for i in chosen] if mode == "union" else None,
                                  count=lambda total: counted(doc, total))
-    if doc._keep_points:  # Tesseract's lines with points, which the pointed reader can leave bare
-        out = [before if len(_POINT.findall(after)) < len(_POINT.findall(before)) or _lost_in_scan(before, after) else after
-               for before, after in zip(texts, out, strict=True)]
+    if doc._keep_points:
+        # The pointed reader already judged the punctuation of Tesseract's pointed lines.
+        # Keep its decision there unless it has stripped points. On other lines the
+        # modern reading must still keep the figures and speech marks of the scan.
+        for i, (before, after) in enumerate(zip(texts, out, strict=True)):
+            marks = _POINT.findall(before)
+            if marks:
+                lost = len(_POINT.findall(after)) < len(marks) or figures(before) != figures(after)
+            else:
+                lost = _lost_in_scan(before, after)
+            if lost:
+                out[i] = before
     if signal is not None:
         signal.update(lines=len(lines), **counts)
         doc._pointed_probe = signal
@@ -1751,10 +1767,11 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> 
             read_any = read_any or latin.text != line.text or any(latin.signs)
             continue
         if reading is not None and line.text.strip() and (
-                # The cell reader already checked the numbers on these scans. Keeping the points of a
-                # word beside a number must not undo the cell reader's correction of that number.
-                any(word.inserted for word in line.words)
-                or _unwritable_for(reader, line.text, doc._keep_points and figures(line.text) == figures(reading.text))
+                # The cell reader already checked this text. Keep extra points only when
+                # every other character agrees, including the figures beside the word.
+                any(word.inserted for word in line.words) or _unwritable_for(reader, line.text)
+                or (doc._keep_points and len(_POINT.findall(line.text)) > len(_POINT.findall(reading.text))
+                    and _strip_marks(line.text) == _strip_marks(reading.text))
                 or comparison_lost(line.text, reading.text) or not reading.text.strip()):
             reading = None
         readings.append(LineReading(line.text, tuple((f, c / 100) for f, c in tesseract_figures((w.text, w.confidence) for w in line.words)))

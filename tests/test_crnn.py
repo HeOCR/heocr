@@ -259,8 +259,9 @@ class CrnnTest(unittest.TestCase):
         self.assertEqual(block.text, "זוֹ אבן\nשורת")
 
     def test_hidden_scan_keeps_figures_in_place_and_keeps_speech_marks(self):
-        pairs = [("137 דבר", "37 דבר"), ("ספר 8", "ספר"), ("14 23", "23 14"), ("14 23", "23 23"),
-                 ("– מה אמר", "מה אמר"), ('הוא אמר"... אולי', 'הוא אמר".. אולי'),
+        pairs = [("137 דבר", "37 דבר"), ("ספר 8", "ספר"), ("14 23", "23 14"), ("14 23", "23 23"), ("פרק", "פרק 8"),
+                 ("– מה אמר", "מה אמר"), ('–"מה אמר', '"מה אמר'), ("(– מה אמר", "(מה אמר"),
+                 ('הוא אמר"... אולי', 'הוא אמר".. אולי'),
                  ("(שם) ... עוד", "(שם). עוד"), ("קץ…", "קץ..…")]
         block, _ = self.read_lines(pairs + [("28 ספל", "28 ספר")], keep_points=True)
         self.assertEqual([line.text for line in block.lines], [first for first, _ in pairs] + ["28 ספר"])
