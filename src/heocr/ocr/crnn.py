@@ -18,7 +18,8 @@ from PIL import Image
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order, logical_with_plain_quotes
 from heocr.ocr.convention import CONVENTIONS, CantillationRouter, infer_convention
-from heocr.ocr.settle import SURE, digits_gone, latin_line, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
+from heocr.ocr.settle import SURE, digits_gone, latin_line, maqaf_as_seen, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
+from heocr.ocr.strokes import high_hyphens
 from heocr.progress import counted
 
 SCHEMA = "heocr.crnn.line.v1"
@@ -195,6 +196,7 @@ class LineReading(NamedTuple):
     scored: str | None = None
     unsure: frozenset[str] = frozenset()  # its Hebrew words with a letter under ``UNSURE_LETTER``
     signs: tuple[str, str] = ("", "")  # Tesseract's numbers and the model's where only a sign or a separator differs
+    high: frozenset[str] = frozenset()  # its hyphens that stand in the picture as high as a maqaf (``strokes.high_hyphens``)
     quoted: str | None = None  # ``text`` in its other order, where a gershayim or geresh beside Latin letters may be a quotation mark
 
 
@@ -328,17 +330,44 @@ def numbers_apart(text: str, other: str) -> str:
     return _JOINED_NUMBERS.sub(apart, text)
 
 
+_DECIMAL = re.compile(r"(?:\d+|\d{1,3}(?:,\d{3})+)\.\d+")
+
+
+def with_point(first: str, unsure: str) -> str | None:
+    """Tesseract's text of a table cell with the decimal point that the model saw in its number, "79" for "7.9"; None where the
+    two differ in anything else. ``unsure``: a reading that the model isn't sure enough of to be taken whole. Tesseract often
+    misses the point, and the model is less sure of a number that has one."""
+    ours, theirs = figures(unsure), figures(first)
+    if len(ours) != 1 or len(theirs) != 1 or not _DECIMAL.fullmatch(ours[0]) or ours[0][-4:-3] == ".":  # "1.234" may be "1,234"
+        return None
+    whole = ours[0].replace(".", "")
+    return first.replace(theirs[0], ours[0]) if theirs[0] in (whole, whole.replace(",", "")) else None
+
+
+def _points_seen(reader, image, lines, boxes, refused) -> dict[int, LineReading]:
+    """The ``refused`` cells whose number has a decimal point by the model (``with_point``), by their place in ``lines``."""
+    asked = [k for k in refused if len(found := figures(lines[k].text)) == 1 and "." not in found[0] and len(found[0]) > 1
+             and not any(word.inserted for word in lines[k].words)]
+    if not asked or not isinstance(reader, CrnnReader):
+        return {}
+    unsure = zip(asked, reader.read_many([image.crop(boxes[k]) for k in asked], gated=False))
+    return {k: LineReading(text, reading.figures, confidence=reading.confidence)
+            for k, reading in unsure if reading and (text := with_point(lines[k].text, reading.text))}
+
+
 def _settles_words(reader) -> bool:
     """Whether the model is the reader of modern scans (or the caller's own), for which ``settle_unsure_words`` was chosen."""
     return getattr(reader, "settles_words", True)
 
 
 def _settled_by(reader, reading: LineReading, words) -> str:
-    """The line with Tesseract's words where its reader is unsure, or for older print with Tesseract's niqqud on single words
-    and its form of geresh and gershayim."""
+    """The line with the maqafs Tesseract saw and the picture bears out, and with its words where the line's reader is unsure, or for older print with
+    Tesseract's niqqud on single words and its form of geresh and gershayim."""
     if _settles_words(reader):
-        return settle_unsure_words(reading.text, reading.unsure, words)
-    return quotes_as_seen(pointed_words(reading.text, words), words)
+        text = settle_unsure_words(reading.text, reading.unsure, words)
+    else:
+        text = quotes_as_seen(pointed_words(reading.text, words), words)
+    return maqaf_as_seen(text, words, reading.high)
 
 
 def _sureness(line) -> float:
@@ -535,8 +564,8 @@ class CrnnReader:
         image = crop.convert("L").resize((width, self.height), Image.Resampling[self.resample.upper()])
         return width, (1.0 - self._np.asarray(image, dtype=self._np.float32) / 255.0)
 
-    def _read(self, frames, *, word_confidence=False, alternatives=True) -> LineReading | None:
-        """One line's reading from its frames; None below the model's minimum confidence."""
+    def _read(self, frames, *, word_confidence=False, alternatives=True, gated=True) -> LineReading | None:
+        """One line's reading from its frames; None below the model's minimum confidence, unless ``gated`` is false."""
         np = self._np
         tokens = frames.argmax(axis=-1)
         probabilities = np.exp(frames - frames.max(axis=-1, keepdims=True))
@@ -544,7 +573,7 @@ class CrnnReader:
         best = probabilities.max(axis=-1)
         # The mean over the frames that emit a character; a line that emits none is empty.
         confidence = float(best[tokens != 0].mean()) if (tokens != 0).any() else None
-        if self.min_confidence is not None and confidence is not None and confidence < self.min_confidence:
+        if gated and self.min_confidence is not None and confidence is not None and confidence < self.min_confidence:
             return None
         characters, sure = ctc_characters(tokens, self.alphabet, best, WIDE_GAP * self.height / STRIDE)
         characters = round_letters(characters)
@@ -610,14 +639,23 @@ class CrnnReader:
         text, order = self._logical(visual)
         return _canonical_mark_order(text, order) if self.canonical_marks else (text, order)
 
+    def _with_high(self, reading: LineReading | None, crop, frames) -> LineReading | None:
+        """The reading with those of its hyphens that stand as high as a maqaf in the line's picture."""
+        if reading is None or not re.search("[א-ת][\u0591-\u05c7]*-", reading.text):
+            return reading
+        tokens = [int(token) for token in frames.argmax(axis=-1)]
+        starts = [k for k, token in enumerate(tokens) if token and token != (tokens[k - 1] if k else 0)]
+        text, order = self._output_logical(ctc_characters(tokens, self.alphabet)[0])
+        return reading._replace(high=high_hyphens(self._tensor(crop)[1], text, [(starts[k] + 0.5) * STRIDE for k in order]))
+
     def recognize_many(self, crops, *, word_confidence=False, alternatives=True):
         """Read lines as text, or return LineReading objects when scores are requested."""
         readings = self.read_many(crops, word_confidence=word_confidence, alternatives=alternatives)
         return readings if word_confidence else [None if reading is None else reading.text for reading in readings]
 
     def read_many(self, crops, *, word_confidence=False, alternatives=True, convention_evidence=None,
-                  progress=None) -> list[LineReading | None]:
-        """Read many line crops: each line's text and figures, or None below the model's minimum confidence.
+                  progress=None, gated=True) -> list[LineReading | None]:
+        """Read many line crops: each line's text and figures, or None below the model's minimum confidence, unless ``gated`` is false.
 
         Dynamic batches group at most BATCH_LINES crops of similar widths and
         keep scores inside each crop's unpadded frames. ``progress`` is called with the number of lines read after each batch.
@@ -626,12 +664,12 @@ class CrnnReader:
         results: list[LineReading | None] = [None] * len(crops)
         read = 0
         for group, frames, tags in self._run_many(crops, convention_evidence):
-            readings = [self._read(line, word_confidence=word_confidence, alternatives=alternatives)
+            readings = [self._read(line, word_confidence=word_confidence, alternatives=alternatives, gated=gated)
                         for line in frames]
             if self.pointing_prior is not None:
                 readings = self.pointing_prior.reread(self, frames, readings, tags)
-            for i, reading in zip(group, readings, strict=True):
-                results[i] = reading
+            for i, line, reading in zip(group, frames, readings, strict=True):
+                results[i] = self._with_high(reading, crops[i], line)
             read += len(group)
             if progress is not None:
                 progress(read)
@@ -1548,7 +1586,7 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
             seen = [(word.text, word.confidence) for word in line.words] if line is not None else ()
             reading = ordered_as(reading, before, seen, restore_slashes=_settles_words(reader),
                                  english_above=partial(above, places[i]) if line is not None else None)
-            reading = reading._replace(text=_settled_by(reader, reading, seen)) if not _settles_words(reader) else reading
+            reading = reading._replace(text=_settled_by(reader, reading, seen) if not _settles_words(reader) else maqaf_as_seen(reading.text, seen, reading.high))
         latin = _left_to_tesseract(before, reading) if line is not None and reading is not None else None
         if latin and latin.text != before:
             reading = latin
@@ -1639,7 +1677,7 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> 
 
     Used for table cells, where Tesseract found the lines. A line Tesseract read as blank stays blank (a CRNN
     invents text for rules and specks). A line below the model's minimum confidence, with print the model has no
-    character for, or where the model saw nothing keeps Tesseract's text,
+    character for, or where the model saw nothing keeps Tesseract's text (with the decimal point of the model's number, ``with_point``),
     and a group where the CRNN read no line, a line whose box is empty, or an expired time limit leaves the
     whole group to Tesseract. ``cells`` says which cell each line is in, when they are not all of one.
     """
@@ -1655,11 +1693,16 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> 
     to_read = [k for k, line in enumerate(lines) if line.text.strip()]
     options = {"convention_evidence": [lines[k].text for k in to_read]} if getattr(reader, "convention_aware", False) is True else {}
     found = dict(zip(to_read, reader.read_many([image.crop(boxes[k]) for k in to_read], **options)))
+    pointed = {} if whole_rows or not _settles_words(reader) else _points_seen(reader, image, lines, boxes, [k for k in to_read if found[k] is None])
     readings = []
     read_any = False
     above = partial(_goes_on_from_english, texts=[line.text for line in lines], boxes=[line.bbox for line in lines],
                     cells=range(len(lines)) if whole_rows else cells)
     for k, line in enumerate(lines):
+        if k in pointed:
+            readings.append(pointed[k])
+            read_any = True
+            continue
         reading = found[k] if k in found else LineReading("")
         seen = [(word.text, word.confidence) for word in line.words]
         reading = reading and ordered_as(reading, line.text, seen, restore_slashes=_settles_words(reader), english_above=partial(above, k))

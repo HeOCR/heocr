@@ -12,6 +12,7 @@ from collections import Counter
 from difflib import SequenceMatcher
 
 from heocr.ocr.plusminus import checked_reading
+from heocr.ocr.strokes import beside
 
 _HEBREW = re.compile("[א-ת]")
 _LATIN = re.compile("[A-Za-z]")
@@ -19,6 +20,7 @@ _HEBREW_WORD = re.compile("[א-ת\"'-]+")
 _SAME = str.maketrans({"״": '"', "׳": "'", "”": '"', "“": '"', "„": '"', "’": "'", "‘": "'", "־": "-", "–": "-", "—": "-",
                        "‎": None, "‏": None})
 _EDGE = ".,;:!?"
+_MAQAF_PLACE = re.compile(r"[א-ת]-(?:[א-ת]{2}|\d)")
 _AROUND = "()[]\"'-" + _EDGE
 _ROUND = re.compile(r"(?<![\w.,:/\-])[0oO](?=[א-ת\"'״׳]*[א-ת])|(?<=[א-ת])[0oO](?![\w.,:/\-]*[\w%])|(?<=[א-ת][\"'״׳])[0oO](?![\w.,:/\-]*[\w])|(?<=[א-ת])[oO](?=[א-ת])")
 _BARS = "ןו1lI|!"
@@ -343,6 +345,23 @@ def quotes_as_seen(text: str, words) -> str:
     if hebrew and not typed:  # only inside a word: a typed quote at a word's edge is a quotation mark
         return _IN_WORD_QUOTE.sub(lambda m: "״" if m[0] == '"' else "׳", text)
     return text
+
+
+def maqaf_as_seen(text: str, words, high) -> str:
+    """The line with a maqaf where Tesseract saw one, the model a hyphen, and the picture a stroke at the top of the letters
+    (``high``, see ``strokes.high_hyphens``). In many typefaces the model takes a maqaf for a hyphen, and on pointed print
+    Tesseract takes hyphens for maqafs. Not before a word's last letter, where gershayim stand and a maqaf hardly
+    ever does, and only where a sign beside it is the same in both readings."""
+    if not high or "-" not in text or not any("־" in word for word, _ in words):
+        return text
+    theirs = "".join(c for c in " ".join(word for word, _ in words) if unicodedata.category(c) != "Mn")
+    places = [k for k, c in enumerate(text) if unicodedata.category(c) != "Mn"]
+    ours, out = "".join(text[k] for k in places), list(text)
+    for a, b, size in SequenceMatcher(None, theirs.replace("־", "-"), ours, autojunk=False).get_matching_blocks():
+        for k in range(b, b + size if size > 1 else b):
+            if theirs[a + k - b] == "־" and k and _MAQAF_PLACE.match(ours, k - 1) and beside(ours, k) in high:
+                out[places[k]] = "־"
+    return "".join(out)
 
 
 def pointed_words(text: str, words) -> str:

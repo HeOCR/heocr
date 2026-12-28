@@ -3915,6 +3915,7 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
     if pieces is not None and (sure >= least
                                and _letters_by_sureness(pieces[0]) * against >= _letters_by_sureness(doc.blocks[first_block:])
                                or _pointed_pieces_fuller(doc, pieces, doc.blocks[first_block:])
+                               or _doubtful_pieces_fuller(sure, pieces[0], doc.blocks[first_block:])
                                or _on_end(doc.blocks[first_block:]) >= ON_END > _on_end(pieces[0])):
         doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
     elif (pieces is not None and sure >= least and turn is None and not late_rows
@@ -3963,6 +3964,26 @@ def _pointed_pieces_fuller(doc: Document, pieces, ordinary) -> bool:
         return False
     letters = _all_letters(blocks)
     return letters * PIECES_AGAINST >= _all_letters(ordinary) and letters > _letters_by_sureness(ordinary)
+
+
+def _doubtful_pieces_fuller(sure: float, blocks, ordinary) -> bool:
+    """Whether a photo keeps a reading by pieces that averages under ``PIECES_MIN_CONFIDENCE``: small print photographed badly can
+    be read mostly right with doubt about nearly every word, where the ordinary reading finds next to nothing. The pieces have to
+    be the fuller reading twice, by sure letters and by all letters, and to look like words: misread print falls apart into single
+    letters, and mostly wrong words are worse than almost none. A table only the ordinary reading has keeps that one."""
+    if sum(block.kind == "table" for block in blocks) < sum(block.kind == "table" for block in ordinary):
+        return False
+    letters = _letters_by_sureness(blocks)
+    return (sure >= PIECES_DOUBTFUL and letters > 0 and letters * PIECES_AGAINST >= _letters_by_sureness(ordinary)
+            and _all_letters(blocks) >= _all_letters(ordinary) and _single_letters(blocks) <= PIECES_SINGLE_LETTERS)
+
+
+def _single_letters(blocks) -> float:
+    """The share of the words that are one letter, of those with any letter: Hebrew has next to none. Figures do not count."""
+    words = [count for block in blocks
+             for word in (block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row)).split()
+             if (count := sum(map(str.isalpha, word)))]
+    return words.count(1) / len(words) if words else 1.0
 
 
 def _all_letters(blocks) -> int:
@@ -4176,7 +4197,9 @@ def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_clas
     return late_rows
 
 
-PIECES_MIN_CONFIDENCE = 60.0  # a reading by pieces whose words average less only replaces an ordinary one whose rows stand on end
+PIECES_MIN_CONFIDENCE = 60.0  # pieces whose words average less only replace a reading they are fuller than twice over, or rows on end
+PIECES_DOUBTFUL = 50.0  # ... and under this only rows on end: on 96 invented small-print photos most such pieces were mostly wrong words
+PIECES_SINGLE_LETTERS = 0.1  # ... or with a larger share of single letters among their words, as junk has (0.02-0.04 where they read well)
 PIECES_SURE = 85.0  # a photo read piece by piece whose words average less is read the ordinary way too ...
 PIECES_AGAINST = 1.05  # ... and that reading is taken when it has more than this many times the sure letters, ...
 PIECES_HALF_SURE = 70.0  # ... a block's letters counting by how surely its words were read, ...
@@ -6245,7 +6268,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 flags = [flag for flag in flags if flag != reason]
     for box in separated.unread:
         doc.unread.append(Unread(scope="line", reason="ocr_line_unread", page=index, bbox=[v / scale for v in box],
-                                 detail="two rows that the page layout ran together into one line; they could not be read apart surely"))
+                                 detail="the page layout ran two rows together into one line; the text lacks what stands here, one of them or both"))
     if separated.unread and not lines_unread:
         flags = flags + ["ocr_line_unread"]
     lines_unread = lines_unread + separated.unread

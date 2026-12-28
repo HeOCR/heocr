@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 import re
 from statistics import median
 
-from heocr.pdf.headers_above import CLOSE, _lines, _two_languages, _y
+from heocr.pdf.headers_above import _lines, _two_languages, _y
 from heocr.pdf.numeric_headers import _body, _number, _pieces, _x
 from heocr.pdf.ocrrows import TableRows
 
@@ -27,6 +27,8 @@ GAPS = 0.3  # of the places over those columns lie in no box, at most: a broken 
 HIGHEST = 40.0  # figure heights: a header is no higher than this
 PHRASES = 2.0  # figure heights: words of a title line further apart than this are two titles
 NEAR = 0.7  # figure heights: edges this near are one line
+WORDS = 0.2  # of a column's words below the header have letters, at least: it holds the names of the rows
+APART = 1.5  # times the usual step between the lines of a name: a line in both languages further off is no part of it
 
 
 @dataclass(eq=False)
@@ -38,6 +40,8 @@ class _Box:
     first: int = 0  # the columns it stands over
     end: int = 0  # exclusive
     words: list = field(default_factory=list)
+    parted: float = float("inf")  # down to here rulings part it from the boxes beside it; what stands lower can run on under them
+    levels: tuple = ()  # rulings of the boxes beside it that would part it: a column of figures without a box of its own
 
 
 def _boxes(gray, h, bottom, wider=1) -> list[_Box]:
@@ -72,9 +76,13 @@ def _boxes(gray, h, bottom, wider=1) -> list[_Box]:
         # The paper runs around the end of a ruling that stops short of the box's foot.
         within = _wider(lines[top : end + 1, left : right + 1])
         at = np.flatnonzero(within.sum(axis=0) >= max(REACH * (end - top + 1), LONG * tall))
-        cuts = [int(run.mean()) + left for run in np.split(at, np.flatnonzero(np.diff(at) > 1) + 1) if len(run)]
-        sides = [left, *(x for x in cuts if min(x - left, right - x) >= tall), right + 1]
-        found.extend(_Box(a / scale, top / scale, b / scale, (end + 1) / scale) for a, b in zip(sides, sides[1:]))
+        sides = [(left, end + 1)]  # and where the ruling there ends
+        for run in np.split(at, np.flatnonzero(np.diff(at) > 1) + 1):
+            if len(run) and min(run.mean(), right - left - run.mean()) >= tall:
+                sides.append((int(run.mean()) + left, top + int(np.flatnonzero(within[:, run].any(axis=1)).max()) + 1))
+        sides.append((right + 1, end + 1))
+        found.extend(_Box(a / scale, top / scale, b / scale, (end + 1) / scale, parted=min(y, z) / scale)
+                     for (a, y), (b, z) in zip(sides, sides[1:]))
     return found
 
 
@@ -109,6 +117,86 @@ def _printed_lines(boxes, h):
     return out
 
 
+def _across(cells, h) -> set[int]:
+    """The boxes (their ids) of one printed line that share a word: a ruling between them goes through it, not past its end."""
+    out: set[int] = set()
+    cells = sorted(cells, key=lambda cell: cell[0].left)
+    for (box, before), (after, ws) in zip(cells, cells[1:]):
+        left, right = max(w.bbox[2] for w in before), min(w.bbox[0] for w in ws)
+        if right - left <= NEAR * h and max(left - box.right, after.left - right) > NEAR * h:
+            out |= {id(box), id(after)}
+    return out
+
+
+def _joined(rows, h):
+    """``rows`` of ``_printed_lines`` as ``(first y, last y, cells)``, a cell with its lines. The lines one language has in a
+    box are one name and so one cell, with its unit or year: the header has a row for each language, not for each line. Cells
+    of their own are the numbers or signs of a line of such, a line in both languages that stands apart, one that runs on
+    into the box beside it, through the ruling or under its end, and one across a ruling from the line above it, which only a
+    column without a box of its own can have."""
+    steps = []
+    for (y, before), (z, cells) in zip(rows, rows[1:]):
+        above = {id(box): ws for box, ws in before}
+        steps += [z - y for box, ws in cells if _language(ws) * _language(above.get(id(box), [])) > 0]
+    near = APART * median(steps) if steps else 0.0
+    joined: list[list] = []  # [first y, last y, cells], a cell as (box, its lines)
+    closed: set[int] = set()  # cells (the ids of their lines) that no line goes on with
+    for y, cells in rows:
+        placed = len(joined)
+        named = [(box, ws) for box, ws in cells if ws]
+        across = _across(named, h)
+        signs = {id(box) for box, ws in named if not any(len(re.findall(r"[^\W\d_]", w.text)) >= 3 for w in ws)}
+        if len(named) < 3 or 2 * len(signs) <= len(named):
+            signs = set()
+
+        def room(box):
+            """The first of the rows from which on nothing stands over the box's columns."""
+            columns, free = set(range(box.first, box.end)), placed
+            while free and not any(columns & set(range(b.first, b.end)) for b, lines in joined[free - 1][2] if lines):
+                free -= 1
+            return free
+
+        level = max((room(box) for box, _ in named if id(box) in signs), default=0)
+        for box, ws in named:
+            free = room(box)
+            above = next((lines for b, lines in joined[free - 1][2] if b is box and lines), None) if free else None
+            if (above and id(above) not in closed and id(box) not in across | signs
+                    and median(map(_y, ws)) < min(box.bottom, box.parted) and _language(ws) * _language(sum(above, [])) >= 0
+                    and not any(median(map(_y, above[-1])) < v < y for v in box.levels)
+                    and (_both(ws) == _both(above[-1]) or y - median(map(_y, above[-1])) <= near)):
+                above.append(ws)  # the name goes on, whatever the names beside it do; what stands under the box's foot is no part of it
+                continue
+            same = [r for r in range(free, placed) if _language(ws) * sum(_language(sum(lines, [])) for _, lines in joined[r][2]) > 0]
+            at = level if id(box) in signs else same[-1] if same else placed - 1 if free < placed else placed
+            if at == len(joined):
+                joined.append([y, y, []])
+            joined[at][2].append((box, lines := [ws]))
+            if id(box) in signs:
+                closed.add(id(lines))
+        if len(joined) == placed:
+            joined[-1][1] = y
+        joined[-1][2].extend((box, []) for box, ws in cells if not ws)
+    out = []
+    for y, z, cells in joined:
+        taken = {k for box, lines in cells if lines for k in range(box.first, box.end)}
+        empty = {id(box): (box, []) for box, lines in cells if not lines and not taken & set(range(box.first, box.end))}
+        out.append((y, z, [(box, lines) for box, lines in cells if lines] + list(empty.values())))
+    return out
+
+
+def _mixed(words, printed, h, lowest) -> bool:
+    """Whether the words of a cell are names of two columns: some stand in a printed box and others beside it, or two parts in
+    one language stand far apart on a line. The latter only right over the figures (``lowest``): a group's name can be spread."""
+    words = [w for w in words if any(c.isalnum() for c in w.text)]
+    for box in printed:
+        if any(box.left < _x(w) < box.right and box.top < _y(w) < box.bottom for w in words) and any(
+            not box.left - NEAR * h <= _x(w) <= box.right + NEAR * h for w in words
+        ):
+            return True
+    parts = [_phrases(line, h) for line in _lines(words, h)] if lowest else []
+    return any(_language(a) * _language(b) > 0 for line in parts for a, b in zip(line, line[1:]))
+
+
 def _phrases(words, h):
     """The words of a title line, cut where they stand far apart."""
     phrases: list[list] = []
@@ -126,6 +214,12 @@ def _language(words) -> int:
     text = "".join(w.text for w in words)
     hebrew, latin = len(re.findall("[א-ת]", text)), len(re.findall("[A-Za-z]", text))
     return (hebrew > latin) - (latin > hebrew)
+
+
+def _both(words) -> bool:
+    """Whether the words are in two languages: a word of three letters or more in each."""
+    text = " ".join(w.text for w in words)
+    return bool(re.search("[א-ת]{3}", text) and re.search("[A-Za-z]{3}", text))
 
 
 def _title(words, edges, h, both):
@@ -152,7 +246,10 @@ def _title(words, edges, h, both):
 
 def recover(table: TableRows, gray, rtl: bool, others=()) -> TableRows | None:
     """The table with the header its printed boxes give, or None. Fine rulings can have gaps: a second look makes them wider."""
-    return next((found for wider in (1, 2) if (found := _recover(table, gray, rtl, others, wider)) is not None), None)
+    for wider in (1, 2):
+        if (found := _recover(table, gray, rtl, others, wider)) is not None:
+            return found
+    return None
 
 
 def _first_figures(rows):
@@ -168,10 +265,12 @@ def _recover(table, gray, rtl, others, wider) -> TableRows | None:
     bounds = sorted(places[0])
     edges = [b[0] for b in bounds] + [bounds[-1][2]]
     cut = _first_figures(table.rows)
-    figures: list[list] = [[] for _ in range(n)]
+    below: list[list] = [[] for _ in range(n)]
     for row in table.rows[cut:]:
         for k, cell in enumerate(row):
-            figures[n - 1 - k if rtl else k].extend(w for piece in cell for w in piece.words if _number(w.text))
+            below[n - 1 - k if rtl else k].extend(w for piece in cell for w in piece.words)
+    figures = [[w for w in column if _number(w.text)] for column in below]
+    naming = {k for k, column in enumerate(below) if sum(bool(re.search(r"[^\W\d_]{2}", w.text)) for w in column) >= WORDS * len(column)}
     every = [w for column in figures for w in column]
     counted = {k for k, column in enumerate(figures) if len(column) >= 3}
     first = [w for cell in table.rows[cut] for piece in cell for w in piece.words if _number(w.text)]
@@ -183,7 +282,8 @@ def _recover(table, gray, rtl, others, wider) -> TableRows | None:
     centres = [median(map(_x, f)) if len(f) >= 3 else (a + b) / 2 for f, a, b in zip(figures, edges, edges[1:])]
 
     boxes = []
-    for box in _boxes(gray, h, median(map(_y, first)), wider):
+    marked = _boxes(gray, h, median(map(_y, first)), wider)
+    for box in marked:
         over = [k for k, x in enumerate(centres) if box.left < x < box.right]
         if over:
             box.first, box.end = over[0], over[-1] + 1
@@ -260,7 +360,7 @@ def _recover(table, gray, rtl, others, wider) -> TableRows | None:
                 after = [x.left for q in range(r, b) if k + 1 < n and (x := grid[q][k + 1]) in boxes]
                 box = _Box(max(before, default=edges[k]) if k else float("-inf"), levels[r],
                            min(after, default=edges[k + 1]) if k + 1 < n else float("inf"),
-                           levels[b] if b < len(levels) else foot, k, k + 1)
+                           levels[b] if b < len(levels) else foot, k, k + 1, levels=tuple(levels[r + 1 : b]) if k in counted - naming else ())
                 starts.append((r, b, box))
                 loose.append((r, b, box))
                 for q in range(r, b):
@@ -287,6 +387,17 @@ def _recover(table, gray, rtl, others, wider) -> TableRows | None:
             if right.bbox[0] - left.bbox[2] <= NEAR * h and not _number(left.text) and not _number(right.text):
                 after.words, after.first, after.left = box.words + after.words, box.first, box.left
                 starts.remove((a, b, box))
+
+    # A column was missed, or its box: with the names of two columns in one cell the header is no better. Codes and names of
+    # rows that the table has in one column are parted later.
+    column = {id(w): k for row in table.rows[:cut] for k, cell in enumerate(row) for piece in cell for w in piece.words}
+    for _, _, box in starts:
+        one = box.end - box.first == 1
+        came_from = {column.get(id(w)) for w in box.words}
+        if one and box.first in naming & {0, n - 1} and len(came_from) == 1 and None not in came_from:
+            continue
+        if _mixed(box.words, marked, h, one or abs(box.bottom - foot) <= NEAR * h):
+            return None
 
     # Rows between the header and the first figures, left outside because only their names are printed.
     low = places[keep][0][1] if keep < len(places) else foot
@@ -316,10 +427,11 @@ def _recover(table, gray, rtl, others, wider) -> TableRows | None:
         printed = _printed_lines([box for _, _, box in starts], h)
         if printed is None:
             return None  # the lines of the two languages would run together
-    middles = [(a + b) / 2 for (a, _), (b, _) in zip(printed, printed[1:])]
-    edge = [min(head, printed[0][0] - h / 2), *middles, max(foot, printed[-1][0] + h / 2)] if printed else []
-    for (_, cells), top, bottom in zip(printed, edge, edge[1:]):
-        items = [(box.first, box.end, 1, [ws] if ws else [], None) for box, ws in cells]
+        printed = _joined(printed, h)
+    middles = [(a + b) / 2 for (_, a, _), (b, _, _) in zip(printed, printed[1:])]
+    edge = [min(head, printed[0][0] - h / 2), *middles, max(foot, printed[-1][1] + h / 2)] if printed else []
+    for (_, _, cells), top, bottom in zip(printed, edge, edge[1:]):
+        items = [(box.first, box.end, 1, lines, None) for box, lines in cells]
         covered = {k for first, last, *_ in items for k in range(first, last)}
         put(items + [(k, k + 1, 1, [], None) for k in range(n) if k not in covered], top, bottom)
     for r, top in enumerate([] if printed else levels):

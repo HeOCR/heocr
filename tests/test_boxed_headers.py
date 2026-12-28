@@ -158,21 +158,143 @@ class BoxedHeadersTest(unittest.TestCase):
             table, page, others = sheet(header, inside=False, rtl=rtl, group=False)
             self.assertIsNone(recover(table, page, rtl, others))
 
-    def test_a_header_in_two_languages_has_a_row_for_each_printed_line(self):
+    def test_a_header_in_two_languages_has_a_row_for_each_language(self):
         names = [([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (470, "מחיר")], 72),
-                 ([(170, "חדשים"), (370, "ששולמה")], 90),
-                 ([(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")], 108),
-                 ([(170, "new"), (370, "paid")], 122), ([(370, ":")], 134)]
-        rows = [["", "בתים", "דירות", "שכירות", "מחיר"], ["", "חדשים", "", "ששולמה", ""],
-                ["", "Homes", "Flats", "Rent", "Price"], ["", "new", "", "paid", ""]]
+                 ([(170, "חדשים"), (370, "ששולמה")], 93),
+                 ([(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")], 107),
+                 ([(170, "new"), (370, "paid")], 128), ([(370, ":")], 138)]
+        rows = [["", "בתים/חדשים", "דירות", "שכירות/ששולמה", "מחיר"], ["", "Homes/new", "Flats", "Rent/paid", "Price"]]
         for inside in (True, False):
             for rtl in (False, True):
                 table, page, others = sheet(names, inside=inside, rtl=rtl, group=False)
                 out = recover(table, page, rtl, others)
-                self.assertEqual([[text(c).removesuffix("/:") for c in row][:: -1 if rtl else 1] for row in out.rows[:4]], rows)
-                self.assertEqual((len(out.rows), out.rowspans), (4 + 6, {}))
+                self.assertEqual([[text(c).removesuffix("/:") for c in row][:: -1 if rtl else 1] for row in out.rows[:2]], rows)
+                self.assertEqual((len(out.rows), out.rowspans), (2 + 6, {}))
                 self.assertTrue(all(a < c and b < d for row in out.cell_boxes for a, b, c, d in row))
                 self.assertEqual(lines_left([*others, *table.lines], out), [])
+
+    def test_the_lines_of_a_wrapped_name_come_out_in_one_cell(self):
+        names = [([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (470, "מחיר")], 72), ([(170, "חדשים"), (370, "ששולמה")], 88),
+                 ([(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")], 108), ([(170, "new"), (370, "paid")], 124)]
+        rows = [["", "בתים/חדשים", "דירות", "שכירות/ששולמה", "מחיר"], ["", "Homes/new", "Flats", "Rent/paid", "Price"]]
+        for inside in (True, False):
+            for rtl in (False, True):
+                with self.subTest(inside=inside, rtl=rtl):
+                    table, page, others = sheet(names, inside=inside, rtl=rtl, group=False)
+                    out = recover(table, page, rtl, others)
+                    self.assertEqual([[text(c) for c in row][:: -1 if rtl else 1] for row in out.rows[:2]], rows)
+                    self.assertEqual((len(out.rows), out.rowspans), (2 + 6, {}))
+                    self.assertTrue(all(a < c and b < d for row in out.cell_boxes for a, b, c, d in row))
+                    self.assertEqual(lines_left([*others, *table.lines], out), [])
+
+    def test_a_wrapped_name_goes_on_beside_a_name_in_the_other_language(self):
+        # "Flats" stands on the line where the Hebrew names beside it are not at their end yet.
+        names = [([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (470, "מחיר")], 72),
+                 ([(170, "חדשים"), (270, "Flats"), (370, "ששולמה"), (470, "Price")], 88),
+                 ([(170, "Homes"), (370, "Rent")], 104), ([(170, "new"), (370, "paid")], 120)]
+        rows = [["", "בתים/חדשים", "דירות", "שכירות/ששולמה", "מחיר"], ["", "Homes/new", "Flats", "Rent/paid", "Price"]]
+        for rtl in (False, True):
+            with self.subTest(rtl=rtl):
+                table, page, others = sheet(names, rtl=rtl, group=False)
+                out = recover(table, page, rtl, others)
+                self.assertEqual([[text(c) for c in row][:: -1 if rtl else 1] for row in out.rows[:2]], rows)
+                self.assertEqual(len(out.rows), 2 + 6)
+                self.assertEqual(lines_left([*others, *table.lines], out), [])
+
+    def test_a_unit_under_the_ruling_is_no_part_of_the_name_above_it(self):
+        names = [([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (470, "מחיר")], 72), ([(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")], 110),
+                 ([(170, "new"), (370, "paid")], 126), ([(170, "each")], 142)]
+        for rtl in (False, True):
+            with self.subTest(rtl=rtl):
+                table, page, others = sheet(names, rtl=rtl, group=False)
+                out = recover(table, page, rtl, others)
+                self.assertEqual([[text(c) for c in row][:: -1 if rtl else 1] for row in out.rows[1:3]],
+                                 [["", "Homes/new", "Flats", "Rent/paid", "Price"], ["", "each", "", "", ""]])
+
+    def test_a_line_in_both_languages_goes_on_with_a_name_only_where_it_is_as_close(self):
+        # "קבוצות" and "groups" share a line: below the Hebrew name, at the usual step or well apart from it.
+        def names(y):
+            return [([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (470, "מחיר")], 72), ([(170, "חדשים"), (370, "ששולמה")], 86),
+                    ([(355, "קבוצות"), (400, "groups")], y), ([(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")], 134)]
+        for y, expected in ((101, ["שכירות/ששולמה/קבוצות groups", "Rent"]), (112, ["שכירות/ששולמה", "קבוצות groups", "Rent"])):
+            for rtl in (False, True):
+                with self.subTest(y=y, rtl=rtl):
+                    table, page, others = sheet(names(y), rtl=rtl, group=False)
+                    out = recover(table, page, rtl, others)
+                    column = [text(row[:: -1 if rtl else 1][3]) for row in out.rows[:-6]]
+                    self.assertEqual([" ".join(sorted(t.split(), key=lambda w: w == "groups")) for t in column if t], expected)
+
+    def test_a_name_goes_on_beside_a_sign_on_its_line(self):
+        names = [([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (470, "מחיר")], 72), ([(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")], 100),
+                 ([(170, "sold"), (270, "(2)"), (370, "(3)"), (470, "(4)")], 118)]
+        for rtl in (False, True):
+            with self.subTest(rtl=rtl):
+                table, page, others = sheet(names, rtl=rtl, group=False)
+                out = recover(table, page, rtl, others)
+                self.assertEqual([[text(c) for c in row][:: -1 if rtl else 1] for row in out.rows[1:-6]],
+                                 [["", "Homes/sold", "Flats", "Rent", "Price"], ["", "", "(2)", "(3)", "(4)"]])
+
+    def test_column_numbers_keep_to_one_row_below_names_of_one_row_and_of_two(self):
+        names = [([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (450, "מחיר"), (492, "Price")], 72), ([(170, "Homes"), (270, "Flats"), (370, "Rent")], 100),
+                 ([(170, "(1)"), (270, "(2)"), (370, "(3)"), (470, "(4)")], 126)]
+        for rtl in (False, True):
+            with self.subTest(rtl=rtl):
+                table, page, others = sheet(names, rtl=rtl, boxes=False)
+                draw = ImageDraw.Draw(page)
+                for ruling in ((130, TOP, 516, TOP), (4, FOOT, 516, FOOT), *((x, TOP, x, FOOT) for x in (130, 230, 330, 430, 516))):
+                    draw.line(ruling, fill=0, width=2)
+                out = recover(table, page, rtl, others)
+                self.assertEqual([[text(c) for c in row][:: -1 if rtl else 1] for row in out.rows[1:-6]],
+                                 [["", "Homes", "Flats", "Rent", ""], ["", "(1)", "(2)", "(3)", "(4)"]])
+
+    def test_a_line_that_runs_on_into_the_next_box_is_no_part_of_the_names_above_it(self):
+        # One line over two columns: through the ruling between them, or under the end of a ruling that stops short.
+        for reach, unit, joined in ((FOOT, [(292, "(each"), (352, "thousand)")], False), (120, [(270, "each"), (370, "year")], False),
+                                    (FOOT, [(270, "each"), (370, "year")], True)):
+            names = [([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (470, "מחיר")], 72),
+                     ([(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")], 102), (unit, 126)]
+            left, right = unit[0][1], unit[1][1]
+            for rtl in (False, True):
+                with self.subTest(reach=reach, unit=unit, rtl=rtl):
+                    table, page, others = sheet(names, rtl=rtl, boxes=False)
+                    draw = ImageDraw.Draw(page)
+                    for ruling in ((130, TOP, 516, TOP), (4, FOOT, 516, FOOT), (330, TOP, 330, reach), *((x, TOP, x, FOOT) for x in (130, 230, 430, 516))):
+                        draw.line(ruling, fill=0, width=2)
+                    out = recover(table, page, rtl, others)
+                    self.assertEqual([[text(c) for c in row][:: -1 if rtl else 1] for row in out.rows[1:-6]],
+                                     [["", "Homes", f"Flats/{left}", f"Rent/{right}", "Price"]] if joined
+                                     else [["", "Homes", "Flats", "Rent", "Price"], ["", "", left, right, ""]])
+
+    def test_a_group_over_a_column_without_a_box_of_its_own_is_no_part_of_the_columns_name(self):
+        # No ruling closes the last column. The first one, with names of rows, has one name past the ruling beside it.
+        names = [([(230, "שנים"), (370, "שכירות"), (470, "2025")], 72), ([(60, "Place"), (230, "Years")], 86),
+                 ([(60, "names"), (170, "חדש"), (270, "ישן"), (470, "מחיר")], 104), ([(170, "New"), (270, "Old"), (370, "Rent"), (470, "Price")], 126)]
+        for numbered in (False, True):
+            for rtl in (False, True):
+                with self.subTest(numbered=numbered, rtl=rtl):
+                    table, page, others = sheet(names, rtl=rtl, boxes=False)
+                    draw = ImageDraw.Draw(page)
+                    for ruling in ((130, TOP, 430, TOP), (4, FOOT, 516, FOOT), (130, MIDDLE, 330, MIDDLE), (130, TOP, 130, FOOT), (230, MIDDLE, 230, FOOT),
+                                   (330, TOP, 330, FOOT), (430, TOP, 430, FOOT)):
+                        draw.line(ruling, fill=0, width=2)
+                    for r, row in enumerate(table.rows[-6:]):  # the names of the rows can have figures in them
+                        if numbered:
+                            row[-1 if rtl else 0][0].words.append(OcrWord(f"{20 + r}-{24 + r}", [80, 170 + 30 * r, 118, 184 + 30 * r], 94))
+                    out = recover(table, page, rtl, others)
+                    header = [text(c) for row in out.rows[:-6] for c in row]
+                    self.assertIn("Place/names", header)
+                    self.assertIn("2025", header)
+                    self.assertIn("מחיר", header)
+
+    def test_a_line_of_column_numbers_is_no_part_of_the_names_above_it(self):
+        names = [([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (470, "מחיר")], 72), ([(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")], 102),
+                 ([(170, "new"), (270, "sold"), (370, "paid"), (470, "asked")], 118), ([(170, "(1)"), (270, "(2)"), (370, "(3)"), (470, "(4)")], 134)]
+        for rtl in (False, True):
+            with self.subTest(rtl=rtl):
+                table, page, others = sheet(names, rtl=rtl, group=False)
+                out = recover(table, page, rtl, others)
+                self.assertEqual([[text(c) for c in row][:: -1 if rtl else 1] for row in out.rows[1:3]],
+                                 [["", "Homes/new", "Flats/sold", "Rent/paid", "Price/asked"], ["", "(1)", "(2)", "(3)", "(4)"]])
 
     def test_a_printed_line_beside_a_ruling_has_one_cell_for_each_column(self):
         # The ruling under the group's title is at 100: "New" and "Old" stand just under it, the names beside them just above.
@@ -183,6 +305,65 @@ class BoxedHeadersTest(unittest.TestCase):
             out = recover(table, page, rtl)
             self.assertEqual([text(c) for c in out.rows[1]][:: -1 if rtl else 1], ["Place", "חדש", "ישן", "Rent", "Price"])
             self.assertEqual({sum(out.spans.get((r, k), 1) for k in range(len(row))) for r, row in enumerate(out.rows)}, {5})
+
+    def test_a_name_beside_a_box_is_not_put_into_it(self):
+        for right, left, inside, kept in ((532, None, True, False), (520, None, True, True), (None, 14, True, True), (None, 14, False, False),
+                                          (None, None, True, True)):
+            with self.subTest(right=right, left=left, inside=inside):
+                names = [(85, "Place"), (180, "New"), (280, "Old"), (380, "Rent"), (490 if right != 520 else 485, "Price")]
+                names += [(right, "Tax")] if right else []
+                names += [(left, "No.")] if left else []
+                table, page, others = sheet([HEADER[0], (names, 106)], inside=inside)
+                ImageDraw.Draw(page).line((36, TOP, 36, FOOT), fill=0, width=2)
+                out = recover(table, page, False, others)
+                self.assertEqual(out is not None, kept)
+                if kept:  # numbers and names of the rows that stand in one column of the table are parted later
+                    self.assertEqual(sorted(text(out.rows[0][0]).split()), ["No.", "Place"] if left else ["Place"])
+
+    def test_a_second_box_over_one_column_leaves_the_header_as_it_is(self):
+        for units in (False, True):
+            for name, kept in ((None, True), ("Tax", False)):
+                with self.subTest(units=units, name=name):
+                    names = [(60, "Place"), (180, "New"), (280, "Old"), (360, "Rent"), (470, "Price"), *([(408, name)] if name else [])]
+                    table, page, _ = sheet([HEADER[0], (names, 106)])
+                    ImageDraw.Draw(page).line((388, TOP, 388, FOOT), fill=0, width=2)
+                    for row in table.rows[2:] if units else ():
+                        y = row[3][0].words[0].bbox[1]
+                        row[3][0].words.append(OcrWord("km", [398, y, 414, y + 14], 94))
+                    self.assertEqual(recover(table, page, False) is not None, kept)
+
+    def test_two_names_do_not_meet_where_a_box_or_a_ruling_is_missing(self):
+        box = (486, TOP, 550, FOOT)
+        for words, extra, kept in (([(456, "Price")], None, True), ([(456, "Price"), (510, "Tax")], box, False),
+                                   ([(456, "Price")], box, True), ([(456, "Price"), (526, "Rooms")], None, False),
+                                   ([(456, "Price"), (501, "asked")], None, True), ([(456, "Price"), (526, "מחיר")], None, True)):
+            for rtl in (False, True):
+                with self.subTest(words=words, box=extra, rtl=rtl):
+                    header = [HEADER[0], ([(60, "Place"), (180, "New"), (280, "Old"), (380, "Rent"), *words], 106)]
+                    table, page, _ = sheet(header, rtl=rtl, boxes=False)
+                    draw = ImageDraw.Draw(page)
+                    for ruling in ((4, TOP, 516, TOP), (4, FOOT, 516, FOOT), (130, MIDDLE, 330, MIDDLE), (130, TOP, 130, FOOT),
+                                   (230, MIDDLE, 230, FOOT), (330, TOP, 330, FOOT), (430, TOP, 430, FOOT)):
+                        draw.line(ruling, fill=0, width=2)
+                    if extra:
+                        draw.rectangle(extra, outline=0, width=2)
+                    out = recover(table, page, rtl)
+                    self.assertEqual(out is not None, kept)
+                    if kept:
+                        self.assertEqual(sorted(text(out.rows[0][0 if rtl else -1]).split()), sorted(t for _, t in words))
+
+    def test_two_names_over_two_columns_without_a_ruling_between_them_are_not_one(self):
+        for words, kept in (([(380, "Rent"), (470, "Price")], False), ([(405, "Rent"), (445, "paid")], True)):
+            with self.subTest(words=words):
+                table, page, _ = sheet([HEADER[0], ([(60, "Place"), (180, "New"), (280, "Old"), *words], 106)], boxes=False)
+                for row in table.rows[2:]:
+                    row[0][0].words[0].text = "2,500"
+                draw = ImageDraw.Draw(page)
+                for ruling in ((4, TOP, 516, TOP), (4, FOOT, 516, FOOT), (130, MIDDLE, 330, MIDDLE), (4, TOP, 4, FOOT), (130, TOP, 130, FOOT),
+                               (230, MIDDLE, 230, FOOT), (330, TOP, 330, FOOT), (516, TOP, 516, FOOT)):
+                    draw.line(ruling, fill=0, width=2)
+                out = recover(table, page, False)
+                self.assertEqual([text(c) for c in out.rows[0]] if out else None, ["Place", "Homes sold", "Rent paid"] if kept else None)
 
     def test_boxes_decide_before_the_gaps_between_words(self):
         now = lambda: False
