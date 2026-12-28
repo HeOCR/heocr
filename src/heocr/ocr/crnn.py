@@ -330,6 +330,23 @@ def numbers_apart(text: str, other: str) -> str:
     return _JOINED_NUMBERS.sub(apart, text)
 
 
+def falling_numbers_apart(text: str) -> str:
+    """The line with the joined numbers apart that can be no single number, with no other reading of it. The numbers of a Hebrew
+    list run from right to left, so "11, 12" that lost its space comes out falling, "12,11". One printed that tight, "11,12",
+    comes out rising, and stays. So does "812,811", which can be an amount."""
+    if re.search(r"[A-Za-z]", text) and not re.search(r"[א-ת]", text):
+        return text
+    comma = " ," if len(re.findall(r"\d\s+,\d", text)) > len(re.findall(r"\d,\s+\d", text)) else ", "
+
+    def apart(match):
+        numbers = match[0].split(",")
+        amount = len(numbers[0]) <= 3 and all(len(number) == 3 for number in numbers[1:])
+        falling = all(int(a) > int(b) for a, b in zip(numbers, numbers[1:]))
+        return comma.join(reversed(numbers)) if falling and not amount else match[0]
+
+    return _JOINED_NUMBERS.sub(apart, text)
+
+
 def _settles_words(reader) -> bool:
     """Whether the model is the reader of modern scans (or the caller's own), for which ``settle_unsure_words`` was chosen."""
     return getattr(reader, "settles_words", True)
@@ -1396,6 +1413,8 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
         for k, other in zip(joined, cells.read_many([image.crop(boxes[k]) for k in joined]) if cells is not reader else ()):
             if other is not None:
                 readings[k] = readings[k]._replace(text=numbers_apart(readings[k].text, other.text))
+        for k in joined:
+            readings[k] = readings[k]._replace(text=falling_numbers_apart(readings[k].text))
         latin = [reading and _left_to_tesseract(line.text, reading) for line, reading in zip(block.lines, readings, strict=True)]
         readings = [entry if entry and entry.text != line.text else reading for entry, line, reading in zip(latin, block.lines, readings, strict=True)]
         latin = [entry and entry.text == line.text and entry for entry, line in zip(latin, block.lines, strict=True)]
