@@ -1,8 +1,9 @@
 """A column of codes beside the row names of a number sheet, on invented tables. No OCR executable or weights."""
 import unittest
+from unittest.mock import patch
 
 from heocr.ocr.tesseract import OcrLine, OcrWord
-from heocr.pdf.numeric_codes import apart
+from heocr.pdf.numeric_codes import apart, divided, second_code
 from heocr.pdf.ocrrows import Piece, TableRows
 
 WIDE = 760
@@ -146,6 +147,76 @@ class CodesTest(unittest.TestCase):
         ):
             table = sheet(rows)
             self.assertIs(apart(table), table)
+
+
+class CodeOnceTest(unittest.TestCase):
+    """The crop of a name can show the end of the column of codes beside it."""
+
+    def test_the_code_at_its_end_of_the_name(self):
+        for code, name, first, expected in (
+            ("16", "16 Carts", True, ("16", "Carts")), ("16", "Carts 16", False, ("16", "Carts")), ("19-20", "19\u201320 Toys, new", True, ("19\u201320", "Toys, new")),
+            ("35 B, C,", "35 B, C Mills", True, ("35 B, C", "Mills")), ("16", ": 16 Carts", True, (": 16", "Carts")),
+            ("16", "Carts 16", True, None), ("16", "16 Carts", False, None), ("16", "6 Carts", True, None), ("16", "160 Carts", True, None),
+            ("16", "16", True, None), ("16", "Carts", True, None), ("", "16 Carts", True, None)):
+            with self.subTest(code=code, name=name, first=first):
+                self.assertEqual(second_code(code, name, first), expected)
+
+    def once(self, name, whole, *, reads=None, code_reads=None, rtl=False):
+        """What the first row's name becomes: Tesseract has ``name``, the model reads ``reads`` there and ``whole`` in the undivided cell."""
+        from heocr.ocr import crnn
+        from heocr.pdf.reader import _code_once
+
+        rows = records()
+        rows[0] = ("11", name, rows[0][2])
+        full = sheet(rows, rtl=rtl)
+        table = apart(full)
+        cut = divided(full, table)
+        self.assertEqual(len(cut), len(CODES))
+        (code,), (piece,) = table.rows[0][:2]
+        self.assertEqual((code.text, piece.text), ("11", name))
+        found = {id(code): (code_reads or "11", None, (("11", 0.9),)), id(piece): (reads, {"second": "11"}, tuple((f, 0.9) for f in crnn.figures(reads)))}
+        asked = []
+
+        def reader(doc, image, tables):
+            asked.extend(piece for table in tables for row in table.rows for cell in row for piece in cell)
+            return {} if whole is None else {id(piece): (whole, None, ()) for piece in asked}
+
+        with patch.object(crnn, "read_row_tables", side_effect=reader):
+            out = _code_once(None, None, table, cut, found)
+        self.assertEqual({k: v for k, v in out.items() if k != id(piece)}, {id(code): found[id(code)]})
+        self.assertEqual(len(asked) <= 1, True)
+        return out[id(piece)], len(asked)
+
+    def test_the_second_code_goes(self):
+        self.assertEqual(self.once("Boats and rafts", "11 Boats and rafts", reads="11 Boats and rafts"), (("Boats and rafts", None, ()), 1))
+        text, note, figures = self.once("Boats of 40 feet", "11 Boats of 48 feet", reads="11 Boats of 48 feet")[0]
+        self.assertEqual((text, figures, note["first"], note["second"]), ("Boats of 48 feet", (("48", 0.9),), "40", "48"))
+
+    def test_a_number_of_the_name_stays(self):
+        kept = "11 Boats and rafts"
+        for name, whole in (("11 Boats and rafts", "11 11 Boats and rafts"), ("11 Boats and rafts", "11 Boats and rafts"),  # Tesseract has it there
+                            ("Boats and rafts", "11 11 Boats and rafts"), ("Boats and rafts", "17 Boats and rafts"), ("Boats and rafts", None)):
+            with self.subTest(name=name, whole=whole), patch("heocr.pdf.numeric_codes.WORDS", 1):
+                self.assertEqual(self.once(name, whole, reads=kept)[0][0], kept)
+
+    def test_the_column_of_codes_is_never_changed(self):
+        # The crop of a code can show the name too. That reading stays as it is.
+        self.assertEqual(self.once("Boats", "11 Boats", reads="Boats", code_reads="11 Boats"), (("Boats", {"second": "11"}, ()), 0))
+
+    def test_a_cell_divided_in_three_is_left(self):
+        from heocr.pdf.reader import _code_once
+
+        full = sheet(records())
+        table = apart(full)
+        code, name = table.rows[0][0][0], table.rows[0][1][0]
+        table.rows[0][1:2] = [[Piece(name.line, name.words[:1])], [Piece(name.line, name.words[1:])]]
+        found = {id(part): ("11 " + part.text, None, ()) for cell in table.rows[0][1:3] for part in cell}
+        self.assertIs(_code_once(None, None, table, [piece for piece in divided(full, table) if piece.words[0] is code.words[0]], found), found)
+
+    def test_names_without_a_second_code_are_not_read_again(self):
+        for reads in ("Boats and rafts", "Boats and rafts 11", "1 Boats and rafts"):
+            text, asked = self.once("Boats and rafts", "11 Boats and rafts", reads=reads)
+            self.assertEqual((text[0], asked), (reads, 0))
 
 
 if __name__ == "__main__":

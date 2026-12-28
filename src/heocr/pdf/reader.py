@@ -4960,8 +4960,8 @@ def _automatic_sheet(doc, index, engine, image, scale, width, height, page_class
 
 
 def _sheet_tables(doc, result, gray, table, rtl, stacked):
-    """What a number sheet's grid holds: ``(grid, rtl, tables, whether each has column names, two lists?, the lines outside)``.
-    None when the time is up."""
+    """What a number sheet's grid holds: ``(grid, rtl, tables, whether each has column names, two lists?, the lines outside,
+    the pieces divided for a column of codes)``. None when the time is up."""
     from heocr.pdf import numeric_codes, numeric_grid, numeric_stacks, numeric_wraps
 
     if stacked is not None and rtl != (stacked == "rtl"):
@@ -4972,8 +4972,10 @@ def _sheet_tables(doc, result, gray, table, rtl, stacked):
     loose = [line for line in result.lines if id(line) not in held]
     lists = numeric_grid.two_lists(table) if stacked is None else [table]  # there one table takes the place of one
     beside = len(lists) > 1
+    cut = []
     if not beside:
-        table = numeric_codes.apart(table)
+        whole, table = table, numeric_codes.apart(table)
+        cut = numeric_codes.divided(whole, table)
     tables = lists if beside else [table] if stacked is not None else numeric_stacks.tables_below(table, loose)
     named = [False] * len(tables)
     if not beside and (doc._ocr_settings or {}).get("numeric_headers", True):  # lists have no column names
@@ -4985,7 +4987,7 @@ def _sheet_tables(doc, result, gray, table, rtl, stacked):
                 return None
             if headers is not None:
                 tables[k], named[k] = headers, True
-    return table, rtl, tables, named, beside, numeric_stacks.lines_beside(result.lines, table, [table] if beside else tables)
+    return table, rtl, tables, named, beside, numeric_stacks.lines_beside(result.lines, table, [table] if beside else tables), cut
 
 
 class _SheetWords:
@@ -5029,6 +5031,41 @@ class _SheetWords:
                 out.append(replace(line, text=" ".join(word.text for word in words), words=words,
                                    confidences=[word.confidence for word in words]))
         return out
+
+
+def _code_once(doc, image, table, cut, found) -> dict:
+    """``found``, the readings of the table's pieces, with no code a second time in the name beside it. The crop of a name can
+    show the end of the column of codes, and the model then reads the code there too. ``cut``: the pieces that held both. Such a
+    copy is left out only if Tesseract has no number there and the model, on the whole of the piece, reads the code once."""
+    from heocr.ocr import crnn
+    from heocr.pdf.numeric_codes import second_code
+
+    owner = {id(word): piece for row in table.rows for cell in row for piece in cell for word in piece.words}
+    copies = []
+    for piece in cut:
+        parts = list({id(part): part for word in piece.words if (part := owner.get(id(word))) is not None}.values())
+        if len(parts) != 2:
+            continue
+        for first, (code, name) in ((True, parts), (False, parts[::-1])):
+            code_text, name_text = (found.get(id(part), (None,))[0] or part.text for part in (code, name))
+            if not re.search(r"[^\W\d_]{2}", code.text) and (copy := second_code(code_text, name_text, first)) \
+                    and second_code(code_text, name.text, first) is None:
+                copies.append((piece, name, code_text, first, copy))
+    if not copies:
+        return found
+    seen = crnn.read_row_tables(doc, image, [replace(table, rows=[[[piece]] for piece, *_ in copies], spans={}, rowspans={}, cell_boxes=None)])
+    out = dict(found)
+    for piece, name, code_text, first, (copy, text) in copies:
+        whole = second_code(code_text, seen.get(id(piece), (None,))[0] or "", first)
+        if whole is None or second_code(code_text, whole[1], first) is not None:
+            continue
+        _, note, figures = found[id(name)]
+        if extra := len(crnn.figures(copy)):
+            figures = figures[extra:] if first else figures[:-extra]
+            note = crnn.number_reading([(word.text, word.confidence) for word in name.words], name.text, crnn.LineReading(text, figures), name.bbox) \
+                if crnn.figures_differ(name.text, text) else None
+        out[id(name)] = text, note, figures
+    return out
 
 
 def _text_by_word(words, text: str) -> list[str]:
@@ -5121,11 +5158,11 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     laid = _sheet_tables(doc, result, gray, *(refined or found), stacked)
     if laid is None:
         return False
-    table, rtl, tables, named, beside, other = laid
+    table, rtl, tables, named, beside, other, cut = laid
     start = min(line.bbox[1] for line in table.lines)
-    from heocr.ocr.crnn import table_document
+    from heocr.ocr import crnn
 
-    table_doc = table_document(doc, engine)
+    table_doc = crnn.table_document(doc, engine)
     # A table that takes the place of one the page had without the line at its edge: only the places of the words change.
     kept = None
     if refined and widened and found and _line_model_reads(table_doc):
@@ -5142,8 +5179,10 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         table, thin = numeric_grid.without_thin_words(table, gray)
         read += _ocr_blocks(doc, index, engine, OcrResult([line for line in other if line.bbox[1] < top]), scale)
         other = [line for line in other if line.bbox[1] >= top]
-        (block,), chars = _ocr_row_tables(table_doc, index, engine, [table], scale, gray if table_doc is not doc else None,
-                                          **({} if kept is None else {"found": kept.pieces(table)}))
+        readings = None if kept is None else kept.pieces(table)
+        if readings is None and cut and table_doc is not doc and _line_model_reads(table_doc):
+            readings = _code_once(table_doc, gray, table, cut, crnn.read_row_tables(table_doc, gray, [table]))
+        (block,), chars = _ocr_row_tables(table_doc, index, engine, [table], scale, gray if table_doc is not doc else None, readings)
         read += chars
         block.direction = "rtl" if rtl else "ltr"
         block.flags.append("ocr_numeric_grid")
