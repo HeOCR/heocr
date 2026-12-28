@@ -79,7 +79,8 @@ _HEBREW = re.compile("[\u0590-\u05ff]")  # Hebrew letters, points and the maqaf
 _LATIN = re.compile("[A-Za-z]")
 _MARKS = "\u200e\u200f\u202a-\u202e\u2066-\u2069"  # direction marks: OCR puts them at line ends; never removed
 _END_OF_SENTENCE = re.compile(rf"[.!?\u2026:\u05c3][\"'\u201d\u2019\u05f4)\]{_MARKS}]*\Z")  # a stop, then any closing marks
-_HYPHEN = re.compile(rf"(\w)([-\u2010\u2011\u05be\u00ad])[{_MARKS}]*\Z")  # hyphen-minus, hyphens, maqaf, soft hyphen
+_POINTS = "\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7"  # niqqud and cantillation
+_HYPHEN = re.compile(rf"(\w[{_POINTS}]*)([-\u2010\u2011\u05be\u00ad])[{_MARKS}]*\Z")  # hyphen-minus, hyphens, maqaf, soft hyphen
 _MARKER = re.compile(r"\A\s*(?:[\u2022\u00b7\u25cf\u25aa\u25a0\u25e6\u2023\u2610-\u2612*]|[-\u2013\u2014]\s|\(?\d{1,3}(?:\.\d{1,3})*[.)]\s|\d{1,2}(?:\.\d{1,2})+\s|[\u05d0-\u05d9][.)]\s|\([\u05d0-\u05d9]\))")  # a bullet, a number, a letter
 _TOKEN_EDGE = re.compile(rf"\A[\W_]+|[\W_]+\Z|[{_MARKS}]")
 _INLINE_ROLES = ("body", "textbox")
@@ -101,7 +102,7 @@ _OPEN_WORDS = frozenset("""של את על עם או אל בין כי אשר לפ
 
 @dataclass
 class _Line:
-    text: str
+    text: str  # without points and accents: the rules below count letters and compare words
     start: float  # box edges along the reading direction: the line starts at ``start``, ends at ``end``
     end: float
     top: float
@@ -111,6 +112,7 @@ class _Line:
     typed: bool = False  # from a PDF's text layer: its letters and boxes are exact
     rows: bool = False  # in a block flagged ``ocr_rows``: rows of cells, kept one to a line
     run: int = -1  # the column run it belongs to (``_runs``)
+    shown: str = ""  # its text as it was read, points and all
     # Set by ``_measure``:
     size: float = 1.0  # about the height of its text; its box is taller when the page is a little turned
     pitch: float | None = None  # the usual distance from a line to the next, near this one
@@ -128,8 +130,8 @@ class _Line:
 
     @property
     def letters(self) -> int:
-        """How many letters take room in it: points and accents (niqqud, cantillation) are set over or under a letter."""
-        return max(sum(1 for ch in self.text if not unicodedata.combining(ch)), 1)
+        """How many letters take room in it."""
+        return max(len(self.text), 1)
 
     @property
     def letter(self) -> float:
@@ -148,6 +150,11 @@ def _eligible(block: "Block") -> bool:
             and bool(block.lines) and len(block.lines) == len(block.text.split("\n")))
 
 
+def _bare(text: str) -> str:
+    """``text`` without points and accents (niqqud, cantillation): they are set over or under a letter and take no room."""
+    return "".join(ch for ch in text if not unicodedata.combining(ch))
+
+
 def _is_rtl(blocks: list["Block"]) -> bool:
     text = "".join(b.text for b in blocks)
     return len(_HEBREW.findall(text)) >= len(_LATIN.findall(text))
@@ -162,8 +169,8 @@ def _page_lines(blocks: list["Block"], index: dict[int, int], turn) -> list[_Lin
         for line, text in zip(block.lines, block.text.split("\n")):
             x0, y0, x1, y1 = line.bbox if turn is None else _turned(line.bbox, *turn)
             start, end = (-x1, -x0) if rtl else (x0, x1)
-            out.append(_Line(text, start, end, y0, y1, index[id(block)], block.page, typed=block.source == "text_layer",
-                             rows="ocr_rows" in block.flags))
+            out.append(_Line(_bare(text), start, end, y0, y1, index[id(block)], block.page, typed=block.source == "text_layer",
+                             rows="ocr_rows" in block.flags, shown=text))
     _straighten(out)
     return out
 
@@ -515,13 +522,13 @@ def _vocabulary(lines: list[_Line]) -> set[str]:
 
 def _hyphenated(first: str, second: str, words: set[str]) -> tuple[str, str]:
     """``first`` as it stands before ``second`` on one line, and what comes between them: nothing after a hyphen, which is
-    dropped only when the word without it is written elsewhere and the word with it is not."""
+    dropped only when the word without it is written elsewhere and the word with it is not, pointed or not (``words``: bare)."""
     found = _HYPHEN.search(first)
     if found is None:
         return first, " "
-    word = second.split()[0] if second.split() else ""
-    word = _TOKEN_EDGE.sub("", word)
-    head = _TOKEN_EDGE.sub("", first[:found.start(2)].split()[-1]) if first[:found.start(2)].split() else ""
+    after, before = _bare(second).split(), _bare(first[:found.start(2)]).split()
+    word = _TOKEN_EDGE.sub("", after[0]) if after else ""
+    head = _TOKEN_EDGE.sub("", before[-1]) if before else ""
     hyphen = found.group(2)
     if hyphen == "\u00ad":
         return first[:found.start(2)], ""  # a soft hyphen only marks where a word may be split
@@ -535,8 +542,8 @@ def _hyphenated(first: str, second: str, words: set[str]) -> tuple[str, str]:
 def _paragraph_text(lines: list[_Line], kinds: list[str], words: set[str]) -> str:
     out: list[str] = []
     for line, after, kind in zip(lines, lines[1:], kinds):
-        out += (line.text, "\n") if kind == "keep" else _hyphenated(line.text, after.text, words)
-    return "".join(out) + lines[-1].text
+        out += (line.shown, "\n") if kind == "keep" else _hyphenated(line.shown, after.shown, words)
+    return "".join(out) + lines[-1].shown
 
 
 def paragraphs(blocks: list["Block"], turns: dict | None = None) -> list[tuple["Block", bool]]:
