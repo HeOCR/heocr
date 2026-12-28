@@ -67,12 +67,14 @@ class NumericHeadersTest(unittest.TestCase):
         self.assertIs(out.rows[2], table.rows[2])
 
     def test_ambiguous_or_stopped_keeps_original(self):
-        for n in (0, 1):
-            table, image = sheet(titles=n, ruled=False)
-            self.assertIsNone(recover(table, image, False, lambda: False))
+        table, image = sheet(titles=0, ruled=False)
+        self.assertIsNone(recover(table, image, False, lambda: False))
+        table, image = sheet(titles=1, ruled=False)  # only the words of the title come together
+        out = recover(table, image, False, lambda: False)
+        self.assertEqual((len(out.rows[0]), out.rows[1:], out.rowspans), (1, table.rows[1:], {}))
         table, image = sheet()
         self.assertIsNone(recover(table, image, False, lambda: True))
-        self.assertIsNone(recover(table, image, False, Mock(side_effect=[False, True])))
+        self.assertIsNone(recover(table, image, False, Mock(side_effect=[False, True, True])))
         self.assertFalse(table.spans)
         self.assertFalse(table.rowspans)
 
