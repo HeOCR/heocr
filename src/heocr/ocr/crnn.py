@@ -338,10 +338,10 @@ def with_point(first: str, unsure: str) -> str | None:
     two differ in anything else. ``unsure``: a reading that the model isn't sure enough of to be taken whole. Tesseract often
     misses the point, and the model is less sure of a number that has one."""
     ours, theirs = figures(unsure), figures(first)
-    if len(ours) != 1 or len(theirs) != 1 or not _DECIMAL.fullmatch(ours[0]):
+    if len(ours) != 1 or len(theirs) != 1 or not _DECIMAL.fullmatch(ours[0]) or ours[0][-4:-3] == ".":  # "1.234" may be "1,234"
         return None
     whole = ours[0].replace(".", "")
-    return first.replace(theirs[0], ours[0]) if theirs[0] in (whole, whole.replace(",", "")) else None  # and not "1.234" for "1,234"
+    return first.replace(theirs[0], ours[0]) if theirs[0] in (whole, whole.replace(",", "")) else None
 
 
 def _points_seen(reader, image, lines, boxes, refused) -> dict[int, LineReading]:

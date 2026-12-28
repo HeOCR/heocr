@@ -36,7 +36,7 @@ class CellPointsTest(unittest.TestCase):
     def test_only_a_point_is_added(self):
         for first, unsure, expected in (("79", "7.9", "7.9"), ("(1,1192)", "1,119.2", "(1,119.2)"), ("11192", "1,119.2", "1,119.2"),
                                         ("79", "7,9", None), ("79", "79", None), ("7.9", "79", None), ("79", "7.8", None), ("79", "17.9", None),
-                                        ("7,9", "7.9", None), ("1,234", "1.234", None), ("79 80", "7.9 8.0", None), ("79", "7.9.1", None), ("", "7.9", None)):
+                                        ("7,9", "7.9", None), ("1,234", "1.234", None), ("1234", "1.234", None), ("5123456", "5,123.456", None), ("12345", "12.345", None), ("12345", "123.45", "123.45"), ("1.", "1.", None), ("79 80", "7.9 8.0", None), ("79 80", "7.9", None), ("79", "7.9 8.0", None), ("79", "7.9.1", None), ("", "7.9", None)):
             with self.subTest(first=first, unsure=unsure):
                 self.assertEqual(with_point(first, unsure), expected)
 
