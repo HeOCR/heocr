@@ -4178,14 +4178,14 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
     if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _reads_photos(doc)
             or any(key in doc.pages[-1].signals for key in BOX_SIGNALS)):  # the other reading would lose them
         return
+    if signals.get("invisible_share", 0.0) >= INVISIBLE_SHARE:
+        return  # a scan with hidden text is no phone photo: there the pieces lost points and mixed columns
     # Short lists that stand beside each other in two columns of text look like a table read column by column. Where the page
     # was just found to have such columns, they are no reason to read it another way.
     in_columns = "ocr_columns_no_table" in doc.pages[-1].flags
     misread = (_misread_tables(doc.blocks[first_block:], doc.unread[first_unread:])
                or not in_columns and columns_apart(doc.blocks[first_block:]))
-    whole_page = signals.get("image_coverage", 0.0) >= PAGE_IMAGE and (
-        signals.get("images") == 1  # _photo_in_pdf has judged it
-        or signals.get("invisible_share", 0.0) >= INVISIBLE_SHARE)  # a scan with hidden text, often kept as several pictures
+    whole_page = signals.get("images") == 1 and signals.get("image_coverage", 0.0) >= PAGE_IMAGE  # _photo_in_pdf has judged it
     unread = page is not None and not whole_page and _left_unread(doc.pages[-1]) and "few_text_marks" not in signals
     if not (misread or unread) or time_up(doc):
         return
