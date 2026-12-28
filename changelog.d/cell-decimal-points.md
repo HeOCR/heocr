@@ -1,0 +1,1 @@
+- **Numbers in scanned tables lose fewer decimal points.** Where the table reader was not sure enough of a cell, Tesseract's reading stayed, and that often has no point: 79 for 7.9. If the two readings have the same digits and differ only in the point, the cell now gets the point.
