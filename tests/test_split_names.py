@@ -63,6 +63,14 @@ class SplitNamesTest(Sheets):
         # The lowest row holds the columns' own names.
         self.same(([(60, "Place"), (195, "Homes"), (241, "sold"), (370, "Rent"), (470, "Price")], 140))
 
+    def test_a_row_with_missing_figures_holds_no_names(self):
+        # Most of its figures are dashes, so the body seems to start only below it.
+        row = [(195, "April"), (236, "1975")]
+        for signs, whole in {("--", "\u2014"): False, ("-", "\u05be"): False, ("--", "Price"): True, ("Rent-", "--"): True}.items():
+            with self.subTest(signs=signs):
+                _, out = self.joined(([*row, (370, signs[0]), (470, signs[1])], 80), ([(370, "New"), (470, "Old")], 110), NAMES)
+                self.assertEqual(out is not None and "April 1975" in rows(out)[0], whole)
+
     def test_a_cell_that_holds_another_name_is_left_alone(self):
         self.same(([*CUT[0], (300, "to"), (445, "Paid")], 100), NAMES)
 

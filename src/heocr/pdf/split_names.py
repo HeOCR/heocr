@@ -214,11 +214,18 @@ def _in_one_cell(table, cut, gray, h) -> TableRows | None:
     return replace(table, rows=rows, cell_boxes=[[c.box for c in row] for row in grid] + table.cell_boxes[cut:], spans=spans)
 
 
+def _dash(cell) -> bool:
+    """Whether the cell holds only a dash: a figure that is missing. Column names have none, so a row with two is the body's."""
+    text = "".join(w.text for piece in cell for w in piece.words).strip()
+    return bool(text) and not text.strip("-\u2013\u2014\u05be")
+
+
 def join(table: TableRows, gray) -> TableRows | None:
     """The table with each name that was cut in its heading in one cell; None where there is none."""
     if not table.cell_boxes:
         return None
     cut = _first_figures(table.rows)
+    cut = next((r for r, row in enumerate(table.rows[:cut]) if sum(map(_dash, row)) > 1), cut)
     h = _figure_height(table.rows[cut:])
     if not cut or h < 3:
         return None
