@@ -86,6 +86,34 @@ class CodesTest(unittest.TestCase):
             code.bbox = [code.bbox[0] + 12, code.bbox[1], code.bbox[2] + 12, code.bbox[3]]
         self.assertEqual([row[:2] for row in texts(apart(table))], [[code, name] for code, name, _ in rows])
 
+    def with_mark(self, text, x, rtl):
+        """The sheet with a mark in its third line, ``x`` from the edge where the codes are. The codes start at 60, the names at 120."""
+        table = sheet(records(), rtl=rtl, code_at=60, name_at=120)
+        piece = table.rows[2][0][0]
+        a = WIDE - x - 4 if rtl else x
+        piece.words.insert(0, OcrWord(text, [a, piece.bbox[1], a + 4, piece.bbox[1] + 6], 40))
+        return apart(table), [WIDE - 124, WIDE] if rtl else [0, 124]
+
+    def test_a_scrap_beyond_the_code_is_not_of_the_name(self):
+        for rtl in (False, True):
+            for text in (":", ".", "|", "-"):
+                with self.subTest(rtl=rtl, text=text):
+                    out, strip = self.with_mark(text, 20, rtl)
+                    self.assertEqual([row[:2] for row in texts(out)], [*map(list, zip(CODES, NAMES))])
+                    left, _, right, _ = out.rows[2][1][0].bbox  # what is read as the name starts after the code
+                    self.assertTrue(right <= WIDE - 120 if rtl else left >= 120)
+
+    def test_other_marks_stay_with_the_name(self):
+        for text, x in (("*", 20), ("(", 20), (":", 90), ("-", 112)):  # a sign of its own; between the code and the name
+            for rtl in (False, True):
+                with self.subTest(text=text, x=x, rtl=rtl):
+                    self.assertEqual(texts(self.with_mark(text, x, rtl)[0])[2][:2], ["14", f"{text} Kites and balloons"])
+
+    def test_a_mark_in_a_line_without_a_code_stays(self):
+        table = sheet([*records(), ("", "of these", 9), *records(["31", "32"])], code_at=60, name_at=120)
+        table.rows[8][0][0].words.insert(0, OcrWord("-", [20, 280, 24, 286], 40))
+        self.assertEqual(texts(apart(table))[8][:2], ["", "- of these"])
+
     def test_letters_and_numbers_are_two_columns(self):
         table = sheet([("Code", "Goods", "")] + records(), code_at=60, name_at=120)
         for row, letter in zip(table.rows, ["Part", *"ABCDEFGH"]):
