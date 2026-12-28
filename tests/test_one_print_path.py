@@ -43,7 +43,7 @@ def nfd(texts):
 
 
 def _doc(on=True, letters=None):
-    return SimpleNamespace(options={"crnn": {"pointed_letters": letters}} if letters else {}, flags=[], components={}, _ocr_engines={}, _deadline=None, _pointed_pass=on,
+    return SimpleNamespace(options={"crnn": {"pointed_letters": letters}} if letters else {}, flags=[], _keep_points=False, components={}, _ocr_engines={}, _deadline=None, _pointed_pass=on,
                            _pointed_probe=None)
 
 
