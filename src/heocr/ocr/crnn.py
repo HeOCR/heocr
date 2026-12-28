@@ -1381,6 +1381,28 @@ def signed_figures(reader, crops, texts, **options) -> dict[int, LineReading]:
     return out
 
 
+_SPEECH = re.compile(r"""^\s*["'״׳“”„(\[]*\s*[-–—]\s*(?=[א-ת])""")
+_PAUSE_RUN = re.compile(r"[.…]+")
+
+
+def _lost_in_scan(first: str, second: str) -> bool:
+    """Don't change a checked figure or discard a speech mark in the first reading of a scan.
+
+    The page reader saw the whole margin. A tight line crop can clip the folio or the dash.
+    Compare figures in order, including repeats. A quote or a bracket can adjoin a pause.
+    """
+    if (numbers := figures(first)) and numbers != figures(second):
+        return True
+    if _SPEECH.match(first) and not _SPEECH.match(second):
+        return True
+    if "…" in first or "..." in first:
+        def pauses(text):
+            return sum(run in ("…", "...") for run in _PAUSE_RUN.findall(text))
+
+        return pauses(first) > pauses(second)
+    return False
+
+
 def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numeric_review=None, lists_reader=None) -> int:
     """Read the existing prose boxes in order. Return the change in character count. ``lists_reader`` gives the
     model that knows the spaces in lists of numbers (``numbers_apart``); it is asked for only when a line needs it."""
@@ -1434,7 +1456,8 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
         readings = [None if line else reading for line, reading in zip(latin, readings, strict=True)]
         readings = [sign or reading for reading, sign in zip(readings, own_sign, strict=True)]
         kept = [reading is not None and not sign and (line._inserted or _unwritable_for(reader, line.text, doc._keep_points)
-                                           or comparison_lost(line.text, reading.text))
+                                           or comparison_lost(line.text, reading.text)
+                                           or doc._keep_points and _lost_in_scan(line.text, reading.text))
                 for line, reading, sign in zip(block.lines, readings, own_sign, strict=True)]
         doubtful = any(reading is None and not line for line, reading in zip(latin, readings, strict=True))
         if any(kept):  # Tesseract's line stays: the model has no character for what is printed there, or cannot see it
@@ -1540,7 +1563,8 @@ def _mark_page_lines(doc, plan, lines, image, boxes) -> int:
                                  modern=[modern[i] for i in chosen] if mode == "union" else None,
                                  count=lambda total: counted(doc, total))
     if doc._keep_points:  # Tesseract's lines with points, which the pointed reader can leave bare
-        out = [before if len(_POINT.findall(after)) < len(_POINT.findall(before)) else after for before, after in zip(texts, out, strict=True)]
+        out = [before if len(_POINT.findall(after)) < len(_POINT.findall(before)) or _lost_in_scan(before, after) else after
+               for before, after in zip(texts, out, strict=True)]
     if signal is not None:
         signal.update(lines=len(lines), **counts)
         doc._pointed_probe = signal
@@ -1727,7 +1751,10 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> 
             read_any = read_any or latin.text != line.text or any(latin.signs)
             continue
         if reading is not None and line.text.strip() and (
-                any(word.inserted for word in line.words) or _unwritable_for(reader, line.text, doc._keep_points)
+                # The cell reader already checked the numbers on these scans. Keeping the points of a
+                # word beside a number must not undo the cell reader's correction of that number.
+                any(word.inserted for word in line.words)
+                or _unwritable_for(reader, line.text, doc._keep_points and figures(line.text) == figures(reading.text))
                 or comparison_lost(line.text, reading.text) or not reading.text.strip()):
             reading = None
         readings.append(LineReading(line.text, tuple((f, c / 100) for f, c in tesseract_figures((w.text, w.confidence) for w in line.words)))

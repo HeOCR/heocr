@@ -1344,8 +1344,10 @@ def _read_pdf(body: bytes, doc: Document) -> None:
                     with closing(pdf[index]) as page:
                         if not doc.options.get("force_ocr"):
                             with closing(page.get_textpage()) as text:
-                                if text.count_chars() and not (doc._rtl and _scan_with_hidden_text(page, text)):
-                                    return None  # a scan is the same picture whatever hidden text lies behind it
+                                # Keep the page model that found the margins, rows and cells. The pointed
+                                # line reader can still find vowel marks on the individual scan.
+                                if text.count_chars():
+                                    return None
                         return pointed_hint.preview_pdf(page, pointed_hint.EDGE)
                 except (pdfium.PdfiumError, MemoryError) as exc:
                     raise OSError("PDF page could not be sampled") from exc
@@ -5552,7 +5554,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                     flags = flags + ["ocr_empty_page_retried"]
             if result is None and quarter_read is not None and page_image is quarter_read[0]:
                 result = quarter_read[1]
+            # Keep the original layout on a scan with a hidden layer. Joining faint strokes can
+            # change the line breaks or clip a folio or speech dash before the line reader sees it.
             if (page is not None and page_class == "T5" and doc._rtl and dpi == RENDER_DPI and engine.psm == 3
+                    and signals.get("invisible_share", 0.0) < INVISIBLE_SHARE
                     and not (grids or rectified or routes.pending(doc))):
                 from heocr.ocr.scan_gaps import bridge_scan_stroke_gaps, has_prose_column
 
@@ -5570,11 +5575,6 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                     except OcrUnavailable:
                         continue
                     if not has_prose_column(candidate.lines, trial.width):
-                        continue
-                    # A newly bridged scan with hidden text can lose the first letter but keep its points.
-                    # In that case let the original image supply the reading as before.
-                    if (signals.get("invisible_share", 0.0) >= INVISIBLE_SHARE
-                            and any(re.match(r"\s*[\u05b0-\u05bc\u05c1\u05c2\u05c7]+[א-ת]", line.text) for line in candidate.lines)):
                         continue
                     if angle:
                         image = page_image = trial

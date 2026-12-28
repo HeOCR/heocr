@@ -303,6 +303,14 @@ class RereadLinesTest(unittest.TestCase):
         reader.recognize.return_value = text
         return SimpleNamespace(_crnn=reader, _time_limit=None, _deadline=None, _keep_points=False)
 
+    def test_keeping_points_does_not_replace_a_checked_cell_number_with_its_neighbours(self):
+        doc = self.doc()
+        doc._keep_points = True
+        doc._crnn.recognize.side_effect = ["42 דבר", "12 דבר"]
+        lines = [OcrLine("12 דָבר", [5, y, 70, y + 12]) for y in (5, 30)]
+        with mock.patch("heocr.contract.time_up", return_value=False):
+            self.assertEqual(texts(doc, Image.new("L", (100, 60), 255), lines), ["42 דבר", "12 דָבר"])
+
     def test_each_line_is_cropped_with_a_margin_clamped_and_read(self) -> None:
         image = Image.new("L", (100, 60), 255)
         lines = [OcrLine("a", [-5.0, 2.2, 50.0, 20.1]), OcrLine("b", [10.0, 30.0, 140.0, 58.0])]

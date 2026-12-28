@@ -96,8 +96,8 @@ class SamePictureTest(unittest.TestCase):
         self.assertEqual(set(doc.pages[0].flags) - set(bare.pages[0].flags), {"foreign_ocr_layer", "text_layer_ignored"})
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
-    def test_pointed_print_is_looked_for_on_a_hebrew_scan_whatever_lies_behind_it(self):
-        for words, looks in (((), 1), (garbage(), 1), (HEBREW, 1), (ENGLISH, 0)):
+    def test_a_hidden_layer_does_not_switch_the_page_layout_model(self):
+        for words, looks in (((), 1), (garbage(), 0), (HEBREW, 0), (ENGLISH, 0)):
             with self.subTest(words=words[:2]), mock.patch("heocr.ocr.pointed_hint.preview_pdf", return_value=None) as preview:
                 heocr.extract(scan(words), tesseract=FAKE)
                 self.assertEqual(preview.call_count, looks)

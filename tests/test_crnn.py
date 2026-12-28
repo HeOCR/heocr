@@ -258,6 +258,15 @@ class CrnnTest(unittest.TestCase):
         block, _ = self.read_lines(lines, keep_points=True)
         self.assertEqual(block.text, "זוֹ אבן\nשורת")
 
+    def test_hidden_scan_keeps_figures_in_place_and_keeps_speech_marks(self):
+        pairs = [("137 דבר", "37 דבר"), ("ספר 8", "ספר"), ("14 23", "23 14"), ("14 23", "23 23"),
+                 ("– מה אמר", "מה אמר"), ('הוא אמר"... אולי', 'הוא אמר".. אולי'),
+                 ("(שם) ... עוד", "(שם). עוד"), ("קץ…", "קץ..…")]
+        block, _ = self.read_lines(pairs + [("28 ספל", "28 ספר")], keep_points=True)
+        self.assertEqual([line.text for line in block.lines], [first for first, _ in pairs] + ["28 ספר"])
+        self.assertIsNone(block.checks)
+        self.assertEqual(self.read_lines(pairs[:2])[0].text, "37 דבר\nספר")
+
     def test_a_line_whose_comparison_sign_the_model_lost_keeps_tesseracts_text(self):
         block, _ = self.read_lines([("טווח T<49.1", "טווח T449.1"), ("שורה", "שורת")])
         self.assertEqual(block.text, "טווח T<49.1\nשורת")
