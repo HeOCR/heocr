@@ -98,6 +98,26 @@ class SlideTest(unittest.TestCase):
         ])
         self.assertIn("bullet_symbol_mapped", doc.blocks[7].flags)
 
+    def test_a_letter_of_a_symbol_font_is_a_bullet(self) -> None:
+        def deck(font, sign):
+            body = para("סעיף", bullet=sign).replace("<a:buChar", f'<a:buFont typeface="{font}"/><a:buChar')
+            return Deck([Slide([shape([body], (50, 50, 600, 100))])])
+
+        for font, sign, label in (("Wingdings", "§", "•"), ("Wingdings 2", "R", "•"), ("Arial", "§", "§"), ("Wingdings", "•", "•")):
+            with self.subTest(font=font, sign=sign):
+                block = extract(deck(font, sign)).blocks[0]
+                self.assertEqual((block.label, "bullet_symbol_mapped" in block.flags), (label, label != sign))
+        self.assertEqual(extract(deck("Wingdings", "§"), repairs=False).blocks[0].label, "§")
+
+    def test_a_slide_number_that_was_never_filled_in(self) -> None:
+        def field(kind, text):
+            return para("").replace("</a:p>", f'<a:fld id="x" type="{kind}"><a:t>{text}</a:t></a:fld></a:p>')
+
+        slides = [Slide([shape([field("slidenum", text)], (50, 50, 60, 20)), shape([field("datetime1", "‹#›")], (50, 90, 60, 20))]) for text in ("‹#›", "‹#›", "7")]
+        doc = extract(Deck(slides))
+        self.assertEqual([b.text for b in doc.blocks], ["1", "‹#›", "2", "‹#›", "7", "‹#›"])
+        self.assertEqual([b.text for b in extract(Deck(slides, first_number=30)).blocks][::2], ["30", "31", "7"])
+
     def test_a_shallower_unnumbered_paragraph_restarts_deeper_numbering(self) -> None:
         paras = [
             para("סעיף א", autonum="arabicPeriod", lvl=1), para("סעיף ב", autonum="arabicPeriod", lvl=1),
