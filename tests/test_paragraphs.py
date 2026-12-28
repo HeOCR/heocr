@@ -184,6 +184,26 @@ class ParagraphsTest(unittest.TestCase):
         lines = [GARDEN[0], pointed] + GARDEN[2:]
         self.assertEqual(make(each(paragraph(lines, 100))).text, f"{text_of(lines)}\n")
 
+    def test_a_pointed_page_is_joined_as_the_same_page_without_points(self) -> None:
+        def page(change) -> str:
+            lines, top = [], 100.0
+            for text in (GARDEN, EVENING, BAKERY, RIVER, BAKERY[:3] + ["נתן."], GARDEN[2:]):
+                laid = paragraph(text, top)
+                lines += [(change(line), box) for line, box in laid]
+                top = below(laid)
+            return make(each(lines)).text
+        for every in (1, 2, 5):  # a point under every letter, or only here and there
+            pointed = page(lambda line: "".join(ch + "\u05b8" * ("\u05d0" <= ch <= "\u05ea" and i % every == 0) for i, ch in enumerate(line)))
+            self.assertEqual(pointed.replace("\u05b8", ""), page(str))
+
+    def test_points_do_not_make_a_short_last_line_long(self) -> None:
+        # The size of a line is judged only where it has letters enough; here it has six, and its box is wide for them.
+        for last in ("אל הגשר.", "אֶל הַגֶּשֶׁר."):
+            with self.subTest(last=last):
+                lines = paragraph(GARDEN[:3], 100, ending=False)
+                lines.append((last, [RIGHT - 8 * 1.5 * CHAR, 100 + 3 * PITCH, RIGHT, 100 + 3 * PITCH + HEIGHT]))
+                self.assertEqual(make(each(lines)).text, f"{text_of(GARDEN[:3] + [last])}\n")
+
     def test_a_dash_that_comes_to_the_start_of_a_line(self) -> None:
         lines = ["הדייג חזר אל החוף עם רשת כבדה ומלאה בדגים קטנים", "– וכולם ידעו שזה היה יום טוב במיוחד, בשבילו ובשביל",
                  "המשפחה כולה."]
@@ -486,6 +506,16 @@ class HyphenTest(unittest.TestCase):
     def test_a_mark_after_the_hyphen_keeps_it(self) -> None:
         text = self._two_lines("הם דיברו על המחש-\u200f", "בון הישן שעמד בפינה", ["כל המחשבון הזה קטן מאוד"])
         self.assertIn("-\u200fבון", text)
+
+    def test_a_hyphen_after_a_point_is_a_hyphen(self) -> None:
+        text = self._two_lines("הם דיברו על המַחְשְ-", "בון הישן שעמד בפינה")
+        self.assertIn("המַחְשְ-בון הישן", text)
+
+    def test_a_word_written_whole_elsewhere_may_be_pointed_there_or_here(self) -> None:
+        for first, second, whole in (("המחש-", "בון", "הַמַּחְשְׁבּוֹן"), ("המַחְשְ-", "בּוֹן", "המחשבון")):
+            with self.subTest(whole=whole):
+                text = self._two_lines("הם דיברו על " + first, second + " הישן שעמד בפינה", [f"כל {whole} הזה קטן מאוד"])
+                self.assertIn(first[:-1] + second + " הישן", text)
 
     def test_a_soft_hyphen_is_dropped(self) -> None:
         text = self._two_lines("הם דיברו על המחש\u00ad", "בון הישן שעמד בפינה")
