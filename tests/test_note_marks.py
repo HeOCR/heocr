@@ -92,6 +92,14 @@ class PageTest(unittest.TestCase):
             found = note_marks.look(image, lines, Scripted("3", "3", "3", "4", "4", "4"), Scripted("נפתח", lang="heb"))
             self.assertEqual(len(found), wanted)
 
+    def test_a_reference_does_not_overrule_an_existing_note_label(self):
+        right = 700 + round(LETTERS.getlength("HHHHH"))
+        image, lines = below(*page([FIRST, SECOND], [("3", 383, 96)]), *page([FIRST, SECOND], [("3", right + 12, 96)]))
+        lines[1].words.insert(0, OcrWord("9)", [right + 10, 360, right + 30, 385], 90))
+        lines[1].text = "9) " + lines[1].text
+        self.assertEqual(note_marks.read(image, lines, Scripted("3"), Scripted("נפתח", lang="heb")), 0)
+        self.assertEqual(lines[1].text, "9) הגן נפתח")
+
 
 class NoteMarksTest(unittest.TestCase):
     def run_on(self, words, marks, number, again, sure=97.0):
@@ -434,13 +442,16 @@ class CarryTest(unittest.TestCase):
             self.assertIsNone(self.carry(text, "4"), text)
 
     def test_a_number_the_reader_read_otherwise_goes_only_for_a_sure_one(self):
-        for text, wanted in (("הגן נפתח5 ראה", "הגן נפתח4 ראה"), ("5 ראה הגן", "4 ראה הגן")):
-            plain = ("", "ראההגן") if text.startswith("5") else ("הגןנפתח", "ראה")
-            self.assertEqual(note_marks.carry(text, note_marks.Raised(*plain, "4", sure=True)), wanted)
-            self.assertIsNone(note_marks.carry(text, note_marks.Raised(*plain, "4", sure=False)), text)
+        for sure, wanted in ((True, "הגן נפתח4 ראה"), (False, None)):
+            self.assertEqual(note_marks.carry("הגן נפתח5 ראה", note_marks.Raised("הגןנפתח", "ראה", "4", sure=sure)), wanted)
         # The same for one with a digit more: that can be the bracket after the number.
         for sure, wanted in ((True, "הגן נפתח47 ראה"), (False, None)):
             self.assertEqual(note_marks.carry("הגן נפתח4 ראה", note_marks.Raised("הגןנפתח", "ראה", "47", sure=sure)), wanted)
+
+    def test_an_opening_number_can_be_completed_but_not_contradicted(self):
+        for original in ("5 ראה הגן", "5) ראה הגן", "15) ראה הגן"):
+            self.assertIsNone(self.carry(original, "4)", before="", after="ראה הגן"))
+        self.assertEqual(self.carry("4) ראה הגן", "14)", before="", after="ראה הגן"), "14) ראה הגן")
 
     def test_a_digit_of_the_number_is_not_taken_for_a_letter_before_it(self):
         # The page's recognizer saw a letter more before the number than the reader did: it is there already.

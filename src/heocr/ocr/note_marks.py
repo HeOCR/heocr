@@ -435,6 +435,12 @@ def _opens(line: OcrLine, mark: Mark) -> bool:
                    and (_LETTER.search(w.text) or _numbers(w.text)) for w in line.words)
 
 
+def _conflicts(text: str, number: str) -> bool:
+    """A partial note label can gain missing digits, but an existing digit must not change."""
+    existing = _numbers(text)
+    return bool(existing) and not (number.startswith(existing) or number.endswith(existing))
+
+
 def _supported(lines, marks, height):
     """Look for the note below its reference or a run of raised references, never a run of list labels."""
     openings, references = [], []
@@ -443,12 +449,17 @@ def _supported(lines, marks, height):
             continue
         if match := re.match(r"^\s*[(\[]?([1-9]\d{0,2})[.)\]]\s+", line.text):
             openings.append((line.bbox[1], match[1], line.bbox[3] - line.bbox[1]))
-    candidates = [(item, _opens(item[0], item[1])) for item in marks]
-    for (line, mark, _, _), opening in candidates:
+    candidates = []
+    for item in marks:
+        line, mark, _, _ = item
+        opening = _opens(line, mark)
         if opening:
+            if any(_over(word, mark) and _conflicts(word.text, mark.text) for word in line.words):
+                continue
             openings.append((line.bbox[1], mark.text, 0))
         else:
             references.append((line.bbox, mark))
+        candidates.append((item, opening))
     for item, opening in candidates:
         line, mark, _, _ = item
         if opening:
@@ -650,6 +661,8 @@ def carry(text: str, raised: Raised) -> str | None:
         return None  # one word there: a formula, or two words run together
     if re.search(r"\d", between) and not raised.sure:
         return None  # the two readings give different numbers
+    if before < 0 and _conflicts(between, number):
+        return None  # a matching reference elsewhere cannot settle a disputed note label
     head, bracket, stop = _PUT.fullmatch(raised.text).groups()
     closes = [i for i, sign in enumerate(between) if sign == ")"] if bracket else []
     closes = closes[min(head.count(")"), len(closes) - 1):] if closes else []
