@@ -28,7 +28,7 @@ from heocr.ocr import signs as mark_shapes
 from heocr.ocr.tesseract import AHEAD_BATCH, Asking, OcrLine, OcrResult, OcrWord, ReadLater, Tesseract, forget_ahead, read_wanted
 from heocr.ocr.wordorder import PAGE_LINES, is_hebrew
 from heocr.ocr.apart import columns_apart, rows_apart
-from heocr.ocr import digitboxes, overprint, tickboxes
+from heocr.ocr import darkboxes, digitboxes, overprint, tickboxes
 from heocr.ocr.leaders import drop_leaders
 from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the PDF route)
     INK_LEVEL,
@@ -5381,13 +5381,19 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             flags = flags + ["scan_tables_unavailable"]
     rectified_read = None
     ticks, ticks_on, digit_rows = [], image, []
-    stamps, reading_image = [], image
+    stamps, reading_image, dark_boxes = [], image, []
     steps = {} if doc._photo else doc._ocr_settings or {}  # on scans: a photo's light and bends look like ink and frames
     if steps.get("under_stamps") and not rectified:
         inked = colour_image if colour_image is not None and colour_image.size == image.size else image
         reading_image, stamps = overprint.take_out(inked, scale * 72, grey=steps["under_stamps"] is True)
         if not stamps:
             reading_image = image  # not its colour version: a reading of this very image is used again
+    if steps and not rectified:
+        plain = reading_image.convert("L")
+        turned, dark_boxes = darkboxes.turn(plain, scale, paper_level(plain))
+        if dark_boxes:  # light text on them: tables and blacked-out boxes are still looked for on the page as it was
+            reading_image = turned
+            signals["ocr_dark_boxes"] = len(dark_boxes)
     mark_ink = None
     if steps.get("digit_boxes") and not rectified:
         # Both searches use local contrast on the same original image. At
@@ -5451,6 +5457,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if steps.get("tick_boxes"):
             ticks = tickboxes.find_boxes(image, scale * 72, ink=mark_ink)
             mark_ink = None
+            if ticks and dark_boxes:
+                ticks = darkboxes.without_numbers(number_engine_for(doc) or engine, reading_image, ticks, dark_boxes, scale * 72)
             if ticks:
                 page_image = tickboxes.without_boxes(page_image, ticks, scale * 72)
         # Bare paper outside a table can produce noise when Tesseract thresholds its texture.
