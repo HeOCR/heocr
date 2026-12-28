@@ -1104,7 +1104,7 @@ On a Hebrew line that opens with a dash in Tesseract's reading, heocr checks for
 
 A full-page scan with unusable invisible text can use the line reader even if the hidden text looks like garbled Latin words. Such pages keep the usual page model for locating lines, page numbers and table cells. The pointed line reader can still add vowel marks. When the modern line reader would change a number in running text or shorten a three-dot pause, the page reader's line stays. In tables, keeping the points of a word beside a number does not override the cell reader's check of the number.
 
-On a scan with a mostly readable but damaged hidden layer, changing a number can make heocr reject the new reading of the whole page. If the modern line reader changed a number that Tesseract and the layer agreed on, heocr can try the page again without that reader. The second attempt must pass the same checks for coverage, damaged words and numbers. This can take longer, and numbers that both readings get wrong can remain wrong.
+When a damaged hidden layer agrees closely with the sampled print, heocr keeps its usual page reading for deciding whether to replace the layer. It checks the coverage, damaged words and numbers. Both readings can still agree on an incorrect number.
 
 It reads eligible full-page OCR on image files and PDFs with the default modern model. On a phone photo it reads each piece of a line that the photo reader found; Tesseract keeps a photo's order, and keeps the whole-page reading that a doubtful photo also gets. A photo of pointed print is read by the pointed line reader as before. `--ocr-model auto` uses the matching reader after selecting a page model. Text already supplied by a PDF text layer remains on the text-layer route.
 
