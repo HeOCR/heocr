@@ -3432,7 +3432,7 @@ PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "re
                          "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation",
                          "official_order", "verified_gutters", "gutter_reread", "ink_gap_split",
                          "flag_numbers", "scan_tables", "auto_numeric", "numeric_headers"}  # annotations only; scan tables: found on the ordinary layout
-BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps")  # what the ordinary reading put into its text or took out of its image
+BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps", "ocr_dark_boxes_read")  # what the ordinary reading put into its text or took out of its image
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 
 
@@ -4907,7 +4907,7 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
 
         delta, probe = pointed_blocks(doc, doc.blocks[first_block:], image, scale)
         read += delta
-    record.signals = {key: value for key, value in record.signals.items() if key not in ("deskew_degrees", "ocr_word_order_lines", *BOX_SIGNALS, "ocr_pointed_lines")}
+    record.signals = {key: value for key, value in record.signals.items() if key not in ("deskew_degrees", "ocr_word_order_lines", *BOX_SIGNALS, "ocr_dark_boxes", "ocr_pointed_lines")}
     if probe is not None:
         record.signals["ocr_pointed_lines"] = probe
     record.signals["ocr_plain_reread"] = "kept"
@@ -5203,6 +5203,25 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     return True
 
 
+def _refresh_dark_headers(doc, first, first_unread, flags):
+    """Retire an empty-row warning only for a header that the separate reading has now filled."""
+    refreshed = False
+    for table in doc.blocks[first:]:
+        if not table.cells or "table_cells_ink_unread" not in table.flags:
+            continue
+        row = [c for c in table.cells[0] if c and c.bbox]
+        if not any(c.text and "ocr_dark_box_read" in c.flags for c in row):
+            continue
+        refreshed = True
+        box = [min(c.bbox[0] for c in row), min(c.bbox[1] for c in row),
+               max(c.bbox[2] for c in row), max(c.bbox[3] for c in row)]
+        doc.unread[first_unread:] = [u for u in doc.unread[first_unread:] if u.reason != "table_row_ink_unread" or u.bbox != box]
+        if not any(c and "ocr_empty_with_ink" in c.flags for cells in table.cells for c in cells):
+            table.flags.remove("table_cells_ink_unread")
+    if refreshed and "table_cells_ink_unread" in flags and not any("table_cells_ink_unread" in b.flags for b in doc.blocks[first:]):
+        flags.remove("table_cells_ink_unread")
+
+
 def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
                    rendered=None, *, camera_jpeg: bool = False, form_image=None, colour_image=None, hybrid_image=None,
                    turn=None, select_line_reader=None, route_probed=False) -> _LateScanRows | None:
@@ -5381,19 +5400,13 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             flags = flags + ["scan_tables_unavailable"]
     rectified_read = None
     ticks, ticks_on, digit_rows = [], image, []
-    stamps, reading_image, dark_boxes = [], image, []
+    stamps, reading_image = [], image
     steps = {} if doc._photo else doc._ocr_settings or {}  # on scans: a photo's light and bends look like ink and frames
     if steps.get("under_stamps") and not rectified:
         inked = colour_image if colour_image is not None and colour_image.size == image.size else image
         reading_image, stamps = overprint.take_out(inked, scale * 72, grey=steps["under_stamps"] is True)
         if not stamps:
             reading_image = image  # not its colour version: a reading of this very image is used again
-    if steps and not rectified:
-        plain = reading_image.convert("L")
-        turned, dark_boxes = darkboxes.turn(plain, scale, paper_level(plain))
-        if dark_boxes:  # light text on them: tables and blacked-out boxes are still looked for on the page as it was
-            reading_image = turned
-            signals["ocr_dark_boxes"] = len(dark_boxes)
     mark_ink = None
     if steps.get("digit_boxes") and not rectified:
         # Both searches use local contrast on the same original image. At
@@ -5457,8 +5470,6 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if steps.get("tick_boxes"):
             ticks = tickboxes.find_boxes(image, scale * 72, ink=mark_ink)
             mark_ink = None
-            if ticks and dark_boxes:
-                ticks = darkboxes.without_numbers(number_engine_for(doc) or engine, reading_image, ticks, dark_boxes, scale * 72)
             if ticks:
                 page_image = tickboxes.without_boxes(page_image, ticks, scale * 72)
         # Bare paper outside a table can produce noise when Tesseract thresholds its texture.
@@ -6200,6 +6211,24 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                                          bbox=[v / scale for v in row.bbox], detail="a number in boxes: the readings do not agree"))
             elif not row.check:  # read, and the same three times: a place to check, not missing text
                 _flag_blocks_at(doc, first, [v / scale for v in row.bbox], "digit_boxes_check_digit")
+    if steps and image is ticks_on and not (rectified or page_failed or gated or learned_grids or time_up(doc)):
+        # Turning a box before layout can move text and even change a table elsewhere on the page.
+        plain = reading_image.convert("L")
+        turned, boxes = darkboxes.turn(plain, scale, paper_level(plain))
+        if boxes:
+            signals["ocr_dark_boxes"] = len(boxes)
+            recovered, delta, ticks, missed = darkboxes.recover(
+                doc.blocks, first, index, turned, boxes, scale, ticks, lambda: number_engine_for(doc) or engine,
+                doc._crnn, lambda: time_up(doc))
+            if recovered:
+                signals["ocr_dark_boxes_read"] = recovered
+                read += delta
+                _refresh_dark_headers(doc, first, first_unread, flags)
+            if missed:
+                flags = flags + ["ocr_dark_box_unread"]
+                for box in missed:
+                    doc.unread.append(Unread(scope="part_line", reason="ocr_dark_box_unread", page=index, bbox=box,
+                                             detail="light marks on a dark background, no reliable reading"))
     if ticks and image is ticks_on:
         for block in doc.blocks[first:]:
             if block.kind != "table" and any(sign in block.text for sign in tickboxes.SIGNS):

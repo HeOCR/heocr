@@ -1,8 +1,8 @@
 """Light text on dark boxes of a scanned page: section numbers in filled squares, white headings on a coloured bar.
 
 A page is thresholded once for OCR, so the light letters inside a small dark box are taken for holes in a mark and
-nothing is read there. The boxes are turned (dark letters on paper) in the image that OCR reads. Rules, tables and
-blacked-out fields are still looked for on the page as it was.
+nothing is read there. Read each turned box separately after the original page has been read. The ink outside a box,
+the page layout and the table grids keep their original readings.
 """
 from __future__ import annotations
 
@@ -238,34 +238,7 @@ def _turn(out, gray, box, scale: float, fill: float, paper: int) -> None:
 
 
 NUMBER = r"\d{1,3}(?:[.\-/]\d{1,3})*[.)]?"
-MOST_READ = 60  # boxes of a page read to tell numbers from ticks
-
-
-def without_numbers(engine, image, ticks: list, boxes: list[list[int]], dpi: float) -> list:
-    """The tick boxes that are not a number in a dark square. ``image`` is the page with its dark boxes turned.
-
-    A dark square with a light mark is a ticked box as well as the number of a section. The marks of ticked boxes are
-    all alike, the numbers of sections differ: they count as numbers when two or more different ones are read."""
-    import re
-
-    from heocr.ocr import OcrUnavailable
-
-    read = {}
-    for i, tick in enumerate(ticks):
-        x0, y0, x1, y1 = tick.bbox
-        if len(read) >= MOST_READ:
-            break
-        box = next((b for b in boxes if b[0] <= (x0 + x1) / 2 <= b[2] and b[1] <= (y0 + y1) / 2 <= b[3]), None)
-        if box is None:
-            continue
-        try:
-            read[i] = "".join(line.text for line in engine.recognize(_alone(image, box), dpi=round(dpi), psm=7).lines).strip()
-        except OcrUnavailable:
-            return ticks
-    numbers = {i: text for i, text in read.items() if re.fullmatch(NUMBER, text)}
-    if len(set(numbers.values())) < 2:
-        return ticks
-    return [tick for i, tick in enumerate(ticks) if i not in numbers]
+MOST_READ = 60  # bound the number of separate crops on a page
 
 
 def _alone(image, box):
@@ -274,8 +247,256 @@ def _alone(image, box):
 
     from heocr.ocr.regions import paper_level
 
-    part = image.convert("L").crop(tuple(box))
+    part = image.crop(tuple(box)).convert("L")
     pad = max(20, part.height // 3)
     out = Image.new("L", (part.width + 2 * pad, part.height + 2 * pad), paper_level(part))
     out.paste(part, (pad, pad))
     return out
+
+
+def _overlap(a, b):
+    return max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+
+
+def _inside_box(a, b, slack=1.0):
+    return a[0] >= b[0] - slack and a[1] >= b[1] - slack and a[2] <= b[2] + slack and a[3] <= b[3] + slack
+
+
+def _union(a, b):
+    return [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+
+
+def _size(text):
+    return sum(not c.isspace() for c in text)
+
+
+def _beside(blocks, box, tick):
+    """One Hebrew line starts just to the left. Only a tick at this exact position can be replaced."""
+    from heocr.ocr.tickboxes import SIGNS
+
+    x, y, right, bottom = box
+    height = bottom - y
+    found = []
+    for block in blocks:
+        for line in block.lines or ():
+            a, b, c, d = line.bbox
+            if not b - height * .2 <= (y + bottom) / 2 <= d + height * .2:
+                continue
+            if (block.kind != "text" or block.source != "ocr" or block.repairs or block.checks
+                    or line.direction != "rtl" or sum("א" <= s <= "ת" for s in line.text) < 3
+                    or not .3 * height <= d - b <= 1.8 * height or a >= x):
+                continue
+            if tick:
+                if (not line._inserted or not tick.state or not line.text.startswith(tick.state + " ")
+                        or abs(c - right) > .25 * height):
+                    continue
+            elif not 0 <= x - c <= 2 * height or line.text[:1] in SIGNS or line.text[:1].isdigit():
+                continue
+            if block.text == "\n".join(l.text for l in block.lines):
+                found.append((block, line))
+    return found[0] if len(found) == 1 else None
+
+
+def _sections(blocks, image, boxes, scale, ticks, numbers, stop):
+    """Read only aligned compact boxes. One mark, or repetitions of the same mark, may be a tick."""
+    import re
+
+    from heocr.ocr import OcrUnavailable
+
+    candidates = []
+    for pixels, box in boxes:
+        x, y, right, bottom = box
+        if not .6 <= (right - x) / (bottom - y) <= 3 or bottom - y > 36:
+            continue
+        if any(b.cells and b.bbox and _overlap(b.bbox, box) for b in blocks):
+            continue
+        nearby = [t for t in ticks if _overlap(t.bbox, pixels)]
+        if nearby and (len(nearby) > 1 or not _inside_box(nearby[0].bbox, pixels, scale)):
+            continue
+        tick = nearby[0] if nearby else None
+        target = _beside(blocks, box, tick)
+        if target and not any(l is not target[1] and l.text and _overlap(l.bbox, box) for b in blocks for l in b.lines or ()):
+            candidates.append((pixels, box, tick, *target))
+
+    def aligned(a, b):
+        h = a[3] - a[1]
+        return (abs(a[2] - b[2]) <= .4 * h and abs(h - (b[3] - b[1])) <= .2 * h and abs(a[1] - b[1]) > h)
+
+    readings = []
+    for pixels, box, tick, block, line in candidates:
+        if stop():
+            break
+        if not any(aligned(box, other[1]) for other in candidates):
+            continue
+        try:
+            result = numbers().recognize(_alone(image, pixels), dpi=round(scale * 72), psm=7)
+        except OcrUnavailable:
+            return []
+        if len(result.lines) == 1 and re.fullmatch(NUMBER, text := result.lines[0].text.strip()):
+            readings.append((box, tick, block, line, text))
+    return [item for item in readings if any(aligned(item[0], other[0]) and item[4].rstrip(".)") != other[4].rstrip(".)")
+                                            for other in readings)]
+
+
+def _prefix(block, line, box, tick, text):
+    """Keep the ordinary line reading and move its word and number spans with it."""
+    prefix = text + " "
+    shift = len(prefix) - (2 if tick else 0)
+    line.text = prefix + line.text[2 if tick else 0:]
+    line.bbox = _union(line.bbox, box)
+    line._inserted = True
+    if line.number_boxes:
+        line.number_boxes = [dict(item, start=item["start"] + shift, end=item["end"] + shift) for item in line.number_boxes]
+    line._align_words()
+    block.text = "\n".join(l.text for l in block.lines)
+    block.bbox = _union(block.bbox, box)
+    return len(text) - int(tick is not None)
+
+
+def _heading(reader, image, scale):
+    """A short Hebrew heading, with the same reading on tight and padded line crops."""
+    import re
+
+    import numpy as np
+    from PIL import ImageOps
+
+    gray = np.asarray(image)
+    mask = gray < 140
+    rows = np.flatnonzero(mask.sum(axis=1) >= max(2, scale))
+    if not len(rows):
+        return None
+    bands = np.split(rows, np.flatnonzero(np.diff(rows) > max(2, .8 * scale)) + 1)
+    if len(bands) > 3:
+        return None
+    crops = []
+    for band in bands:
+        y, end = int(band[0]), int(band[-1]) + 1
+        xs = np.flatnonzero(mask[y:end].sum(axis=0) >= 2)
+        if not len(xs) or not 4 * scale <= end - y <= 36 * scale:
+            return None
+        part = image.crop((int(xs[0]), y, int(xs[-1]) + 1, end))
+        if not 1.4 <= part.width / part.height <= 65:
+            return None
+        crops.extend(ImageOps.expand(part, max(2, round(pad * part.height)), fill=255) for pad in (.10, .22))
+    readings = reader.read_many(crops)
+    result = []
+    for a, b in zip(readings[::2], readings[1::2], strict=True):
+        if (not a or not b or a.text != b.text or min(a.confidence or 0, b.confidence or 0) < .94
+                or not re.fullmatch(r"""[א-ת "'״׳|.,:()־–-]+""", a.text) or not re.search("[א-ת]{2}", a.text)):
+            return None
+        result.append(a.text.strip())
+    return "\n".join(result)
+
+
+def _header(tables, box):
+    """The box must line up with a single first-row cell. Grid detection may split a multi-line heading."""
+    if len(tables) != 1 or not tables[0].cells or tables[0].source != "ocr":
+        return None
+    x, y, right, bottom = box
+    matches = []
+    for cell in tables[0].cells[0]:
+        if not cell or not cell.bbox:
+            continue
+        a, b, c, d = cell.bbox
+        if (max(abs(a - x), abs(c - right), abs(b - y)) <= 2 and d <= bottom + 2
+                and not cell.readings and not cell.number_boxes and not cell._scan_digits
+                and set(cell.flags) <= {"ocr_empty_with_ink", "crnn_cell_read", "ocr_word_order"}):
+            matches.append(cell)
+    return matches[0] if len(matches) == 1 else None
+
+
+def _label(blocks, first, page, box, pixels, image, scale, reader):
+    """Recover an unoccupied label or a header. Never replace the text of a line crossing the box."""
+    from PIL import Image
+
+    from heocr.contract import Block, Line
+
+    here = blocks[first:]
+    tables = [block for block in here if block.cells and block.bbox and _overlap(box, block.bbox)]
+    occupied = [block for block in here if any(l.text and _overlap(l.bbox, box) for l in block.lines or ())]
+    vertical = box[3] - box[1] > 6 * (box[2] - box[0])
+    cell = _header(tables, box) if tables else None
+    if tables and (not cell or occupied or vertical):
+        return None
+    if occupied:
+        # A vertical caption can be broken up into a stack of detached single glyphs.
+        if not vertical or sum(len(b.lines) for b in occupied) < 4:
+            return None
+        for block in occupied:
+            if (block.kind != "text" or block.source != "ocr" or block.checks or block.repairs
+                    or any(not _inside_box(l.bbox, box) or len(l.text.strip()) > 2 or l._inserted or l.number_boxes
+                           for l in block.lines)):
+                return None
+    part = image.crop(tuple(pixels))
+    if vertical:
+        views = [part.transpose(angle) for angle in (Image.Transpose.ROTATE_90, Image.Transpose.ROTATE_270)]
+        choices = [text for view in views if (text := _heading(reader, view, scale))]
+        text = choices[0] if len(choices) == 1 else None
+    else:
+        text = _heading(reader, part, scale)
+    if not text or _size(text) < 3:
+        return None
+    if cell:
+        # Only the header may change, even when its fill extends into the next row.
+        if text == cell.text or any(ch.isdigit() for ch in cell.text):
+            return None
+        old = cell.text.strip()
+        if old and not text.startswith(old + " ") and not text.startswith(old + "\n"):
+            from difflib import SequenceMatcher
+
+            # Do not trade a complete header for another plausible reading of the same length.
+            if "\n" not in text or SequenceMatcher(None, old, text.splitlines()[0]).ratio() < .8:
+                return None
+        if any(c and c.bbox and c.text.strip() and _overlap(c.bbox, box) and c.text.strip() in text
+               for row in tables[0].cells[1:] for c in row):
+            return None  # another row already owns part of that reading
+        delta = _size(text) - _size(cell.text)
+        cell.text = text
+        cell.flags = ["crnn_cell_read", "ocr_dark_box_read"]
+        return delta
+    if "\n" in text:
+        return None  # a text block needs a separate location for each line
+    replace = {id(b) for b in occupied}
+    delta = _size(text) - sum(_size(b.text) for b in occupied)
+    at = next((i for i, b in enumerate(here) if id(b) in replace or
+               (not vertical and b.bbox and b.bbox[1] > box[1])), len(here))
+    label = Block(kind="text", text=text, lines=[Line(text, box)], source="ocr", tool=reader.version, page=page,
+                  bbox=list(box), direction="rtl", flags=["ocr_unverified"],
+                  ocr={"engine": "crnn", "model_sha256": reader.sha256, "status": "unverified", "dpi": round(scale * 72, 1)})
+    here.insert(at, label)
+    blocks[first:] = [b for b in here if id(b) not in replace]
+    return delta
+
+
+def recover(blocks, first, page, image, boxes, scale, ticks, numbers, reader, stop):
+    """Read only the turned crops. Return successful boxes, character delta, remaining ticks and unplaced ink."""
+    pairs = [(pixels, [v / scale for v in pixels]) for pixels in boxes]
+    sections = _sections(blocks[first:], image, pairs[:MOST_READ], scale, ticks, numbers, stop)
+    done, claimed = set(), set()
+    delta = 0
+    for box, tick, block, line, text in sections:
+        if id(line) in claimed:
+            continue
+        delta += _prefix(block, line, box, tick, text)
+        claimed.add(id(line))
+        done.add(tuple(box))
+        if tick:
+            ticks = [other for other in ticks if other is not tick]
+    missed = []
+    for i, (pixels, box) in enumerate(pairs):
+        if tuple(box) in done or any(_overlap(t.bbox, pixels) for t in ticks):
+            continue
+        width, height = box[2] - box[0], box[3] - box[1]
+        if any(c and "redaction_box" in c.flags and c.bbox and _overlap(c.bbox, box)
+               for b in blocks[first:] for row in b.cells or () for c in row):
+            continue
+        if i < MOST_READ and reader and not stop() and (width >= 1.2 * height or height > 6 * width):
+            change = _label(blocks, first, page, box, pixels, image, scale, reader)
+            if change is not None:
+                done.add(tuple(box))
+                delta += change
+                continue
+        if not any(l.text and _overlap(l.bbox, box) for b in blocks[first:] for l in b.lines or ()) and not any(
+                c and c.text and c.bbox and _overlap(c.bbox, box) for b in blocks[first:] for row in b.cells or () for c in row):
+            missed.append(box)
+    return len(done), delta, ticks, missed

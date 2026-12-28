@@ -79,22 +79,228 @@ class DarkBoxes(unittest.TestCase):
             self.seven(x, 380)
         self.assertEqual(self.turn()[1], [])
 
-    def test_different_numbers_are_no_ticks_and_equal_marks_are(self):
+
+@unittest.skipUnless(HAVE, "Pillow and NumPy are optional")
+class LocalRead(unittest.TestCase):
+    def setUp(self):
+        from PIL import Image, ImageDraw
+
+        self.image = Image.new("L", (900, 700), 255)
+        self.pen = ImageDraw.Draw(self.image)
+        self.boxes = [[600, y, 670, y + 70] for y in (100, 230, 360)]
+        self.ticks = []
+        self.blocks = []
+
+    def lines(self, tick=False):
+        from heocr.contract import Block, Line
+        from heocr.ocr.tickboxes import TickBox
+
+        for box in self.boxes:
+            x, y, right, bottom = [v / SCALE for v in box]
+            if tick:
+                self.ticks.append(TickBox(tuple(box), "☒", .4, "square"))
+            line = Line(("☒ " if tick else "") + "דוגמה לסעיף", [10, y + 1, right if tick else x - 5, bottom - 1], _inserted=tick)
+            self.blocks.append(Block("text", text=line.text, lines=[line], source="ocr", bbox=list(line.bbox)))
+
+    def read(self, *values, reader=None, stop=False):
         from heocr.ocr import darkboxes
 
-        boxes = [[100, 100 + 100 * i, 170, 170 + 100 * i] for i in range(3)]
-        ticks = [SimpleNamespace(bbox=tuple(box)) for box in boxes] + [SimpleNamespace(bbox=(500, 100, 550, 150))]
+        texts = iter(values)
 
         class Engine:
-            def __init__(self, *texts):
-                self.texts = list(texts)
-
             def recognize(self, image, dpi, psm):
-                return SimpleNamespace(lines=[SimpleNamespace(text=self.texts.pop(0))])
+                return SimpleNamespace(lines=[SimpleNamespace(text=next(texts))])
 
-        self.assertEqual(darkboxes.without_numbers(Engine("1", "2", "3."), self.image, ticks, boxes, 300), ticks[3:])
-        self.assertEqual(darkboxes.without_numbers(Engine("7", "7", "7"), self.image, ticks, boxes, 300), ticks)
-        self.assertEqual(darkboxes.without_numbers(Engine("v", "", "4"), self.image, ticks, boxes, 300), ticks)
+        return darkboxes.recover(self.blocks, 0, 0, self.image, self.boxes, SCALE, self.ticks, Engine, reader, lambda: stop)
+
+    def test_different_numbers_replace_only_their_own_ticks(self):
+        from heocr.ocr.tickboxes import TickBox
+
+        self.lines(tick=True)
+        other = TickBox((10, 5, 60, 55), "☑", .3, "square")
+        self.ticks.append(other)
+        self.assertEqual(self.read("1", "2", "3."), (3, 1, [other], []))
+        self.assertEqual([b.text for b in self.blocks], ["1 דוגמה לסעיף", "2 דוגמה לסעיף", "3. דוגמה לסעיף"])
+
+    def test_same_marks_even_with_different_stops_are_ticks(self):
+        self.lines(tick=True)
+        for values in (("7", "7.", "7)"), ("v", "", "4")):
+            self.assertEqual(self.read(*values), (0, 0, self.ticks, []))
+        self.assertTrue(all(b.text.startswith("☒ ") for b in self.blocks))
+
+    def test_no_target_on_a_different_row_or_between_two_columns(self):
+        from copy import deepcopy
+
+        self.lines()
+        self.blocks[0].lines[0].bbox[1] -= 22
+        self.blocks[0].lines[0].bbox[3] -= 22
+        self.blocks.append(deepcopy(self.blocks[1]))
+        self.assertEqual(self.read()[0], 0)
+        self.assertTrue(all(b.text == "דוגמה לסעיף" for b in self.blocks))
+
+    def test_unmarked_text_and_existing_number_positions_survive(self):
+        self.lines()
+        block = self.blocks[0]
+        line = block.lines[0]
+        block.text = line.text = "דוגמה לסעיף 42"
+        line.number_boxes = [dict(text="42", start=12, end=14, bbox=[10, 24, 17, 35])]
+        before = line.text
+        self.assertEqual(self.read("11", "12", "13")[0], 3)
+        self.assertEqual(block.text, "11 " + before)
+        self.assertEqual(line.to_dict()["number_boxes"][0]["start"], 15)
+        self.assertEqual(line.bbox[2], self.boxes[0][2] / SCALE)
+
+    def test_one_unconfirmed_box_without_text_is_reported(self):
+        self.boxes = self.boxes[:1]
+        self.assertEqual(self.read()[3], [[v / SCALE for v in self.boxes[0]]])
+
+    def heading(self):
+        self.boxes = [[100, 100, 500, 180]]
+        for x in (180, 210, 240, 300, 330, 360):
+            self.pen.rectangle((x, 120, x + 18, 155), fill=20)
+        return [v / SCALE for v in self.boxes[0]]
+
+    @staticmethod
+    def reader(*texts):
+        values = iter(texts)
+        return SimpleNamespace(version="test", sha256="a" * 64, read_many=lambda crops: [
+            SimpleNamespace(text=next(values), confidence=.98) for _ in crops])
+
+    def test_unoccupied_heading_gets_its_own_location(self):
+        box = self.heading()
+        self.assertEqual(self.read(reader=self.reader("שם פרטי", "שם פרטי")), (1, 6, [], []))
+        self.assertEqual(self.blocks[0].bbox, box)
+        self.assertEqual(self.blocks[0].lines[0].text, "שם פרטי")
+
+    def test_disagreement_and_timeout_leave_no_guessed_heading(self):
+        box = self.heading()
+        for reader, stop in ((self.reader("שם פרטי", "שם שני"), False), (self.reader(), True)):
+            self.assertEqual(self.read(reader=reader, stop=stop), (0, 0, [], [box]))
+        self.assertFalse(self.blocks)
+
+    def test_a_crossing_line_is_never_rewritten_or_duplicated(self):
+        from heocr.contract import Block, Line
+
+        self.heading()
+        line = Line("מילים משני הצדדים", [10, 25, 170, 36])
+        self.blocks = [Block("text", text=line.text, lines=[line], bbox=line.bbox, source="ocr")]
+        self.assertEqual(self.read(reader=self.reader()), (0, 0, [], []))
+        self.assertEqual([b.text for b in self.blocks], ["מילים משני הצדדים"])
+
+    def test_heading_stays_in_its_first_row_even_if_the_fill_crosses_a_rule(self):
+        from heocr.contract import Block, Cell
+
+        x, y, r, bottom = self.heading()
+        self.pen.rectangle((180, 158, 330, 176), fill=20)
+        self.pen.rectangle((180, 151, 380, 158), fill=255)
+        header = Cell("שם", bbox=[x, y, r, y + 12])
+        body = Cell("125", bbox=[x, y + 12, r, bottom + 12])
+        self.blocks = [Block("table", cells=[[header], [body]], source="ocr", bbox=[x, y, r, bottom + 12])]
+        self.assertEqual(self.read(reader=self.reader("שם פרטי", "שם פרטי", "של עובד", "של עובד"))[0], 1)
+        self.assertEqual(header.text, "שם פרטי\nשל עובד")
+        self.assertEqual(body.text, "125")
+        self.assertEqual(len(self.blocks[0].cells), 2)
+
+    def test_vertical_label_replaces_only_complete_fragments(self):
+        from heocr.contract import Block, Line
+
+        self.boxes = [[100, 60, 160, 580]]
+        for y in range(100, 490, 50):
+            self.pen.rectangle((110, y, 146, y + 20), fill=20)
+        for i in range(4):
+            line = Line("א", [26, 30 + 13 * i, 32, 39 + 13 * i])
+            self.blocks.append(Block("text", source="ocr", lines=[line], text=line.text, bbox=line.bbox))
+        line = Line("כותרת סמוכה", [50, 35, 150, 42])
+        neighbor = Block("text", source="ocr", lines=[line], text=line.text, bbox=line.bbox)
+        self.blocks.append(neighbor)
+        reader = self.reader("טקסט הפוך", "אחר", "כותרת בצד", "כותרת בצד")
+        self.assertEqual(self.read(reader=reader)[0], 1)
+        self.assertEqual([b.text for b in self.blocks], ["כותרת בצד", "כותרת סמוכה"])
+        self.assertIs(self.blocks[-1], neighbor)
+
+    def test_vertical_label_keeps_a_block_also_containing_body_text(self):
+        from heocr.contract import Block, Line
+
+        self.boxes = [[100, 60, 160, 580]]
+        lines = [Line("א", [26, 30 + 13 * i, 32, 39 + 13 * i]) for i in range(4)]
+        lines.append(Line("טקסט סמוך", [50, 35, 150, 42]))
+        self.blocks = [Block("text", source="ocr", lines=lines, text="\n".join(l.text for l in lines))]
+        self.assertEqual(self.read(reader=self.reader())[0], 0)
+        self.assertEqual(len(self.blocks[0].lines), 5)
+
+    def test_filling_empty_header_clears_only_its_own_unread_warning(self):
+        from heocr.contract import Block, Cell
+        from heocr.pdf.reader import _refresh_dark_headers
+
+        box = self.heading()
+        header = Cell("", bbox=box, flags=["ocr_empty_with_ink"])
+        flags = ["table_cells_ink_unread"]
+        self.blocks = [Block("table", cells=[[header]], bbox=box, source="ocr", flags=list(flags))]
+        first = SimpleNamespace(bbox=box, reason="table_row_ink_unread")
+        other = SimpleNamespace(bbox=[10, 10, 30, 20], reason="table_row_ink_unread")
+        doc = SimpleNamespace(blocks=self.blocks, unread=[first, other])
+        self.assertEqual(self.read(reader=self.reader("שם פרטי", "שם פרטי"))[0], 1)
+        _refresh_dark_headers(doc, 0, 0, flags)
+        self.assertEqual(doc.unread, [other])
+        self.assertEqual(flags, [])
+        self.assertEqual(self.blocks[0].flags, [])
+        self.assertEqual(header.text, "שם פרטי")
+        self.assertNotIn("ocr_empty_with_ink", header.flags)
+
+    def test_a_different_complete_heading_is_not_an_improvement(self):
+        from heocr.contract import Block, Cell
+
+        box = self.heading()
+        cell = Cell("שם משפחה", bbox=box)
+        self.blocks = [Block("table", cells=[[cell]], bbox=box, source="ocr")]
+        self.assertEqual(self.read(reader=self.reader("שם פרטי", "שם פרטי"))[0], 0)
+        self.assertEqual(cell.text, "שם משפחה")
+
+    def test_a_redacted_or_numeric_header_is_left_alone(self):
+        from heocr.contract import Block, Cell
+
+        box = self.heading()
+        for cell in (Cell("", bbox=box, flags=["redaction_box"]), Cell("שם 42", bbox=box)):
+            self.blocks = [Block("table", cells=[[cell]], bbox=box, source="ocr")]
+            self.assertEqual(self.read(reader=self.reader("שם פרטי", "שם פרטי"))[0], 0)
+
+
+@unittest.skipUnless(HAVE, "Pillow and NumPy are optional")
+class PageRead(unittest.TestCase):
+    def test_normal_layout_sees_the_original_page_and_empty_box_has_a_warning(self):
+        from io import BytesIO
+        from unittest.mock import Mock, patch
+
+        from PIL import Image, ImageDraw
+
+        import heocr
+        from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
+
+        image = Image.new("L", (1200, 600), 255)
+        pen = ImageDraw.Draw(image)
+        pen.rectangle((400, 300, 470, 370), fill=20)
+        pen.line((426, 320, 444, 320, 432, 350), fill=255, width=5)
+        pen.rectangle((200, 120, 320, 146), fill=10)
+        body = BytesIO()
+        image.save(body, "PNG", dpi=(300, 300))
+        calls = []
+
+        def recognize(page, **kwargs):
+            if page.size == image.size:
+                calls.append(page.convert("L").getpixel((410, 310)))
+            word = OcrWord("כותרת", [200, 120, 320, 146], 96)
+            return OcrResult([OcrLine(word.text, word.bbox, [96], words=[word])])
+
+        engine = Mock(lang="heb", psm=3, version="tesseract invented", route=None, failures=0)
+        engine.recognize.side_effect = recognize
+        with patch("heocr.pdf.reader.engine_for", return_value=engine), patch("heocr.pdf.reader.number_engine_for", return_value=None):
+            doc = heocr.extract(body.getvalue(), check_numbers=False, ocr_tick_boxes=False, ocr_recover_lines=False)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+        self.assertTrue(calls)
+        self.assertTrue(all(v < 50 for v in calls))
+        self.assertEqual(doc.pages[0].signals["ocr_dark_boxes"], 1)
+        self.assertIn("ocr_dark_box_unread", doc.pages[0].flags)
+        self.assertEqual([u.scope for u in doc.unread if u.reason == "ocr_dark_box_unread"], ["part_line"])
 
 
 if __name__ == "__main__":
