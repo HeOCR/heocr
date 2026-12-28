@@ -48,10 +48,55 @@ FIRST, SECOND = ("הגן", 700, "HHHHH"), ("נפתח", 400, "HHHHHH")  # a right
 WIDTH = round(LETTERS.getlength("HHHHHH"))
 
 
+def with_note(line, number):
+    """A matching note already read at the foot of the page."""
+    return [line, OcrLine(f"{number}) הערה", [400, 205, 850, 235])]
+
+
+def below(image, line, other, lower):
+    """Put two lines on one page, with the second line below the first."""
+    result = Image.new("L", (1000, 520), 236)
+    result.paste(image)
+    result.paste(other, (0, 260))
+    for item in [lower, *lower.words]:
+        item.bbox[1] += 260
+        item.bbox[3] += 260
+    return result, [line, lower]
+
+
+class PageTest(unittest.TestCase):
+    def test_a_lone_raised_letter_even_if_read_surely_as_a_digit_is_left_alone(self):
+        for text in ("J", "J'", "5"):
+            image, line = page([FIRST, SECOND], [(text, 372, 96)])
+            self.assertTrue(note_marks.find(image, line))
+            self.assertEqual(note_marks.read(image, [line], Scripted("5"), Scripted("נפתח", lang="heb")), 0)
+            self.assertEqual(line.text, "הגן נפתח")
+            self.assertFalse(note_marks.look(image, with_note(line, "15"), Scripted("5"), Scripted("נפתח", lang="heb")))
+            listing = OcrLine("5. סעיף", [400, 205, 850, 245])
+            self.assertFalse(note_marks.look(image, [line, listing], Scripted("5"), Scripted("נפתח", lang="heb")))
+
+    def test_the_neighbouring_columns_ink_is_not_claimed_by_a_wide_line(self):
+        image, line = page([FIRST, SECOND], [("14", 370, 96)])
+        line.bbox[0] = 300
+        line.words.append(OcrWord("?", [368, 96, 399, 122], 65))
+        other = OcrLine("מילה", [120, 98, 399, 141], words=[OcrWord("מילה", [120, 98, 399, 141], 90)])
+        self.assertIn(0, note_marks.look(image, with_note(line, "14"), Scripted("14"), Scripted("נפתח", lang="heb")))
+        for lines in ([line, other], [other, line]):
+            found = note_marks.look(image, [*lines, with_note(line, "14")[1]], Scripted("14"), Scripted("נפתח", lang="heb"))
+            self.assertNotIn(lines.index(line), found)
+
+    def test_consecutive_raised_references_but_not_consecutive_list_labels(self):
+        right = 700 + round(LETTERS.getlength("HHHHH"))
+        for x, wanted in ((383, 2), (right + 12, 0)):
+            image, lines = below(*page([FIRST, SECOND], [("3", x, 96)]), *page([FIRST, SECOND], [("4", x, 96)]))
+            found = note_marks.look(image, lines, Scripted("3", "3", "3", "4", "4", "4"), Scripted("נפתח", lang="heb"))
+            self.assertEqual(len(found), wanted)
+
+
 class NoteMarksTest(unittest.TestCase):
     def run_on(self, words, marks, number, again, sure=97.0):
         image, line = page(words, marks)
-        note_marks.read(image, [line], Scripted(*number, sure=sure), Scripted(*again, lang="heb"))
+        note_marks.read(image, with_note(line, number[0]), Scripted(*number, sure=sure), Scripted(*again, lang="heb"))
         return [w.text for w in line.words], line
 
     def test_the_number_joins_the_word_it_follows(self):
@@ -62,9 +107,10 @@ class NoteMarksTest(unittest.TestCase):
 
     def test_a_number_that_opens_the_line_is_a_word_of_its_own(self):
         right = 700 + round(LETTERS.getlength("HHHHH"))
-        words, line = self.run_on([FIRST, SECOND], [("3", right + 12, 96)], ["3"], ["הגן"])
-        self.assertEqual(words, ["3", "הגן", "נפתח"])
-        self.assertEqual(len(line.confidences), 3)
+        image, lines = below(*page([FIRST, SECOND], [("3", 383, 96)]), *page([FIRST, SECOND], [("3", right + 12, 96)]))
+        self.assertEqual(note_marks.read(image, lines, Scripted("3"), Scripted("נפתח", "הגן", lang="heb")), 2)
+        self.assertEqual([word.text for word in lines[1].words], ["3", "הגן", "נפתח"])
+        self.assertEqual(len(lines[1].confidences), 3)
 
     def test_a_number_on_the_line_is_left_alone(self):
         words, _ = self.run_on([FIRST, SECOND], [("14", 370, 113)], ["14"], ["נפתח"])
@@ -86,26 +132,26 @@ class NoteMarksTest(unittest.TestCase):
     def test_what_the_page_made_of_the_mark_goes_and_the_letters_stay(self):
         image, line = page([FIRST, SECOND], [("14", 370, 96)])
         line.words[1] = OcrWord("נפתח.יי'", [366.0, 96.0, 400.0 + WIDTH, 140.0], 80.0)
-        note_marks.read(image, [line], Scripted("14"), Scripted("נפתה", lang="heb"))
+        note_marks.read(image, with_note(line, "14"), Scripted("14"), Scripted("נפתה", lang="heb"))
         self.assertEqual(line.words[1].text, "נפתח.14")
 
     def test_a_word_whose_new_reading_has_other_letters_is_left_alone(self):
         image, line = page([FIRST, SECOND], [("14", 370, 96)])
         line.words[1] = OcrWord("נפתחי", [366.0, 96.0, 400.0 + WIDTH, 140.0], 80.0)
-        note_marks.read(image, [line], Scripted("14"), Scripted("נפתח", lang="heb"))
+        note_marks.read(image, with_note(line, "14"), Scripted("14"), Scripted("נפתח", lang="heb"))
         self.assertEqual(line.words[1].text, "נפתחי")
 
     def test_a_year_keeps_its_digits(self):
         for read, again, wanted in (("48-1999.", ".1999", ["הגן", "1999.", "48"]), ("1849011", "2011", ["הגן", "1849011"])):
             image, line = page([FIRST, SECOND], [("48", 370, 96)])
             line.words[1] = OcrWord(read, [366.0, 96.0, 400.0 + WIDTH, 140.0], 80.0)
-            note_marks.read(image, [line], Scripted("48"), Scripted(again, lang="heb"))
+            note_marks.read(image, with_note(line, "48"), Scripted("48"), Scripted(again, lang="heb"))
             self.assertEqual([w.text for w in line.words], wanted)
 
     def test_a_number_the_page_read_already_is_not_put_twice(self):
         image, line = page([FIRST, SECOND], [("14", 370, 96)])
         line.words.append(OcrWord("14", [368.0, 96.0, 398.0, 122.0], 90.0))
-        self.assertEqual(note_marks.read(image, [line], Scripted("14"), Scripted("נפתח", lang="heb")), 0)
+        self.assertEqual(note_marks.read(image, with_note(line, "14"), Scripted("14"), Scripted("נפתח", lang="heb")), 0)
         self.assertEqual([w.text for w in line.words], ["הגן", "נפתח", "14"])
 
     def test_a_longer_number_the_page_read_is_not_cut(self):
@@ -113,46 +159,50 @@ class NoteMarksTest(unittest.TestCase):
             image, line = page([FIRST, SECOND], [("37", 370, 96)])
             line.words.append(OcrWord("37", [368.0, 96.0, 398.0, 122.0], 90.0))
             with unittest.mock.patch.object(note_marks, "_agreed", lambda mark, readings, found=found: found):
-                self.assertEqual(note_marks.read(image, [line], Scripted("37"), Scripted("נפתח", lang="heb")), 0)
+                self.assertEqual(note_marks.read(image, with_note(line, found), Scripted("37"), Scripted("נפתח", lang="heb")), 0)
             self.assertEqual([w.text for w in line.words], ["הגן", "נפתח", "37"])
 
     def test_a_question_mark_in_a_latin_word_stays(self):
         image, line = page([("Matter?,", 400, "HHHHHH"), ("Does", 200, "HHHH")], [("2", 400 + WIDTH + 4, 96)])
         line.words[0].bbox[2] = 400.0 + WIDTH + 22
-        note_marks.read(image, [line], Scripted("2"), Scripted("Matter,"))
+        note_marks.read(image, with_note(line, "2"), Scripted("2"), Scripted("Matter,"))
         self.assertEqual(line.words[0].text, "Matter?,")
 
     def test_vowel_points_are_not_added(self):
         image, line = page([FIRST, SECOND], [("14", 370, 96)])
         line.words[1].text = "נפתח.?"
         line.words[1].bbox[0] = 366.0
-        note_marks.read(image, [line], Scripted("14"), Scripted("נִפְתַּח.", lang="heb"))
+        note_marks.read(image, with_note(line, "14"), Scripted("14"), Scripted("נִפְתַּח.", lang="heb"))
         self.assertEqual(line.words[1].text, "נפתח.14")
+
+    def test_the_second_read_cannot_move_points_to_another_letter(self):
+        word = OcrWord("נִפתח", [400, 100, 550, 140], 92)
+        self.assertIsNone(note_marks._reread(word, "נפִתח", True))
 
 
     def test_ink_that_was_a_letter_of_the_word_stays_a_letter(self):
         image, line = page([FIRST, SECOND], [("5", 383, 96)])
         line.words[1] = OcrWord("קרי,", [381.0, 96.0, 400.0 + WIDTH, 140.0], 80.0)
-        note_marks.read(image, [line], Scripted("5"), Scripted("קר,", lang="heb"))
+        note_marks.read(image, with_note(line, "5"), Scripted("5"), Scripted("קר,", lang="heb"))
         self.assertEqual(line.words[1].text, "קרי,")
 
     def test_a_word_with_no_stop_and_no_sure_reading_stays(self):
         image, line = page([FIRST, SECOND], [("14", 370, 96)])
         line.words[1] = OcrWord("נפתחג", [366.0, 96.0, 400.0 + WIDTH, 140.0], 80.0)
-        note_marks.read(image, [line], Scripted("14"), Scripted("", lang="heb"))
+        note_marks.read(image, with_note(line, "14"), Scripted("14"), Scripted("", lang="heb"))
         self.assertEqual(line.words[1].text, "נפתחג")
 
     def test_two_words_over_the_mark_are_left_alone(self):
         image, line = page([FIRST, SECOND], [("14", 370, 96)])
         line.words[1] = OcrWord("1999", [340.0, 96.0, 400.0 + WIDTH, 140.0], 80.0)
         line.words.append(OcrWord("2014", [300.0, 96.0, 399.0, 140.0], 80.0))
-        self.assertEqual(note_marks.read(image, [line], Scripted("14"), Scripted("1999", lang="heb")), 0)
+        self.assertEqual(note_marks.read(image, with_note(line, "14"), Scripted("14"), Scripted("1999", lang="heb")), 0)
         self.assertEqual([w.text for w in line.words], ["הגן", "1999", "2014"])
 
     def test_signs_the_page_made_of_the_mark_are_not_left_before_a_stop(self):
         image, line = page([FIRST, SECOND], [("14", 370, 96)])
         line.words[1] = OcrWord("נפתח*,", [366.0, 96.0, 400.0 + WIDTH, 140.0], 80.0)
-        note_marks.read(image, [line], Scripted("14"), Scripted("נפ", lang="heb"))
+        note_marks.read(image, with_note(line, "14"), Scripted("14"), Scripted("נפ", lang="heb"))
         self.assertEqual(line.words[1].text, "נפתח*,")
 
     def test_a_number_after_a_number_is_a_word_of_its_own(self):
@@ -162,7 +212,7 @@ class NoteMarksTest(unittest.TestCase):
     def test_a_raised_number_inside_a_word_is_a_formula(self):
         image, line = page([FIRST, ("PV", 400, "HHH"), ("SC", 520, "HHH")], [("2", 490, 96)])
         line.words[1:] = [OcrWord("PV*SC", [400.0, 96.0, 600.0, 140.0], 80.0)]
-        note_marks.read(image, [line], Scripted("2"), Scripted("PVSC", lang="heb"))
+        note_marks.read(image, with_note(line, "2"), Scripted("2"), Scripted("PVSC", lang="heb"))
         self.assertEqual(line.words[1].text, "PV*SC")
 
     def marks(self, *marks, words=(FIRST, SECOND), change=None):
@@ -233,7 +283,7 @@ class ClosedNumberTest(unittest.TestCase):
         return image, line
 
     def read(self, image, line, number="14", again="נפתח", sure=97.0):
-        count = note_marks.read(image, [line], Scripted(number, sure=sure), Scripted(again, lang="heb"))
+        count = note_marks.read(image, with_note(line, number), Scripted(number, sure=sure), Scripted(again, lang="heb"))
         return count, [w.text for w in line.words]
 
     def test_the_bracket_is_seen_and_a_straight_letter_is_not_one(self):
@@ -278,9 +328,9 @@ class ClosedNumberTest(unittest.TestCase):
         self.assertEqual(self.read(*self.line(), sure=70.0)[0], 0)
 
     def test_a_yod_before_a_bracket_in_the_next_column_is_no_number(self):
-        image, line = self.line(mark=("5", 290, 96), bracket=270)
+        image, line = self.line(mark=("5", 345, 96), bracket=325)
         self.assertEqual(self.read(image, line, number="5")[0], 1)
-        ImageDraw.Draw(image).text((306, 100), "H", font=LETTERS, fill=30)  # the letter before it, which this line does not have
+        ImageDraw.Draw(image).text((360, 100), "H", font=LETTERS, fill=30)  # the letter before it, which this line does not have
         self.assertEqual(self.read(image, page((FIRST, SECOND))[1], number="5"), (0, ["הגן", "נפתח"]))
 
     def test_a_number_nearer_to_the_next_column_is_not_this_lines(self):
@@ -289,7 +339,9 @@ class ClosedNumberTest(unittest.TestCase):
             image, line = self.line(mark=("5", bracket + 20, 96), bracket=bracket)
             if letter:
                 ImageDraw.Draw(image).text((letter, 100), "H", font=LETTERS, fill=30)
-            self.assertEqual(self.read(image, line, number="5", again="הגן")[0], count)
+            image, lines = below(*page([FIRST, SECOND], [("5", 383, 96)]), image, line)
+            found = note_marks.look(image, lines, Scripted("5"), Scripted("הגן", lang="heb"))
+            self.assertEqual(len(found.get(1, [])), count)
 
     def test_the_second_look_counts_where_the_first_reads_nothing(self):
         image, line = self.line()
@@ -321,20 +373,20 @@ class PlaceTest(unittest.TestCase):
     def test_a_sign_before_a_word_within_the_line_is_no_number(self):
         image, line = page([(FIRST[0], 670, FIRST[2]), SECOND])
         ImageDraw.Draw(image).text((400 + WIDTH + 3, 96), "14", font=SMALL, fill=30)
-        self.assertEqual(note_marks.read(image, [line], Scripted("14"), Scripted("נפתח", lang="heb")), 0)
+        self.assertEqual(note_marks.read(image, with_note(line, "14"), Scripted("14"), Scripted("נפתח", lang="heb")), 0)
 
     def test_the_ink_of_another_column_is_no_number(self):
         image, line = page([FIRST, SECOND])
         draw = ImageDraw.Draw(image)
         draw.text((345, 100), "H", font=LETTERS, fill=30)
         draw.text((328, 96), "5", font=SMALL, fill=30)
-        self.assertEqual(note_marks.read(image, [line], Scripted("5"), Scripted("נפתח", lang="heb")), 0)
+        self.assertEqual(note_marks.read(image, with_note(line, "5"), Scripted("5"), Scripted("נפתח", lang="heb")), 0)
 
     def test_the_stop_read_with_the_number_stays_behind_it(self):
         image, line = page([FIRST, SECOND], [("14", 370, 96)])
         ImageDraw.Draw(image).text((356, 100), ".", font=LETTERS, fill=30)
         line.words.append(OcrWord("'\".", [354.0, 96.0, 398.0, 142.0], 50.0))
-        note_marks.read(image, [line], Scripted("14"), Scripted("נפתח", lang="heb"))
+        note_marks.read(image, with_note(line, "14"), Scripted("14"), Scripted("נפתח", lang="heb"))
         self.assertEqual([w.text for w in line.words], ["הגן", "נפתח14."])
 
 
@@ -363,6 +415,10 @@ class CarryTest(unittest.TestCase):
 
     def test_a_number_run_into_the_year_before_it_comes_out(self):
         self.assertEqual(self.carry("הגן 301945.", " 30.", before="הגן 1945", after=""), "הגן 1945 30.")
+        self.assertEqual(self.carry("הגן 1945 ראה", "30", before="הגן 1945"), "הגן 1945 30 ראה")
+
+    def test_an_apostrophe_before_a_separate_number_stays_with_the_word(self):
+        self.assertEqual(self.carry("הגן נפתח' ראה", " 1)"), "הגן נפתח' 1) ראה")
 
     def test_a_last_letter_read_differently_does_not_hide_the_place(self):
         self.assertEqual(self.carry("הגן נפתה ראה", "4"), "הגן נפתה4 ראה")
@@ -398,11 +454,11 @@ class CarryTest(unittest.TestCase):
     def test_the_lines_that_were_looked_at_stay_as_they_were(self):
         image, line = page([FIRST, SECOND], [("14", 370, 96)])
         before = [word.text for word in line.words]
-        found = note_marks.look(image, [line], Scripted("14"), Scripted("נפתח", lang="heb"))
+        found = note_marks.look(image, with_note(line, "14"), Scripted("14"), Scripted("נפתח", lang="heb"))
         self.assertEqual([word.text for word in line.words], before)
         self.assertEqual([(one.before, one.after, one.text) for one in found[0]], [("הגןנפתח", "", "14")])
         self.assertTrue(found[0][0].sure)
-        found = note_marks.look(image, [line], Scripted("14", sure=70.0), Scripted("נפתח", lang="heb"))
+        found = note_marks.look(image, with_note(line, "14"), Scripted("14", sure=70.0), Scripted("נפתח", lang="heb"))
         self.assertEqual((found[0][0].text, found[0][0].sure), ("14", False))
 
     def test_words_keep_their_boxes_and_a_new_one_gets_the_numbers(self):

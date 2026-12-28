@@ -7,7 +7,7 @@ as a word of its own where it opens a note.
 
 A number that is not on the page is worse than one left out. Ink counts only when it stands clearly above its neighbours'
 feet and heads, when its readings agree on as many digits as it has parts, and when the word beside it, read again with the
-mark painted over, has the letters it had before. Those letters are never changed."""
+mark painted over, has the letters it had before. Another line must support the reading as a note number."""
 
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ REACH = 5.0  # how far the letters it is measured against may stand
 BESIDE = 5  # that many of them
 JOINED = 0.45  # it belongs to the word before it when it is this near
 AWAY = 3.5  # and to no word when it is further than this from all
+WORD_GAP = 1.5  # distance to text of its own line, excluding stray punctuation in the gutter
 DIGITS = 3
 SLIP = 3  # a letter this near the number is the same in both readings of a line
 LETTER_PIXELS = (12, 160)
@@ -301,6 +302,8 @@ def _reread(word: OcrWord, text: str, at_end: bool) -> str | None:
     mark painted over. ``at_end``: the mark stands after the word."""
     if not _POINTS.search(word.text):
         text = _POINTS.sub("", text)
+    elif "".join(ch for ch in word.text if ch.isalpha() or combining(ch)) != "".join(ch for ch in text if ch.isalpha() or combining(ch)):
+        return None  # keep the points on their original letters
     was, now = _numbers(word.text), _numbers(text)
     if not _LETTER.search(word.text):  # a number of the line, or signs, with the mark read into it
         plain = re.fullmatch(r"[\d.,:/()\[\]\"'\u05f4%\u2013\u05be-]+", text.strip())
@@ -403,6 +406,63 @@ def _put_closed(line: OcrLine, mark: Mark, text: str) -> bool:
     return True
 
 
+def _belongs(line: OcrLine, mark: Mark, lines: list[OcrLine]) -> bool:
+    """A line's box can run into the next column. Compare the words on the same row before claiming the ink."""
+    left = mark.bracket[0] if mark.bracket else mark.box[0]
+    right = mark.box[2]
+
+    def distance(row: OcrLine) -> float:
+        return min((max(0, left - w.bbox[2], w.bbox[0] - right) for w in row.words
+                    if len(_letters(w.text)) >= 2 or len(_numbers(w.text)) > 1 and w.bbox[2] - w.bbox[0] > mark.size),
+                   default=float("inf"))
+
+    gap = distance(line)
+    if gap > WORD_GAP * mark.size:
+        return False
+    for other in lines:
+        if other is line:
+            continue
+        overlap = min(line.bbox[3], other.bbox[3]) - max(line.bbox[1], other.bbox[1])
+        if overlap > 0.5 * mark.size and distance(other) <= gap:
+            return False
+    return True
+
+
+def _opens(line: OcrLine, mark: Mark) -> bool:
+    """A note starts at the margin, with no text before its number."""
+    rtl = _hebrew(line)
+    return not any((w.bbox[2] - mark.box[2] if rtl else mark.box[0] - w.bbox[0]) > 0.6 * mark.size
+                   and (_LETTER.search(w.text) or _numbers(w.text)) for w in line.words)
+
+
+def _supported(lines, marks, height):
+    """Look for the note below its reference or a run of raised references, never a run of list labels."""
+    openings, references = [], []
+    for line in lines:
+        if line.bbox[1] < height / 2 or not _LETTER.search(line.text):
+            continue
+        if match := re.match(r"^\s*[(\[]?([1-9]\d{0,2})[.)\]]\s+", line.text):
+            openings.append((line.bbox[1], match[1], line.bbox[3] - line.bbox[1]))
+    candidates = [(item, _opens(item[0], item[1])) for item in marks]
+    for (line, mark, _, _), opening in candidates:
+        if opening:
+            openings.append((line.bbox[1], mark.text, 0))
+        else:
+            references.append((line.bbox, mark))
+    for item, opening in candidates:
+        line, mark, _, _ = item
+        if opening:
+            if any(box[3] < line.bbox[1] and other.text == mark.text for box, other in references):
+                yield item
+        elif any(line.bbox[3] < top and mark.text == number and (mark.bracket or size < line.bbox[3] - line.bbox[1])
+                 for top, number, size in openings):
+            yield item
+        elif any(bool(other.bracket) == bool(mark.bracket) and (
+                box[3] < line.bbox[1] and int(other.text) + 1 == int(mark.text) or
+                line.bbox[3] < box[1] and int(mark.text) + 1 == int(other.text)) for box, other in references):
+            yield item
+
+
 def read(gray, lines, numbers, engine, stop=lambda: False) -> int:
     """Put the raised numbers of ``lines`` in their words. Changes the lines; returns how many numbers were read."""
     return len(_read(gray, lines, numbers, engine, stop))
@@ -424,7 +484,7 @@ def _read(gray, lines, numbers, engine, stop) -> list[tuple[OcrLine, Mark]]:
     seen, single = set(), []
     for line, mark in found:  # two lines' boxes can hold the same ink
         key = (*(round(v / 6) for v in mark.box), mark.soft)
-        if key not in seen:
+        if key not in seen and _belongs(line, mark, lines):
             seen.add(key)
             single.append((line, mark))
     if not single:
@@ -443,8 +503,10 @@ def _read(gray, lines, numbers, engine, stop) -> list[tuple[OcrLine, Mark]]:
         done.update(same)
         if (best := _settled([single[j][1] for j in same])) is not None:
             line = next(single[j][0] for j in same if single[j][1] is best)
-            marks.append((line, best, *_place(line, best)))
-    marks = [(line, mark, word, side) for line, mark, word, side in marks if word is not None]
+            word, side = _place(line, best)
+            if word is not None:
+                marks.append((line, best, word, side))
+    marks = list(_supported(lines, marks, gray.height))
     words = [(k, image) for k, (_, mark, word, _) in enumerate(marks) if (image := _without(gray, word.bbox, mark)) is not None]
     again = dict(zip((k for k, _ in words), read_crops(engine, [image for _, image in words], psm=7), strict=True)) if words else {}
     return [(line, mark) for k, (line, mark, word, side) in enumerate(marks)
@@ -604,7 +666,11 @@ def carry(text: str, raised: Raised) -> str | None:
             rest = between.lstrip("\u05d5\u05d9")
     if (quote := _QUOTE.search(head)) and not _QUOTE.search(lead) and _QUOTE.search(made):
         lead = quote.group() + lead
+    if head.endswith(" ") and made in ("'", "\u05f3", "\u2019") and rest.startswith(" "):
+        lead += made  # a single apostrophe on the word before a separate number
     lead = "" if before < 0 else lead.rstrip() + (" " if head.endswith(" ") else "")
+    if (text[:start] + lead)[-1:].isdecimal():
+        lead += " "  # never join the note number to a preceding year
     if stop and not re.search(r"[.,:;?!]", lead + rest):
         rest = stop + rest
     if raised.after and " " not in rest:
