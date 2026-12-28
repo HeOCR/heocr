@@ -86,6 +86,25 @@ class CodesTest(unittest.TestCase):
             code.bbox = [code.bbox[0] + 12, code.bbox[1], code.bbox[2] + 12, code.bbox[3]]
         self.assertEqual([row[:2] for row in texts(apart(table))], [[code, name] for code, name, _ in rows])
 
+    def test_a_strip_that_leans_with_the_page(self):
+        # The page lies a little turned: down the sheet, the codes come to stand where the names began.
+        for lean in (0.016, -0.016):
+            for rtl in (False, True):
+                with self.subTest(lean=lean, rtl=rtl):
+                    many = [(f"{k + 11}-{k + 12}", NAMES[k % 8], 1200 + 11 * k) for k in range(0, 60, 2)]
+                    table = sheet(many, rtl=rtl, name_at=66)
+                    for w in [w for row in table.rows for cell in row for piece in cell for w in piece.words]:
+                        by = lean * (w.bbox[1] - 480)
+                        w.bbox = [w.bbox[0] + by, w.bbox[1], w.bbox[2] + by, w.bbox[3]]
+                    self.assertEqual([row[:2] for row in texts(apart(table))], [[code, name] for code, name, _ in many])
+
+    def test_a_strip_is_not_made_up_by_leaning(self):
+        table = sheet([(code, name, first) for code, name, first in records()], name_at=70)
+        for r, row in enumerate(table.rows):  # each name starts where its own code ends
+            x = max(w.bbox[2] for w in row[0][0].words[: len(CODES[r].split())]) + 4
+            row[0] = [Piece(row[0][0].line, words(CODES[r], 10, 40 + 30 * r) + words(NAMES[r], x, 40 + 30 * r))]
+        self.assertIs(apart(table), table)
+
     def test_letters_and_numbers_are_two_columns(self):
         table = sheet([("Code", "Goods", "")] + records(), code_at=60, name_at=120)
         for row, letter in zip(table.rows, ["Part", *"ABCDEFGH"]):

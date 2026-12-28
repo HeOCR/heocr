@@ -1,0 +1,1 @@
+- **Codes beside the names of a scanned number table are also found on a slightly turned page.** The empty strip between the codes and the names is now measured along the page's own tilt, up to about one degree.

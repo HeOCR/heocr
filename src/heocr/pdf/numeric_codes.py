@@ -22,11 +22,31 @@ SHOWN = 2  # that stands this far off, as where codes are centred. Such lines, a
 ACROSS = 0.1  # of the lines run over the strip, at most
 CODES = 2  # columns of codes at one edge, at most
 WORDS = 4  # of one code, at most: "16, 17, 18"
+TILT = 0.02  # of a page that lies a little turned, at most: how far an edge runs sideways, per pixel down
 COUNTED = 0.7  # of the numbers follow the one before, at least, where they only number the rows
 _CODE = re.compile(r"(?!(18|19|20)\d\d$)\d{1,4}([-–,./]+\d{0,4})*|[A-Z]([-–,][A-Z\d]+)*([-–,]\d+)*")
 
 
-def _strip(lines, height, side, words_of_code):
+def _upright(word, k, tilt) -> float:
+    """The word's left (0) or right (2) edge, had the page not been turned."""
+    return word.bbox[k] - tilt * (word.bbox[1] + word.bbox[3]) / 2
+
+
+def _tilt(lines, height, side) -> float:
+    """How far the edge where the names start runs sideways per pixel down, from the lines with a code before the name."""
+    edge = []
+    for words in lines:
+        ordered = sorted(words, key=lambda w: side * w.bbox[0 if side > 0 else 2])
+        coded = [bool(_CODE.fullmatch(w.text.strip("\u200e\u200f|.,"))) for w in ordered]
+        if coded and coded[0] and not all(coded):
+            name = ordered[coded.index(False)]
+            edge.append((name.bbox[0 if side > 0 else 2], (name.bbox[1] + name.bbox[3]) / 2))
+    slopes = [(b[0] - a[0]) / (b[1] - a[1]) for i, a in enumerate(edge) for b in edge[i + 1 :] if b[1] - a[1] >= 3 * height]
+    tilt = median(slopes) if len(edge) >= LINES and slopes else 0.0
+    return tilt if abs(tilt) <= TILT else 0.0
+
+
+def _strip(lines, height, side, words_of_code, tilt=0.0):
     """Where the strip between codes and names is, with the first and the last line that has a code, or None. ``side``: 1
     when the outer edge is the left one, else -1. ``words_of_code``: how many words a code can have; what follows is a name."""
     found = []  # for each line: where its codes end and where its names start, from the outer edge on
@@ -36,7 +56,7 @@ def _strip(lines, height, side, words_of_code):
             text = w.text.strip("\u200e\u200f|.,")
             code = bool(_CODE.fullmatch(text))
             if code or len(text) > 1:  # a speck at the edge is neither
-                low, high = sorted((side * w.bbox[0], side * w.bbox[2]))
+                low, high = sorted((side * _upright(w, 0, tilt), side * _upright(w, 2, tilt)))
                 spans.append((low, high, code))
         spans.sort()
         k = next((k for k, span in enumerate(spans) if not span[2] or k == words_of_code), len(spans))
@@ -80,13 +100,13 @@ def _only_codes(lines) -> bool:
     return sum(coded) >= LINES and 2 * sum(coded) > len(coded)
 
 
-def _outside(cell, cut, strip, side, height) -> set[int]:
+def _outside(cell, cut, strip, side, height, tilt=0.0) -> set[int]:
     """The words of the cell that stand in the column of codes. A line of text that runs over the strip, as titles and notes
     do, stays whole with the names."""
     held: set[int] = set()
     for words in _name_lines(cell, height):
-        outer = [w for w in words if side * (w.bbox[0] + w.bbox[2]) / 2 < side * cut]
-        inner = [w for w in words if side * (w.bbox[0] + w.bbox[2]) / 2 >= side * cut]
+        outer = [w for w in words if side * (_upright(w, 0, tilt) + _upright(w, 2, tilt)) / 2 < side * cut]
+        inner = [w for w in words if side * (_upright(w, 0, tilt) + _upright(w, 2, tilt)) / 2 >= side * cut]
         ends = [side * w.bbox[2 if side > 0 else 0] for w in outer]
         if outer and (not inner or min(side * w.bbox[0 if side > 0 else 2] for w in inner) - max(ends) >= strip):
             held.update(id(w) for w in outer)
@@ -112,7 +132,9 @@ def apart(table: TableRows) -> TableRows:
             lines = [(r, line) for r in range(body[0], body[-1] + 1) for line in _name_lines(rows[r][c], height)]
             # A single word first: the names it stands before can be a second column of codes.
             texts = [line for _, line in lines]
-            found = _strip(texts, height, side, 1) or _strip(texts, height, side, WORDS)
+            for tilt in (_tilt(texts, height, side), 0.0):
+                if found := _strip(texts, height, side, 1, tilt) or _strip(texts, height, side, WORDS, tilt):
+                    break
             if found is None:
                 if not _only_codes(texts):
                     break
@@ -121,7 +143,7 @@ def apart(table: TableRows) -> TableRows:
             cut, first, end = found
             inside = range(lines[first][0], lines[end][0] + 1)
             # Outside the codes' rows, a title can have a space between two words just there.
-            outer = [_outside(row[c], cut, (STRIP if r in inside else CLEAR) * height, side, height) for r, row in enumerate(rows)]
+            outer = [_outside(row[c], cut, (STRIP if r in inside else CLEAR) * height, side, height, tilt) for r, row in enumerate(rows)]
             heads = [r for r in range(inside[0]) if r not in body]  # a row of totals can stand above the first code
             if _counted(texts, side) and not any(_two_headings(rows[r][c], outer[r]) for r in heads):
                 break  # the rows are numbered, under the heading of the names
@@ -132,7 +154,7 @@ def apart(table: TableRows) -> TableRows:
                 codes, names = ([Piece(piece.line, words) for piece in row[c] if (words := [w for w in piece.words if (id(w) in held) == own])]
                                 for own in (True, False))
                 a, top, b, bottom = box[c]
-                at = min(max(cut, a), b)
+                at = min(max(cut + tilt * (top + bottom) / 2, a), b)
                 left, right = [a, top, at, bottom], [at, top, b, bottom]
                 pair = [(codes, left), (names, right)] if side > 0 else [(names, left), (codes, right)]
                 if not rightward:
