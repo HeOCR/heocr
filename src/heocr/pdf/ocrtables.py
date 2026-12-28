@@ -36,6 +36,7 @@ MIN_RULE_PT = 40.0  # a ruling is at least this long (text strokes and underline
 CELL_INSET_PT = 2.0  # crop this far inside the cell's rulings
 STROKE_PT = 15.0  # ink on the crop's edge that is longer than this, or than most of the edge, is a line, not a letter
 STROKE_SHARE = 0.8
+LOW_GAP = 16  # a break in a line at a cell's side is at most the cell's height divided by this
 CELL_PSM = 6  # a cell of several lines is a uniform block of text
 LINE_PSM = 7  # a cell of one line
 LINE_GAP_PX = 3  # white pixel rows that separate two lines of a cell
@@ -464,19 +465,24 @@ def cell_window(image, box, scale: float, whole: bool = False):
         # ``back`` is the same strip the other way: a stroke that is long there is a line the crop already holds.
         flip, mirror, turn = Image.Transpose.FLIP_TOP_BOTTOM, Image.Transpose.FLIP_LEFT_RIGHT, Image.Transpose.TRANSPOSE
         far = round(STROKE_PT * scale)
+        # The cell's own sides: a stroke is followed no further, or a figure cut in a low row goes on in the row beside it.
+        x_min, y_min, x_max, y_max = max(0, int(x0 * scale)), max(0, int(y0 * scale)), min(w, int(x1 * scale)), min(h, int(y1 * scale))
         # A little more than the crop at the two ends, so that a line along the crop's corner is seen whole.
-        x_from, y_from = max(0, left - far // 6), max(0, top - far // 6)
-        x_to, y_to = min(w, right + far // 6), min(h, bottom + far // 6)
-        level, upright = (left - x_from, right - x_from), (top - y_from, bottom - y_from)
-        up = _cut_strokes(_dark_rows(image, (x_from, max(0, int(y0 * scale)), x_to, top + 1), flip),
-                          _dark_rows(image, (x_from, top, x_to, min(h, top + far))), level, far, bottom - top)
-        down = _cut_strokes(_dark_rows(image, (x_from, bottom - 1, x_to, min(h, int(y1 * scale)))),
-                            _dark_rows(image, (x_from, max(0, bottom - far), x_to, bottom), flip), level, far, bottom - top)
-        out = _cut_strokes(_dark_rows(image, (max(0, int(x0 * scale)), y_from, left + 1, y_to), mirror, turn),
-                           _dark_rows(image, (left, y_from, min(w, left + far), y_to), turn), upright, far, right - left)
-        right += _cut_strokes(_dark_rows(image, (right - 1, y_from, min(w, int(x1 * scale)), y_to), turn),
-                              _dark_rows(image, (max(0, right - far), y_from, right, y_to), mirror, turn), upright, far, right - left)
-        left, top, bottom = left - out, top - up, bottom + down
+        x_from, x_to = max(0, left - far // 6), min(w, right + far // 6)
+        level = left - x_from, right - x_from
+        up = _cut_strokes(_dark_rows(image, (x_from, y_min, x_to, top + 1), flip),
+                          _dark_rows(image, (x_from, top, x_to, min(y_max, top + far))), level, far, bottom - top)
+        down = _cut_strokes(_dark_rows(image, (x_from, bottom - 1, x_to, y_max)),
+                            _dark_rows(image, (x_from, max(y_min, bottom - far), x_to, bottom), flip), level, far, bottom - top)
+        # The sides after that: in a low row the plain crop is lower than a figure, which then looks as long as a line.
+        top, bottom = top - up, bottom + down
+        y_from, y_to = max(0, top - far // 6), min(h, bottom + far // 6)
+        upright = top - y_from, bottom - y_from
+        out = _cut_strokes(_dark_rows(image, (x_min, y_from, left + 1, y_to), mirror, turn),
+                           _dark_rows(image, (left, y_from, min(x_max, left + far), y_to), turn), upright, far, right - left, y_max - y_min)
+        right += _cut_strokes(_dark_rows(image, (right - 1, y_from, x_max, y_to), turn),
+                              _dark_rows(image, (max(x_min, right - far), y_from, right, y_to), mirror, turn), upright, far, right - left, y_max - y_min)
+        left -= out
     return left, top, right, bottom
 
 
@@ -518,37 +524,39 @@ def _goes_on(stroke, rows, gap: int) -> int:
     return last
 
 
-def _cut_strokes(rows, back, inside, far: int, across: int) -> int:
+def _cut_strokes(rows, back, inside, far: int, across: int, side: int = 0) -> int:
     """How many rows after the first the letters on the first row still reach, with the soft edge of the last one: "ן" low
-    in its cell. A line of the table ends them: ink longer than ``far`` pixels, or than most of the row. ``inside``: where
-    the crop's own edge lies in the rows; ``back``: the rows from the first one inwards. A small cell's own side is
-    shorter: it runs ``across`` the crop, and out to the cell's line."""
+    in its cell. A line of the table ends them: ink longer than ``far`` pixels, or than most of the cell's side (``side``;
+    of the row, where it isn't given). ``inside``: where the crop's own edge lies in the rows; ``back``: the rows from the
+    first one inwards, as far as the cell goes. A stroke that runs ``across`` the crop is the cell's own side when it goes
+    on to the cell's line, and a letter taller than the crop when it ends before."""
     rows, back = list(rows), list(back)
     if not rows:
         return 0
-    longest, gap = min(far, STROKE_SHARE * (inside[1] - inside[0])), far // 20
+    longest, gap = min(far, STROKE_SHARE * (side or inside[1] - inside[0])), far // 20
     strokes = [run for run in _dark_runs(rows[0]) if run[0] < inside[1] and run[1] > inside[0]]
-    # A rough or leaning line crosses the first row in short pieces: it shows in the rows beside it.
-    if not strokes or any(end - start > longest for start, end in _dark_runs(_together(rows[:2] + back[1:3]), gap)):
+    # A rough or leaning line crosses the first row in short pieces: it shows in the rows beside it. In a low row there is
+    # little paper between a figure and the lines above and below it.
+    small = min(gap, side // LOW_GAP) if side else gap
+    if not strokes or any(end - start > longest for start, end in _dark_runs(_together(rows[:2] + back[1:3]), small)):
         return 0
     inwards = [_dark_runs(row) for row in back]
-    deep = {stroke: _goes_on(stroke, inwards, 2 * gap) for stroke in strokes}  # a rough or dotted line has small breaks
-    sides = [stroke for stroke in strokes if across - gap <= deep[stroke] < far - gap]
-    strokes = [stroke for stroke in strokes if deep[stroke] < min(across, far) - gap]
-    if not strokes and not sides:
-        return 0
-    follow = lambda runs, found: [run for run in runs if any(run[0] <= end and start <= run[1] for start, end in found)]
-    ended = None if strokes else 0
-    for y, row in enumerate(rows[1:], 1):
-        runs = _dark_runs(row)
-        strokes, sides = follow(runs, strokes), follow(runs, sides)
-        if any(end - start > longest for start, end in runs):
-            return y - 1 if ended is None else ended
-        if not strokes and ended is None:
-            ended = y  # with the letter's soft edge
-        if not strokes and not sides:
-            return y  # what crossed the crop ends before the cell's line: a letter as well
-    return len(rows) - 1 if ended is None else ended
+    outwards = [_dark_runs(row) for row in rows[1:]]
+    line = next((y for y, runs in enumerate(outwards, 1) if any(end - start > longest for start, end in runs)), len(rows))
+    reach = 0
+    for stroke in strokes:
+        deep, found, end = _goes_on(stroke, inwards, 2 * gap), [stroke], None  # a rough or dotted line has small breaks
+        if deep >= far - gap:
+            continue
+        for y in range(1, line):
+            found = [run for run in outwards[y - 1] if any(run[0] <= b and a <= run[1] for a, b in found)]
+            if not found:
+                end = y  # with the letter's soft edge
+                break
+        if end is None:
+            end = 0 if deep >= across - gap else line - 1
+        reach = max(reach, end)
+    return reach
 
 
 def cell_has_ink(crop) -> bool:

@@ -18,7 +18,8 @@ from PIL import Image
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order, logical_with_plain_quotes
 from heocr.ocr.convention import CONVENTIONS, CantillationRouter, infer_convention
-from heocr.ocr.settle import SURE, digits_gone, latin_line, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
+from heocr.ocr.settle import SURE, digits_gone, latin_line, maqaf_as_seen, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
+from heocr.ocr.strokes import high_hyphens
 from heocr.progress import counted
 
 SCHEMA = "heocr.crnn.line.v1"
@@ -195,6 +196,7 @@ class LineReading(NamedTuple):
     scored: str | None = None
     unsure: frozenset[str] = frozenset()  # its Hebrew words with a letter under ``UNSURE_LETTER``
     signs: tuple[str, str] = ("", "")  # Tesseract's numbers and the model's where only a sign or a separator differs
+    high: frozenset[str] = frozenset()  # its hyphens that stand in the picture as high as a maqaf (``strokes.high_hyphens``)
     quoted: str | None = None  # ``text`` in its other order, where a gershayim or geresh beside Latin letters may be a quotation mark
 
 
@@ -334,11 +336,13 @@ def _settles_words(reader) -> bool:
 
 
 def _settled_by(reader, reading: LineReading, words) -> str:
-    """The line with Tesseract's words where its reader is unsure, or for older print with Tesseract's niqqud on single words
-    and its form of geresh and gershayim."""
+    """The line with the maqafs Tesseract saw and the picture bears out, and with its words where the line's reader is unsure, or for older print with
+    Tesseract's niqqud on single words and its form of geresh and gershayim."""
     if _settles_words(reader):
-        return settle_unsure_words(reading.text, reading.unsure, words)
-    return quotes_as_seen(pointed_words(reading.text, words), words)
+        text = settle_unsure_words(reading.text, reading.unsure, words)
+    else:
+        text = quotes_as_seen(pointed_words(reading.text, words), words)
+    return maqaf_as_seen(text, words, reading.high)
 
 
 def _sureness(line) -> float:
@@ -610,6 +614,15 @@ class CrnnReader:
         text, order = self._logical(visual)
         return _canonical_mark_order(text, order) if self.canonical_marks else (text, order)
 
+    def _with_high(self, reading: LineReading | None, crop, frames) -> LineReading | None:
+        """The reading with those of its hyphens that stand as high as a maqaf in the line's picture."""
+        if reading is None or not re.search("[א-ת][\u0591-\u05c7]*-", reading.text):
+            return reading
+        tokens = [int(token) for token in frames.argmax(axis=-1)]
+        starts = [k for k, token in enumerate(tokens) if token and token != (tokens[k - 1] if k else 0)]
+        text, order = self._output_logical(ctc_characters(tokens, self.alphabet)[0])
+        return reading._replace(high=high_hyphens(self._tensor(crop)[1], text, [(starts[k] + 0.5) * STRIDE for k in order]))
+
     def recognize_many(self, crops, *, word_confidence=False, alternatives=True):
         """Read lines as text, or return LineReading objects when scores are requested."""
         readings = self.read_many(crops, word_confidence=word_confidence, alternatives=alternatives)
@@ -630,8 +643,8 @@ class CrnnReader:
                         for line in frames]
             if self.pointing_prior is not None:
                 readings = self.pointing_prior.reread(self, frames, readings, tags)
-            for i, reading in zip(group, readings, strict=True):
-                results[i] = reading
+            for i, line, reading in zip(group, frames, readings, strict=True):
+                results[i] = self._with_high(reading, crops[i], line)
             read += len(group)
             if progress is not None:
                 progress(read)
@@ -1548,7 +1561,7 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
             seen = [(word.text, word.confidence) for word in line.words] if line is not None else ()
             reading = ordered_as(reading, before, seen, restore_slashes=_settles_words(reader),
                                  english_above=partial(above, places[i]) if line is not None else None)
-            reading = reading._replace(text=_settled_by(reader, reading, seen)) if not _settles_words(reader) else reading
+            reading = reading._replace(text=_settled_by(reader, reading, seen) if not _settles_words(reader) else maqaf_as_seen(reading.text, seen, reading.high))
         latin = _left_to_tesseract(before, reading) if line is not None and reading is not None else None
         if latin and latin.text != before:
             reading = latin
