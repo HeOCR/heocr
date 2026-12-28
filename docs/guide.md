@@ -1816,6 +1816,16 @@ An ID number, a date or an account number on a form often has a box for each dig
 
 The thresholds are provisional, and not measured on a held-out set yet.
 
+### Light text in dark boxes
+
+On ordinary scans, heocr looks for light marks on a flat, dark background. After reading the page, it reverses the contrast in each candidate box and reads that crop separately. Changing the contrast across the page before OCR could move unrelated text or change a table.
+
+- A section number can go at the start of a Hebrew line when other aligned boxes contain different numbers. A single box or repeated marks can still look like tick boxes.
+- The line reader checks Hebrew headings with two crop sizes. A table heading must line up with a single cell in the first row. The reader leaves the grid in place. A heading split across cells can still be missed.
+- Review `ocr_dark_box_unread` entries in `unread` against the scan. A logo can trigger a warning. A box that escaped detection or overlaps an existing reading can still be missing without a warning.
+
+Camera photos and pages read from a retained text layer are outside this step. Check important labels and numbers against the original.
+
 ### Print under stamps, coloured pens and shading
 
 A stamp over a name joins its letters, and OCR misreads the line or drops it. On scans heocr finds other ink that crosses the print. It takes that ink out of the image Tesseract reads, and leaves the print as it is. There are two choices:

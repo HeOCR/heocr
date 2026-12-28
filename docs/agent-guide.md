@@ -70,6 +70,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `foreign_ocr_layer` with `reversed_after_line_building` | The page's hidden OCR layer holds its Hebrew words backwards. It is not used: the page is read by OCR, or is in `unread` when OCR is off or missing. |
 | `ocr_forced`, `text_layer_ignored`, `text_layer_ignored_broken_mapping` | OCR was forced or a layer was ignored, including for broken mapping; review OCR output. |
 | `route_unavailable`, `ocr_failed`, `ocr_call_failed` | A required route or OCR call failed; inspect `unread` and retry. |
+| `ocr_dark_box_unread` | Check the matching `unread` rectangles for light text on a dark background. The page signals `ocr_dark_boxes` and `ocr_dark_boxes_read` count detected boxes and readings that changed the output. Their difference also includes boxes already covered by text. |
 | `ocr_short_for_ink`, `table_cells_ink_unread`, `coverage_mismatch` | Detected ink, text found on a photo, or layer characters may be missing from output; review the page and `unread`. |
 | `render_dpi_reduced`, `deskewed`, `ocr_rest_blank` | OCR render resolution was reduced, image deskewed, or the non-table remainder found blank; check image and resulting text. |
 | `ocr_skipped_lines_read`, `ocr_merged_rows_separated`, `ocr_line_unread` | Lines of a scan, or parts of them, that the page layout had left out were read by themselves, or two rows that it had run together into one line were read apart; `ocr_line_unread`: such text was found and could not be read surely. Look at the boxes in `unread`. |
@@ -117,6 +118,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 
 | Flag | Meaning and consumer action |
 |---|---|
+| `ocr_dark_box_read` | A first-row heading came from a separate crop of light text on a dark fill. Verify the wording and column against the page before using it as a field name. |
 | `merged_above`, `merged_cell_has_text`, `span_capped` | Cell continues a vertical merge, has text under a merge, or a span was capped; inspect source and spans before rebuilding the table. |
 | `hidden_row`, `hidden_column` | Cell was in a hidden spreadsheet row/column; decide whether to include it. |
 | `formula_not_cached`, `formula_error`, `shared_string_missing` | Cached formula result is missing or an error, or shared text is missing; inspect the workbook. |

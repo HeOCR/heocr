@@ -1,0 +1,1 @@
+- **Light text in dark boxes on scans.** heocr checks section numbers beside Hebrew lines and headings on dark backgrounds separately after reading the page. It flags uncovered marks with `ocr_dark_box_unread`. Isolated numbers, uneven backgrounds and headings split across cells can still be missed.
