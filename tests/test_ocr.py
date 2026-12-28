@@ -542,6 +542,20 @@ class OcrRouteTest(unittest.TestCase):
                 left = [item.detail for item in doc.unread if item.reason == "ocr_layer_number_unread"]
                 self.assertEqual([detail.rsplit(" ", 1)[1] for detail in left], ["1,484"] if route == "ocr" else [])
 
+    def test_numbers_that_could_not_be_read_again_never_count_as_printed(self) -> None:
+        from PIL import Image
+
+        from heocr.ocr import OcrUnavailable
+
+        failed = mock.patch("heocr.ocr.tesseract.Tesseract.recognize_batch", side_effect=OcrUnavailable("tesseract timed out"))
+        for what, stops in (("failed", failed), ("too many", mock.patch("heocr.pdf.layer_numbers.MOST", 0)), ("no time", mock.patch("heocr.pdf.layer_numbers.SECONDS", 0.0))):
+            for agrees, route in ((1.1, "ocr"), (0, "text_layer")):  # a worse layer; a mostly right one
+                with self.subTest(what=what, route=route), stops, mock.patch("heocr.pdf.reader.DAMAGED_AGREES", agrees), \
+                        mock.patch("heocr.pdf.layer_numbers.cut", lambda *_: Image.new("L", (90, 60))):  # ink on the number's place
+                    doc = self.read_damaged_layer(HEBREW, number=" 1,484", ocr_recover_lines=False)
+                    self.assertEqual([page.route for page in doc.pages], [route])
+                    self.assertNotIn("ocr_layer_number_unread", [item.reason for item in doc.unread])
+
     def test_without_ocr_a_layer_with_damaged_words_is_reported(self) -> None:
         doc = heocr.extract(make_pdf([self.sandwich(DAMAGED)]), ocr=False)
         self.assertIn("ocr_layer_damaged_kept", doc.pages[0].flags)

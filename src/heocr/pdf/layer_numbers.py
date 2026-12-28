@@ -6,16 +6,21 @@ the numbers that the new reading lost.
 
 from __future__ import annotations
 
+import copy
 import re
+import time
 from collections import Counter
 from dataclasses import dataclass
 
 from heocr.ocr.lone import HEIGHT, LINE_PSM, SMALLER, WORD_PSM, cut, cut_box, read_crops
+from heocr.ocr.tesseract import OcrUnavailable
 
 NUMBER = re.compile(r"\d(?:[\d,.]*\d)?")
 FREE = 0.2  # letter heights of white between a number and a letter beside it: with less it is a piece of a word
 VOTES = 2  # of the readings of its place give the number ...
 SURE = 60.0  # ... one of them at least this surely, and none this surely another number
+MOST = 400  # more missing numbers than this on a page are not read again, ...
+SECONDS = 20.0  # ... nor do the readings of a page's numbers go on for longer than this
 
 
 @dataclass
@@ -64,8 +69,27 @@ def missing(lines, read: str) -> list[LayerNumber]:
     return found
 
 
-def confirmed(numbers: list[LayerNumber], gray, scale: float, engine, other=None) -> list[LayerNumber]:
-    """Those whose own place on the page gives the same digits: in ``VOTES`` of the readings, by ``engine`` in two sizes and by ``other``."""
+class _Until:
+    """``engine`` for ``read_crops``, with each run cut off at ``end`` on the monotonic clock, which stands still while a computer sleeps."""
+
+    def __init__(self, engine, end: float):
+        self.engine, self.end = engine, end
+
+    def recognize_batch(self, images, dpi: int, *, psm: int):
+        left = self.end - time.monotonic()
+        if left <= 0:
+            raise OcrUnavailable("no time left to read the layer's numbers again")
+        engine = copy.copy(self.engine)
+        engine.timeout = min(left, engine.timeout)
+        return engine.recognize_batch(images, dpi, psm=psm)
+
+
+def confirmed(numbers: list[LayerNumber], gray, scale: float, engine, other=None) -> list[LayerNumber] | None:
+    """Those whose own place on the page gives the same digits: in ``VOTES`` of the readings, by ``engine`` in two sizes and by ``other``.
+    None when that is not known: there are more than ``MOST``, a reading failed, or ``SECONDS`` were over."""
+    if len(numbers) > MOST:
+        return None
+    end = time.monotonic() + SECONDS
     placed = []
     for number in numbers:
         box, limits = [value * scale for value in number.box], [None if limit is None else limit * scale for limit in number.limits]
@@ -73,9 +97,12 @@ def confirmed(numbers: list[LayerNumber], gray, scale: float, engine, other=None
         if image is not None:
             placed.append((number, image))
     images = [image for _, image in placed]
-    readings = [read_crops(engine, images, HEIGHT, WORD_PSM), read_crops(engine, images, SMALLER, LINE_PSM)]
-    if other is not None:
-        readings.append(read_crops(other, images, HEIGHT, WORD_PSM))
+    try:
+        readings = [read_crops(_Until(engine, end), images, HEIGHT, WORD_PSM), read_crops(_Until(engine, end), images, SMALLER, LINE_PSM)]
+        if other is not None:
+            readings.append(read_crops(_Until(other, end), images, HEIGHT, WORD_PSM))
+    except (OcrUnavailable, OSError, ValueError):
+        return None
     out = []
     for (number, _), *each in zip(placed, *readings, strict=True):
         figures = [(plain(text), confidence) for text, confidence in each if plain(text) and not any(ch.isalpha() for ch in text)]

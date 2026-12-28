@@ -6,6 +6,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from heocr.ocr.tesseract import OcrUnavailable
 from heocr.pdf import layer_numbers
 from heocr.pdf.layer_numbers import confirmed, lost, missing
 from heocr.pdf.lines import Atom
@@ -50,6 +51,19 @@ class LostNumbers(unittest.TestCase):
         self.assertEqual(lost([first, second], "24", [[40.0, 8.0, 70.0, 22.0]]), [second])
 
 
+class Engine:
+    """Reads "345" on every crop; ``runs`` holds each run's time limit, and run ``fails_at`` fails."""
+
+    def __init__(self, fails_at: int = 0):
+        self.timeout, self.runs, self.fails_at = 180.0, [], fails_at
+
+    def recognize_batch(self, images, dpi, *, psm):
+        self.runs.append(self.timeout)
+        if len(self.runs) == self.fails_at:
+            raise OcrUnavailable("tesseract timed out")
+        return [SimpleNamespace(lines=[SimpleNamespace(words=[SimpleNamespace(text="345", confidence=95.0)])]) for _ in images]
+
+
 class ConfirmedNumbers(unittest.TestCase):
     def read(self, *readings, text: str = "345", ink: bool = True, bracket: bool = False, bracketed: bool = False):
         from PIL import Image, ImageDraw
@@ -86,6 +100,34 @@ class ConfirmedNumbers(unittest.TestCase):
 
     def test_a_place_without_ink_confirms_nothing(self) -> None:
         self.assertEqual(self.read(("345", 95.0), ("345", 95.0), ("345", 95.0), ink=False), [])
+
+    def ask(self, engine, count: int = 1, **limits):
+        from PIL import Image, ImageDraw
+
+        page = Image.new("L", (400, 100), 255)
+        ImageDraw.Draw(page).rectangle((102, 40, 134, 60), fill=0)
+        number = layer_numbers.LayerNumber("345", [50.0, 20.0, 68.0, 30.0], (None, None))
+        with mock.patch.multiple(layer_numbers, **{"MOST": 400, **limits}):
+            return confirmed([number] * count, page, 2.0, engine, engine)
+
+    def test_a_failed_run_confirms_nothing_and_says_so(self) -> None:
+        for fails_at in (1, 2, 3):
+            engine = Engine(fails_at)
+            self.assertIsNone(self.ask(engine))
+            self.assertEqual(len(engine.runs), fails_at)  # nothing more is run after it
+
+    def test_too_many_numbers_are_not_read(self) -> None:
+        engine = Engine()
+        self.assertIsNone(self.ask(engine, 4, MOST=3))
+        self.assertEqual(engine.runs, [])
+        self.assertEqual(len(self.ask(engine, 3, MOST=3)), 3)
+
+    def test_the_readings_end_when_their_time_is_over(self) -> None:
+        engine = Engine()
+        with mock.patch.object(layer_numbers.time, "monotonic", lambda: 8.0 * len(engine.runs)):
+            self.assertIsNone(self.ask(engine, SECONDS=15.0))
+        self.assertEqual(engine.runs, [15.0, 7.0])  # each run gets what is left, and the third none
+        self.assertEqual(engine.timeout, 180.0)  # the document's own engine keeps its limit
 
 
 if __name__ == "__main__":
