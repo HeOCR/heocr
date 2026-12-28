@@ -201,7 +201,7 @@ def skew_angle(image) -> float:
         turned = ink.rotate(angle, resample=Image.NEAREST, fillcolor=0)
         rows = turned.resize((1, turned.size[1]), Image.BOX).tobytes()  # one byte per row ("L")
         mean = sum(rows) / len(rows)
-        return sum((v - mean) ** 2 for v in rows)
+        return math.fsum((v - mean) ** 2 for v in rows)  # exact: before Python 3.12 ``sum`` rounds, which broke ties
 
     steps = round(SKEW_MAX_DEG / SKEW_STEP_DEG)
     best = max((k * SKEW_STEP_DEG for k in range(-steps, steps + 1)), key=lambda a: (sharpness(a), -abs(a)))

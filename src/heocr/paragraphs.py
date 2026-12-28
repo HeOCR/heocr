@@ -22,11 +22,13 @@ line break where the page has one. So two lines are joined only when all of thes
   paragraph may start further in, and the lines of a list item further in than its marker;
 - they are of one size, and the second does not start a list item;
 - together the joined lines read as running text: they have a mark inside a line, and a sentence that ends (``_reads_on``).
+  A list item of a PDF's text layer, and lines that cannot end where they do, need no such marks (``_belongs``).
 
 At the end of a column or a page, a paragraph goes on in the next one only when, besides this, its last line
 does not end a sentence and the next line is running text too, not a page's running head.
 
-Every other line is shown as it was read. An empty line sets a paragraph apart from what is around it.
+Every other line is shown as it was read. An empty line sets a paragraph apart from what is around it. Where all paragraphs of
+a column open with one first-line indent (``_indented_columns``), their lines stand together also when they are not joined.
 
 When a line ends with a hyphen, the next line follows it with no space. The hyphen is dropped
 only in the clear cases: a soft hyphen, and a hyphen-minus when the word without it is written
@@ -67,6 +69,7 @@ MIN_SLOPE, MAX_SLOPE = 0.004, 0.15  # of a page turned a little: less does not m
 SIZED = 12  # letters a line needs for its height to say its size: a short one may have no tall letter
 FIT = 1.25  # a word's width over the line's average letter's: its spaces are narrower than letters
 MARKER_NEAR = 3  # lines on each side where another marker makes a list
+OPENINGS = 2  # paragraphs of a column that open with the same indent: then the indent sets its paragraphs apart
 USUAL = 3  # long lines a run needs for its median size to be its usual one
 LOW = 0.8  # of its column's usual line size: a line's own box says no less (it may have no tall or deep letter)
 
@@ -76,7 +79,8 @@ _HEBREW = re.compile("[\u0590-\u05ff]")  # Hebrew letters, points and the maqaf
 _LATIN = re.compile("[A-Za-z]")
 _MARKS = "\u200e\u200f\u202a-\u202e\u2066-\u2069"  # direction marks: OCR puts them at line ends; never removed
 _END_OF_SENTENCE = re.compile(rf"[.!?\u2026:\u05c3][\"'\u201d\u2019\u05f4)\]{_MARKS}]*\Z")  # a stop, then any closing marks
-_HYPHEN = re.compile(rf"(\w)([-\u2010\u2011\u05be\u00ad])[{_MARKS}]*\Z")  # hyphen-minus, hyphens, maqaf, soft hyphen
+_POINTS = "\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7"  # niqqud and cantillation
+_HYPHEN = re.compile(rf"(\w[{_POINTS}]*)([-\u2010\u2011\u05be\u00ad])[{_MARKS}]*\Z")  # hyphen-minus, hyphens, maqaf, soft hyphen
 _MARKER = re.compile(r"\A\s*(?:[\u2022\u00b7\u25cf\u25aa\u25a0\u25e6\u2023\u2610-\u2612*]|[-\u2013\u2014]\s|\(?\d{1,3}(?:\.\d{1,3})*[.)]\s|\d{1,2}(?:\.\d{1,2})+\s|[\u05d0-\u05d9][.)]\s|\([\u05d0-\u05d9]\))")  # a bullet, a number, a letter
 _TOKEN_EDGE = re.compile(rf"\A[\W_]+|[\W_]+\Z|[{_MARKS}]")
 _INLINE_ROLES = ("body", "textbox")
@@ -91,17 +95,24 @@ _NUMBERED = re.compile(r"\s*\(?\d{1,2}[:./]\d|\s*\d{1,3}[-\u2013. ]")  # a time,
 _NUMBER_END = re.compile(rf"\d[\d.,%]*[{_MARKS}]*\Z")
 
 
+# Words that a sentence, a heading or an entry does not end with.
+_OPEN_WORDS = frozenset("""של את על עם או אל בין כי אשר לפי אם גם רק עד מן אך אבל כדי לשם בגין לצורך באמצעות במסגרת לרבות בדבר ללא בעל בעלי
+בעלת כולל וכן וגם ואת ועל ושל שלא לבין עבור אצל כאשר מתוך בתוך תוך לגבי the of and in to a for with by or""".split())
+
+
 @dataclass
 class _Line:
-    text: str
+    text: str  # without points and accents: the rules below count letters and compare words
     start: float  # box edges along the reading direction: the line starts at ``start``, ends at ``end``
     end: float
     top: float
     bottom: float
     block: int
     page: int | None
+    typed: bool = False  # from a PDF's text layer: its letters and boxes are exact
     rows: bool = False  # in a block flagged ``ocr_rows``: rows of cells, kept one to a line
     run: int = -1  # the column run it belongs to (``_runs``)
+    shown: str = ""  # its text as it was read, points and all
     # Set by ``_measure``:
     size: float = 1.0  # about the height of its text; its box is taller when the page is a little turned
     pitch: float | None = None  # the usual distance from a line to the next, near this one
@@ -119,8 +130,8 @@ class _Line:
 
     @property
     def letters(self) -> int:
-        """How many letters take room in it: points and accents (niqqud, cantillation) are set over or under a letter."""
-        return max(sum(1 for ch in self.text if not unicodedata.combining(ch)), 1)
+        """How many letters take room in it."""
+        return max(len(self.text), 1)
 
     @property
     def letter(self) -> float:
@@ -139,6 +150,11 @@ def _eligible(block: "Block") -> bool:
             and bool(block.lines) and len(block.lines) == len(block.text.split("\n")))
 
 
+def _bare(text: str) -> str:
+    """``text`` without points and accents (niqqud, cantillation): they are set over or under a letter and take no room."""
+    return "".join(ch for ch in text if not unicodedata.combining(ch))
+
+
 def _is_rtl(blocks: list["Block"]) -> bool:
     text = "".join(b.text for b in blocks)
     return len(_HEBREW.findall(text)) >= len(_LATIN.findall(text))
@@ -153,7 +169,8 @@ def _page_lines(blocks: list["Block"], index: dict[int, int], turn) -> list[_Lin
         for line, text in zip(block.lines, block.text.split("\n")):
             x0, y0, x1, y1 = line.bbox if turn is None else _turned(line.bbox, *turn)
             start, end = (-x1, -x0) if rtl else (x0, x1)
-            out.append(_Line(text, start, end, y0, y1, index[id(block)], block.page, rows="ocr_rows" in block.flags))
+            out.append(_Line(_bare(text), start, end, y0, y1, index[id(block)], block.page, typed=block.source == "text_layer",
+                             rows="ocr_rows" in block.flags, shown=text))
     _straighten(out)
     return out
 
@@ -333,10 +350,11 @@ def _start_alike(lines: list[_Line], i: int) -> bool:
 def _runs_on(lines: list[_Line], i: int) -> bool:
     """Whether line ``i`` and the next one are lines of one paragraph, in one column."""
     a, b = lines[i], lines[i + 1]
-    if not a.prose or b.rows or _MARKER.match(b.text) and not _wrapped(lines, i) or _row(b.text) or _LEADER.search(b.text):
+    figures = _row(b.text)
+    if not a.prose or b.rows or _MARKER.match(b.text) and not _wrapped(lines, i) or _LEADER.search(b.text):
         return False
-    if not b.plain:
-        return False
+    if figures and not (a.typed and a.solid and not _finished(a.text)) or not b.plain and not figures:
+        return False  # a line of running text may hold three dates or section numbers; then the line above it is open
     if _FIELD.match(a.text) and _FIELD.match(b.text) or _NUMBER_END.search(a.text) and _NUMBER_END.search(b.text):
         return False  # two rows of a form; two entries of a table of contents or a price list
     if _finished(a.text) and not b.prose and (not _finished(b.text) or b.text.rstrip(_MARKS + " ").endswith(":")):
@@ -395,9 +413,40 @@ def _indented(lines: list[_Line], runs: set[int]) -> bool:
                for a, b in zip(lines, lines[1:]))
 
 
-def _relations(lines: list[_Line]) -> list[str]:
+def _indented_columns(lines: list[_Line]) -> dict[int, set[int]]:
+    """The columns whose paragraphs all open with one first-line indent, by run, each with the places of its opening lines.
+
+    Everything must fit: at least ``OPENINGS`` lines start further in, by one measure, the first line of the column among them; every
+    other line starts at the column's edge; no two opening lines follow each other; an opening line is long and ends no
+    sentence; and the line before one ends a sentence, as does the column's last line. No line is a row, a list item or a
+    field. The lines of such a paragraph (or a stanza) stand together though they are not joined to one line."""
+    runs: dict[int, list[int]] = {}
+    for i, line in enumerate(lines):
+        runs.setdefault(line.run, []).append(i)
+    out: dict[int, set[int]] = {}
+    for run, places in runs.items():
+        if places != list(range(places[0], places[0] + len(places))):
+            continue  # something else is read between its lines
+        edge = min(lines[i].start for i in places)
+        size = statistics.median(lines[i].size for i in places)
+        inset = {i: lines[i].start - edge for i in places if lines[i].start - edge > ALIKE * size}
+        opening = set(inset)
+        if (len(opening) < OPENINGS or places[0] not in opening or max(inset.values()) > INDENT * size
+                or max(inset.values()) - min(inset.values()) > ALIKE * size or any(i + 1 in opening for i in opening)):
+            continue
+        if any(not lines[i].plain or _MARKER.match(lines[i].text) or _FIELD.match(lines[i].text) for i in places):
+            continue
+        if any(len(lines[i].text) < SHORTEST or _finished(lines[i].text) for i in opening):
+            continue
+        if all(_finished(lines[i].text) for i in places if i + 1 in opening or i == places[-1]):
+            out[run] = opening
+    return out
+
+
+def _relations(lines: list[_Line], columns: dict[int, set[int]] | None = None) -> list[str]:
     """For each pair of neighbouring lines: "join" (one paragraph), "keep" (the next line follows on its
-    own line), or "break" (an empty line between them)."""
+    own line), or "break" (an empty line between them). ``columns``: what ``_indented_columns`` found."""
+    columns = columns or {}
     out = []
     for i, (a, b) in enumerate(zip(lines, lines[1:])):
         out.append("join" if (_runs_on(lines, i) if a.run == b.run else _carries_on(a, b)) else "keep")
@@ -406,8 +455,11 @@ def _relations(lines: list[_Line]) -> list[str]:
         j = i
         while j < len(out) and out[j] == "join":
             j += 1
-        if j > i and not _reads_on(lines[i:j + 1]):
-            out[i:j] = ["keep"] * (j - i)
+        for first, last in _parts(lines, i, j) if j > i and not _reads_on(lines[i:j + 1]) else ():
+            if not _belongs(lines[first:last + 1]):
+                out[first:last] = ["keep"] * (last - first)
+            if last < j:
+                out[last] = "keep"
         i = j + 1
     listed = bool(lines) and bool(_MARKER.match(lines[0].text))  # the line before is in a list
     for i, (a, b) in enumerate(zip(lines, lines[1:])):
@@ -416,10 +468,38 @@ def _relations(lines: list[_Line]) -> list[str]:
             continue
         joined = "join" in out[max(0, i - 1):i + 2]  # a paragraph ends or starts here
         far = a.run == b.run and a.pitch is not None and b.middle - a.middle > 1.25 * GAP * a.pitch
+        if b.run in columns:
+            if i + 1 in columns[b.run]:
+                out[i] = "break"  # a paragraph opens
+                continue
+            joined = False  # the lines of one paragraph stand together
         if (far or joined and not (listed and marker)) and not _goes_on(lines, i):
             out[i] = "break"
         listed = marker
     return out
+
+
+def _unfinished(a: _Line, b: _Line) -> bool:
+    """Whether the words of ``a`` cannot end there: it stops at a comma or at a word that needs the next one ("של", "or"),
+    or ``b`` closes a bracket that ``a`` opened."""
+    text = a.text.rstrip(_MARKS + " ")
+    if text.endswith(",") or a.text.count("(") > a.text.count(")") and b.text.count(")") > b.text.count("("):
+        return True
+    words = text.split()
+    return bool(words) and _TOKEN_EDGE.sub("", words[-1]).lower() in _OPEN_WORDS and words[-1][-1:].isalpha()
+
+
+def _parts(lines: list[_Line], i: int, j: int) -> list[tuple[int, int]]:
+    """Lines ``i`` to ``j``, parted after each one that ends a sentence or a lead-in (":"): what stands under such a line may
+    be a new paragraph, or the first of some entries that have no marker. A colon in an open bracket ("(להלן:") leads into nothing."""
+    ends = [k for k in range(i, j) if _finished(lines[k].text) and not lines[k].text.count("(") > lines[k].text.count(")")]
+    return list(zip([i, *(k + 1 for k in ends)], [*ends, j]))
+
+
+def _belongs(lines: list[_Line]) -> bool:
+    """Whether joined lines of a PDF's text layer are one paragraph though no mark in them says so (``_reads_on``): the first
+    one starts a list item, or each of them is left unfinished (``_unfinished``). Many items and short paragraphs hold no stop."""
+    return all(line.typed for line in lines) and bool(_MARKER.match(lines[0].text) or all(map(_unfinished, lines, lines[1:])))
 
 
 def _reads_on(lines: list[_Line]) -> bool:
@@ -442,13 +522,13 @@ def _vocabulary(lines: list[_Line]) -> set[str]:
 
 def _hyphenated(first: str, second: str, words: set[str]) -> tuple[str, str]:
     """``first`` as it stands before ``second`` on one line, and what comes between them: nothing after a hyphen, which is
-    dropped only when the word without it is written elsewhere and the word with it is not."""
+    dropped only when the word without it is written elsewhere and the word with it is not, pointed or not (``words``: bare)."""
     found = _HYPHEN.search(first)
     if found is None:
         return first, " "
-    word = second.split()[0] if second.split() else ""
-    word = _TOKEN_EDGE.sub("", word)
-    head = _TOKEN_EDGE.sub("", first[:found.start(2)].split()[-1]) if first[:found.start(2)].split() else ""
+    after, before = _bare(second).split(), _bare(first[:found.start(2)]).split()
+    word = _TOKEN_EDGE.sub("", after[0]) if after else ""
+    head = _TOKEN_EDGE.sub("", before[-1]) if before else ""
     hyphen = found.group(2)
     if hyphen == "\u00ad":
         return first[:found.start(2)], ""  # a soft hyphen only marks where a word may be split
@@ -462,8 +542,8 @@ def _hyphenated(first: str, second: str, words: set[str]) -> tuple[str, str]:
 def _paragraph_text(lines: list[_Line], kinds: list[str], words: set[str]) -> str:
     out: list[str] = []
     for line, after, kind in zip(lines, lines[1:], kinds):
-        out += (line.text, "\n") if kind == "keep" else _hyphenated(line.text, after.text, words)
-    return "".join(out) + lines[-1].text
+        out += (line.shown, "\n") if kind == "keep" else _hyphenated(line.shown, after.shown, words)
+    return "".join(out) + lines[-1].shown
 
 
 def paragraphs(blocks: list["Block"], turns: dict | None = None) -> list[tuple["Block", bool]]:
@@ -506,8 +586,9 @@ def _segment(blocks: list["Block"], order: dict[int, int], turns: dict) -> list[
     for line in lines:
         line.run = ids.setdefault((line.page, line.run), len(ids))
     _measure(lines)
-    relations = _relations(lines)
-    if "join" not in relations:
+    columns = _indented_columns(lines)
+    relations = _relations(lines, columns)
+    if "join" not in relations and not columns:
         return [(block, False) for block in blocks]
     words = _vocabulary(lines)
     by_index = {order[id(block)]: block for block in blocks}

@@ -995,6 +995,101 @@ class OcrTableTest(unittest.TestCase):
 
 
 class ImageRulingsTest(unittest.TestCase):
+    def test_a_cell_crop_keeps_letters_whole_and_the_lines_out(self) -> None:
+        from PIL import Image, ImageDraw
+
+        from heocr.pdf.ocrtables import cell_crop, cell_window
+
+        scale, box = 4.0, (10.0, 10.0, 60.0, 30.0)  # the crop is 48..232 by 48..112 pixels
+        page = Image.new("L", (280, 160), 255)
+        draw = ImageDraw.Draw(page)
+        for line in ((38, 38, 242, 42), (38, 118, 242, 122), (38, 38, 42, 122), (238, 38, 242, 122)):
+            draw.rectangle(line, fill=0)
+        self.assertEqual(cell_window(page, box, scale, whole=True), (48, 48, 232, 112))
+        draw.rectangle((100, 80, 104, 114), fill=0)  # the tail of a letter
+        self.assertEqual(cell_window(page, box, scale), (48, 48, 232, 112))
+        self.assertEqual(cell_window(page, box, scale, whole=True), (48, 48, 232, 116))
+        draw.rectangle((140, 45, 144, 70), fill=0)  # one that rises
+        draw.rectangle((200, 60, 234, 64), fill=0)  # one at the side
+        draw.rectangle((45, 90, 80, 94), fill=0)
+        self.assertEqual(cell_window(page, box, scale, whole=True), (44, 44, 236, 116))
+        draw.rectangle((160, 80, 164, 121), fill=0)  # one that touches the cell's line, which stays out
+        self.assertEqual(cell_window(page, box, scale, whole=True), (44, 44, 236, 118))
+        self.assertEqual(cell_crop(page, box, scale, whole=True).size, (192, 74))
+        draw.rectangle((48, 108, 231, 113), fill=0)  # an underline on the crop's edge is no letter
+        self.assertEqual(cell_window(page, box, scale, whole=True)[3], 112)
+
+    def test_a_table_line_inside_a_cell_crop_is_no_letter(self) -> None:
+        from PIL import Image, ImageDraw
+
+        from heocr.pdf.ocrtables import cell_window
+
+        page = Image.new("L", (400, 400), 255)
+        draw = ImageDraw.Draw(page)
+        draw.line((60, 10, 66, 390), fill=0, width=3)  # the cell's side, leaning into the crop
+        box, inside = (12.0, 20.0, 60.0, 80.0), (56, 88, 232, 312)
+        self.assertEqual(cell_window(page, box, 4.0), inside)
+        self.assertEqual(cell_window(page, box, 4.0, whole=True), inside)
+        draw.rectangle((150, 290, 154, 315), fill=0)
+        self.assertEqual(cell_window(page, box, 4.0, whole=True), (56, 88, 232, 317))
+
+    def test_figures_in_low_rows_are_whole(self) -> None:
+        from PIL import Image, ImageDraw
+
+        from heocr.pdf.ocrtables import cell_window
+
+        page = Image.new("L", (240, 200), 255)
+        draw = ImageDraw.Draw(page)
+        for y in range(20, 181, 32):  # rows of 8 points at 4 pixels a point
+            draw.rectangle((20, y - 1, 220, y + 1), fill=0)
+        for x in (20, 220):
+            draw.rectangle((x - 1, 20, x + 1, 180), fill=0)
+        for y in range(20, 180, 32):
+            for x in (180, 194, 208):  # figures as high as the row lets them be, the last one close to the table's side
+                draw.rectangle((x, y + 5, x + 7, y + 27), outline=0, width=3)
+        for row in range(5):
+            top = 5.0 + 8 * row
+            left, up, right, down = cell_window(page, (5.0, top, 55.0, top + 8), 4.0, whole=True)
+            with self.subTest(row=row):
+                self.assertEqual((left, right), (28, 217))
+                self.assertEqual((up - 4 * top, down - 4 * top), (4, 29))
+        # A side of the table inside the crop goes on to the row's line: it widens nothing.
+        draw.rectangle((100, 20, 102, 180), fill=0)
+        bare = Image.new("L", page.size, 255)
+        bare.paste(page.crop((0, 0, 170, 200)))
+        self.assertEqual(cell_window(bare, (5.0, 13.0, 55.0, 21.0), 4.0, whole=True), cell_window(bare, (5.0, 13.0, 55.0, 21.0), 4.0))
+
+    def test_dotted_dividers_in_a_cell_crop_are_no_letters(self) -> None:
+        from PIL import Image, ImageDraw
+
+        from heocr.pdf.ocrtables import cell_window
+
+        page = Image.new("L", (400, 400), 255)
+        draw = ImageDraw.Draw(page)
+        for x, start in ((100, 0), (180, 3)):  # the dots of the two do not stand side by side
+            for y in range(start, 400, 7):
+                draw.rectangle((x + y % 2, y, x + 2 + y % 2, y + 3), fill=0)
+        box = (12.0, 20.0, 60.0, 60.0)
+        self.assertEqual(cell_window(page, box, 4.0, whole=True), cell_window(page, box, 4.0))
+
+    def test_the_sides_of_a_small_box_are_no_letters(self) -> None:
+        from PIL import Image, ImageDraw
+
+        from heocr.pdf.ocrtables import cell_window
+        from heocr.pdf.reader import _cell_to_read
+
+        page = Image.new("L", (200, 200), 255)
+        draw = ImageDraw.Draw(page)
+        box = (10.0, 10.0, 24.0, 24.0)  # 14 points: its sides are shorter than a long line
+        for line in ((40, 40, 96, 42), (40, 94, 96, 96), (48, 40, 50, 96), (94, 40, 96, 96)):
+            draw.rectangle(line, fill=0)
+        self.assertEqual(cell_window(page, box, 4.0, whole=True), cell_window(page, box, 4.0))
+        draw.rectangle((66, 60, 69, 90), fill=0)
+        self.assertEqual(cell_window(page, box, 4.0, whole=True), (48, 48, 88, 92))
+        blank = Image.new("L", (400, 400), 255)
+        ImageDraw.Draw(blank).rectangle((100, 311, 102, 316), fill=0)  # a speck on the edge writes nothing in a cell
+        self.assertIsNone(_cell_to_read(blank, (12.0, 20.0, 60.0, 80.0), 4.0, ())[0])
+
     def test_isolated_cell_crop_keeps_faint_marks_and_adds_paper_margin(self) -> None:
         from PIL import Image, ImageDraw
 

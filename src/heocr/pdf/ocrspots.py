@@ -201,9 +201,10 @@ def _ink_around(mask, box, band) -> float:
     return (mask.crop(around).histogram()[0] - mask.crop(box).histogram()[0]) / max(1, room)
 
 
-def find(gray, result, tables=()) -> Found:
-    """The spots of a grey page, in its pixels. ``tables``: boxes (pixels) that are read in another way."""
-    typical = word_height(gray, result)
+def find(gray, result, tables=(), typical=None) -> Found:
+    """The spots of a grey page, in its pixels. ``tables``: boxes (pixels) that are read in another way. ``typical``: how high
+    the page's words are, when that is known."""
+    typical = typical or word_height(gray, result)
     if typical is None or not MIN_HEIGHT * gray.height <= typical <= MAX_HEIGHT * gray.height:
         return Found()
     factor = min(1.0, GLYPH / typical)
@@ -603,10 +604,10 @@ class Recovered:
     unread: list = field(default_factory=list)  # boxes, page pixels
 
 
-def recover(engine, numbers, gray, result, tables=(), rtl=True, stop=lambda: False, whole=(), *, places=None) -> Recovered:
+def recover(engine, numbers, gray, result, tables=(), rtl=True, stop=lambda: False, whole=(), *, places=None, typical=None) -> Recovered:
     """The page's reading with the short pieces of text it left out, each a line of its own, and those that could not be read.
-    ``whole``: the ids of lines that keep all their words."""
-    seen = find(gray, result, tables)
+    ``whole``: the ids of lines that keep all their words. ``typical``: as for ``find``."""
+    seen = find(gray, result, tables, typical)
     spots = seen.spots
     if not spots or stop():
         return Recovered(result)
