@@ -329,6 +329,14 @@ OCR_RTL_NUMBER_COMMAS = Rule(
              "on the left of its number, and all commas are accounted for by their ink.",
 )
 
+OCR_FALLING_LIST_NUMBERS = Rule(
+    rule_id="ocr_falling_list_numbers",
+    reason="The line reader can miss the narrow space between two numbers of a Hebrew list, which then come out as one, in the wrong order.",
+    example=("5, 6, 8,7, 9", "5, 6, 7, 8, 9"),
+    formats=("ocr",),
+    evidence="The line lists numbers. The joined ones fall, as numbers read from right to left do, and can't be the digits of one amount.",
+)
+
 OCR_PRINTED_DOT_LEADERS = Rule(
     rule_id="ocr_printed_dot_leaders",
     reason="Page OCR can shorten or omit a printed row of evenly spaced dots.",
@@ -496,7 +504,7 @@ RULES: dict[str, Rule] = {
                  OCR_ADMIN_MARKS, OCR_UNDERLINED_COMMA, OCR_SLANTED_QUOTES, OCR_CONTACT_FIELDS, OCR_CONTACT_SEPARATORS,
                  OCR_DETACHED_HEH, OCR_LATIN_PARENTHESES, OCR_PAIRED_QUOTES, OCR_REPEATED_HEADING, OCR_HEADING_LETTERS,
                  OCR_HEADER_GRAPHIC, OCR_STAMP_BORDER, OCR_SMALL_HEADING, OCR_CELL_FINAL_NUN,
-                 OCR_SCAN_WORD_BOUNDARIES, OCR_RTL_NUMBER_COMMAS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, OCR_RANGE_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
+                 OCR_SCAN_WORD_BOUNDARIES, OCR_RTL_NUMBER_COMMAS, OCR_FALLING_LIST_NUMBERS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, OCR_RANGE_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
                  PDF_CELL_AMOUNT_ORDER, REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT, FONT_DIGIT_GLYPHS, FONT_DIGITS_BY_OCR)
 }
 
