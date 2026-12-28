@@ -3,7 +3,8 @@
 On pointed print above all, Tesseract's layout can pass over a line in the middle of a paragraph. The detector that reads photographs
 piece by piece (``heocr.ocr.pieces``) finds such lines on a scan as well. A piece that no line already read runs through is read by
 itself and put between its neighbours: a long one anywhere, a short one only as the last line of a paragraph, which starts where the
-lines above it start. A line already read changes in one case: it is a part of a skipped line, which then stands in its place."""
+lines above it start. A line already read changes in two cases: it is a part of a skipped line, or it is the same line and was read
+less surely. The new reading then stands in its place."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from statistics import mean, median
 
 from heocr.ocr import pieces
 from heocr.ocr.tesseract import OcrResult, OcrUnavailable
+from heocr.pdf.ocrpixel import is_flat
 
 LEAST_LINES = 8  # lines read on the page: with fewer there is no column to put a line into
 LEAST_WIDTH = 0.15  # of the page's width: a shorter piece may be a page number, a stamp or a mark in the margin
@@ -34,8 +36,11 @@ PART = 0.1  # of a skipped line's length, from which a line already read may be 
 SAME_PART = 0.75  # of that line's letters stand in the skipped line's reading in the same order
 FEW_LETTERS = 2  # more in a skipped line than in the line already read there: a reading's slip, not a lost word
 SAME_ROW = 0.4  # of the lower of two boxes is level with the other: they may be one line, by two engines' measures
+SURER = 5  # higher, at least, in Tesseract's mean, for a second reading of a line to take the place of the first
+NO_NUMBER = 30  # Tesseract's confidence in a number, below which it is a slip: a second reading without it can take the first one's place
 MIN_CONFIDENCE = 77  # Tesseract's mean for the line, or ...
 READER_SURE = 0.80  # ... the line reader's
+ROW_GAP = 1.5  # of the higher box's height, at most, between two pieces of one line
 _HEBREW = re.compile(r"[\u05d0-\u05ea]")
 _NUMBER = re.compile(r"\d+|[A-Za-z]+")
 
@@ -105,6 +110,19 @@ def _read_already(line, native) -> int | None:
     return None
 
 
+def _surer(line, old) -> bool:
+    """Whether Tesseract, which read both, is surer of ``line`` than of ``old``, the same line, and ``line`` has no fewer words. A box
+    that reaches into the next line, say, spoils the first reading."""
+    return (bool(line.confidences and old.confidences) and mean(line.confidences) >= mean(old.confidences) + SURER
+            and len(_HEBREW.findall(line.text)) >= len(_HEBREW.findall(old.text)) - FEW_LETTERS)
+
+
+def _lacks_number(line, old) -> bool:
+    """Whether ``old`` has a number or a foreign word that ``line`` has not, and that is no slip."""
+    there = " ".join(w.text for w in old.words if w.confidence >= NO_NUMBER) if old.words else old.text
+    return bool(Counter(_NUMBER.findall(there)) - Counter(_NUMBER.findall(line.text)))
+
+
 def _shared(a, b) -> int:
     """How many letters of ``a`` stand in ``b`` in the same order."""
     return sum(m.size for m in SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks())
@@ -169,27 +187,33 @@ def _in_order(extras) -> list:
     return out
 
 
-def recover_found_lines(engine, find, image, result, dpi, stop=lambda: False, line_reader=None):
+def recover_found_lines(engine, find, image, result, dpi, stop=lambda: False, line_reader=None, unread=None):
     """``result`` with the skipped lines ``find(image)`` shows, each read by itself; ``result`` itself when there are none.
 
     A line stands when Tesseract is sure of it, or ``line_reader`` is, which reads every line of the page afterwards. The lines
-    already read that are only parts of it make way for it."""
+    already read that are only parts of it make way for it. ``unread``, a list, gets the box of every other skipped line that reads
+    as Hebrew but not surely, or has no place among the lines read, so that it is not lost without a word."""
+    lost = [] if unread is None else unread
     native = result.lines
     if engine.psm != 3 or len(native) < LEAST_LINES or stop():
         return result
     found = find(image)
     missing = skipped(found, [line.bbox for line in native], image.width)
+    if missing:
+        gray, typical = image.convert("L"), median(line.bbox[3] - line.bbox[1] for line in native)
+        missing = [p for p in missing if not is_flat(gray, p.bbox(), typical)]
     if not missing or stop():
         return result
     try:
         read = pieces.read(engine, image, missing, dpi, around=found)
     except OcrUnavailable:
+        lost += [p.bbox() for p in missing]
         return result
     least = [MIN_LETTERS if p.width >= LEAST_WIDTH * image.width else SHORT_LETTERS for p in missing]
     unsure = {i for line, i in read if not line.confidences or mean(line.confidences) < MIN_CONFIDENCE}
     vouched = set()
     if unsure and line_reader is not None:
-        gray, order = image.convert("L"), sorted(unsure)
+        order = sorted(unsure)
         try:
             readings = line_reader.read_many([gray.crop([round(v) for v in missing[i].bbox()]) for i in order])
         except Exception:  # a reader failure leaves Tesseract's own measure
@@ -198,25 +222,29 @@ def recover_found_lines(engine, find, image, result, dpi, stop=lambda: False, li
                    and r.confidence >= READER_SURE and len(_HEBREW.findall(r.text)) >= least[i]}
     insertions, gone = {}, set()
     for line, i in read:
-        if len(_HEBREW.findall(line.text)) < least[i] or i in unsure and i not in vouched:
+        if len(_HEBREW.findall(line.text)) < least[i]:
+            continue
+        if i in unsure and i not in vouched:
+            lost.append(missing[i].bbox())
             continue
         parts = _parts(line, native)
         twin = _read_already(line, native)
         if twin is not None:
-            if len(_HEBREW.findall(line.text)) - len(_HEBREW.findall(native[twin].text)) <= FEW_LETTERS:
-                continue  # nothing is missing here: the engines only measure the line's height differently
-            if not parts:  # words are missing from the line read there: the whole line takes its place, unless a number would go
-                if parts is None or Counter(_NUMBER.findall(native[twin].text)) - Counter(_NUMBER.findall(line.text)):
-                    continue
+            old = native[twin]
+            fuller = len(_HEBREW.findall(line.text)) - len(_HEBREW.findall(old.text)) > FEW_LETTERS
+            if not (fuller and parts):  # the line read there makes way for one with more of its words, or for a surer reading of it
+                if parts is None or set(parts) - {twin} or _lacks_number(line, old) or not (fuller or _surer(line, old)):
+                    continue  # nothing is missing here: the engines only measure the line's height differently
                 parts = [twin]
         place = None if parts is None else (parts[0], False) if parts else slot(line.bbox, native)
         if place is None:
+            lost.append(missing[i].bbox())
             continue
         at, begins = place
         gone.update(parts)
         after = at and (_follows(line, native[at - 1])
                         or not (parts or begins) and (at == len(native) or not _over(line, native[at])))
-        near = native[at - 1 if after else at]
+        near = native[at - 1 if after and parts != [twin] else at]
         insertions.setdefault(at, []).append((begins, replace(line, paragraph=near.paragraph)))
     if not insertions:
         return result
@@ -236,3 +264,47 @@ def _over(line, below) -> bool:
 def _follows(line, before) -> bool:
     """Whether ``before`` is the line right above ``line`` in its column."""
     return _over(before, line) and line.bbox[1] - before.bbox[3] < line.bbox[3] - line.bbox[1]
+
+
+def _beside(a, b) -> bool:
+    """Whether two boxes stand in one row, side by side or on each other, not more than ``ROW_GAP`` apart."""
+    low, high = min(a[3] - a[1], b[3] - b[1]), max(a[3] - a[1], b[3] - b[1])
+    return min(a[3], b[3]) - max(a[1], b[1]) >= .5 * low and max(a[0], b[0]) - min(a[2], b[2]) <= ROW_GAP * high
+
+
+def _rows_of(boxes, lines=()) -> list[list]:
+    """Boxes in groups of one row each. A line of ``lines`` that was read between two boxes keeps them apart."""
+    groups = []
+    for box in sorted(boxes, key=tuple):
+        for group in groups:
+            last = max(group, key=lambda b: b[2])
+            if _beside(last, box) and not any(_runs_through(last, b) and last[2] <= (b[0] + b[2]) / 2 <= box[0] for b in lines):
+                group.append(box)
+                break
+        else:
+            groups.append([box])
+    return groups
+
+
+def joined(boxes, lines=()) -> list[list[float]]:
+    """The boxes of unread text with those of one line put together, unless a line of ``lines`` was read between them."""
+    return [[f(b[i] for b in group) for i, f in enumerate((min, min, max, max))] for group in _rows_of(boxes, lines)]
+
+
+def without_fragments(before, result, unread) -> tuple[OcrResult, list]:
+    """``result`` without the found lines that are only the smaller part of a line, and their boxes: a few words out of the middle
+    of a line tell the reader less than that the line is missing. ``unread`` has the boxes of what was not read of the page. A
+    found line that took the place of a part read before it stays."""
+    known, kept = {id(line) for line in before.lines}, {id(line) for line in result.lines}
+    gone = [line.bbox for line in before.lines if id(line) not in kept]
+    new = [line for line in result.lines if id(line) not in known and not any(covered(b, [line.bbox]) or _same_place(b, line.bbox) for b in gone)]
+    drop = set()
+    for group in _rows_of([line.bbox for line in new] + list(unread)):
+        read = [line for line in new if any(line.bbox is box for box in group)]
+        width = sum(line.bbox[2] - line.bbox[0] for line in read)
+        if sum(box[2] - box[0] for box in group) > 2 * width:
+            drop.update(map(id, read))
+    if not drop:
+        return result, []
+    return (OcrResult([line for line in result.lines if id(line) not in drop], result.line_model_sha256),
+            [line.bbox for line in new if id(line) in drop])

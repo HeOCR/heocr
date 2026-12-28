@@ -1,0 +1,1 @@
+- **Two numbered lists side by side on a scan are no longer mixed in one number table.** When heocr reads such a page as one number table, it now tells the two columns of item numbers (1, 2, 3 …) and gives each list as a table of its own, the first list first. The page has the flag `ocr_two_lists`.

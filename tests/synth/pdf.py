@@ -114,6 +114,7 @@ class TextLine:
     slant: float = 0.0  # shear of the letters over their baseline (0.25: a browser's italics in a font without them)
     angle: float = 0.0  # degrees the baseline turns counter-clockwise about (x, y)
     reflected: bool = False  # one logical-order run drawn right to left with a negative x scale
+    lean: float = 0.0  # with ``reflected``: the slope of its line, as on a scan that lies a little crooked
     clip: tuple | str | None = None  # the clipping it is drawn in: a rectangle x, y, w, h, or content-stream operators
     single_object: bool = False  # the LTR glyphs share one native text object
     colour: tuple[float, float, float] | None = None  # fill colour, each part 0 to 1; None is black
@@ -222,7 +223,7 @@ def make_pdf(pages: list[PdfPage], *,
             if line.reflected:
                 glyphs = "".join(f"{codes[ch]:02X}" for ch in line.text)
                 mode = 3 if page.invisible else 0
-                content.append(f"BT {mode} Tr /F1 {line.size:g} Tf -1 0 0 1 {line.x:g} {line.y:g} Tm <{glyphs}> Tj ET")
+                content.append(f"BT {mode} Tr /F1 {line.size:g} Tf -1 {line.lean:g} {line.lean:g} 1 {line.x:g} {line.y:g} Tm <{glyphs}> Tj ET")
                 continue
             order = layout(line.text, line.rtl)
             width = sum(_advance(line.text[i], page.mark_slots) for i in order) * line.size / 1000
