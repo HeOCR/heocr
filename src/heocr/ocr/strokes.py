@@ -8,6 +8,29 @@ HIGH = 0.65  # of the letters' height: in real print hyphens stand lower and maq
 _LETTER = 12  # the least height of a letter, in pixels of a picture 48 high
 
 
+def opening_dash(image, box) -> bool:
+    """A long, flat stroke at the right edge of a Hebrew line, away from its top and bottom."""
+    import numpy as np
+
+    from heocr.handwriting_geometry import _find_boxes, _label8
+
+    left, top, right, bottom = box
+    height = bottom - top
+    edge = image.crop((max(left, right - 2 * height), top, right, bottom)).convert("L")
+    edge.thumbnail((256, 128))  # bound the component search even for a box covering much of a page
+    height = edge.height
+    dark, paper = edge.getextrema()
+    if paper - dark < 50:
+        return False
+    ink = np.asarray(edge) < (dark + paper) / 2
+    labels, count = _label8(ink)
+    for y0, y1, x0, x1 in _find_boxes(labels, count):
+        if (edge.width - x1 <= 0.3 * height and 0.35 * height <= x1 - x0 <= 1.5 * height
+                and x1 - x0 >= 4 * (y1 - y0) and 0.25 * height <= (y0 + y1) / 2 <= 0.75 * height):
+            return True
+    return False
+
+
 def stroke_height(ink, x: float) -> float | None:
     """Where the stroke at ``x`` stands between the foot (0) and the top (1) of the letters beside it, in a line's picture 48
     pixels high with ink near 1 and paper near 0. None where no single flat stroke is there, or too little to compare it with."""
