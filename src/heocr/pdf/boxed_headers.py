@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 import re
 from statistics import median
 
-from heocr.pdf.headers_above import CLOSE, _lines, _two_languages, _y
+from heocr.pdf.headers_above import _lines, _two_languages, _y
 from heocr.pdf.numeric_headers import _body, _number, _pieces, _x
 from heocr.pdf.ocrrows import TableRows
 
@@ -184,6 +184,19 @@ def _joined(rows, h):
     return out
 
 
+def _mixed(words, printed, h, lowest) -> bool:
+    """Whether the words of a cell are names of two columns: some stand in a printed box and others beside it, or two parts in
+    one language stand far apart on a line. The latter only right over the figures (``lowest``): a group's name can be spread."""
+    words = [w for w in words if any(c.isalnum() for c in w.text)]
+    for box in printed:
+        if any(box.left < _x(w) < box.right and box.top < _y(w) < box.bottom for w in words) and any(
+            not box.left - NEAR * h <= _x(w) <= box.right + NEAR * h for w in words
+        ):
+            return True
+    parts = [_phrases(line, h) for line in _lines(words, h)] if lowest else []
+    return any(_language(a) * _language(b) > 0 for line in parts for a, b in zip(line, line[1:]))
+
+
 def _phrases(words, h):
     """The words of a title line, cut where they stand far apart."""
     phrases: list[list] = []
@@ -271,7 +284,8 @@ def _recover(table, gray, rtl, others, wider) -> tuple[TableRows, int] | None:
     centres = [median(map(_x, f)) if len(f) >= 3 else (a + b) / 2 for f, a, b in zip(figures, edges, edges[1:])]
 
     boxes = []
-    for box in _boxes(gray, h, median(map(_y, first)), wider):
+    marked = _boxes(gray, h, median(map(_y, first)), wider)
+    for box in marked:
         over = [k for k, x in enumerate(centres) if box.left < x < box.right]
         if over:
             box.first, box.end = over[0], over[-1] + 1
@@ -375,6 +389,17 @@ def _recover(table, gray, rtl, others, wider) -> tuple[TableRows, int] | None:
             if right.bbox[0] - left.bbox[2] <= NEAR * h and not _number(left.text) and not _number(right.text):
                 after.words, after.first, after.left = box.words + after.words, box.first, box.left
                 starts.remove((a, b, box))
+
+    # A column was missed, or its box: with the names of two columns in one cell the header is no better. Codes and names of
+    # rows that the table has in one column are parted later.
+    column = {id(w): k for row in table.rows[:cut] for k, cell in enumerate(row) for piece in cell for w in piece.words}
+    for _, _, box in starts:
+        one = box.end - box.first == 1
+        came_from = {column.get(id(w)) for w in box.words}
+        if one and box.first in naming & {0, n - 1} and len(came_from) == 1 and None not in came_from:
+            continue
+        if _mixed(box.words, marked, h, one or abs(box.bottom - foot) <= NEAR * h):
+            return None
 
     # Rows between the header and the first figures, left outside because only their names are printed.
     low = places[keep][0][1] if keep < len(places) else foot

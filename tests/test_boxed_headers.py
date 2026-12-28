@@ -308,6 +308,65 @@ class BoxedHeadersTest(unittest.TestCase):
             self.assertEqual([text(c) for c in out.rows[1]][:: -1 if rtl else 1], ["Place", "חדש", "ישן", "Rent", "Price"])
             self.assertEqual({sum(out.spans.get((r, k), 1) for k in range(len(row))) for r, row in enumerate(out.rows)}, {5})
 
+    def test_a_name_beside_a_box_is_not_put_into_it(self):
+        for right, left, inside, kept in ((532, None, True, False), (520, None, True, True), (None, 14, True, True), (None, 14, False, False),
+                                          (None, None, True, True)):
+            with self.subTest(right=right, left=left, inside=inside):
+                names = [(85, "Place"), (180, "New"), (280, "Old"), (380, "Rent"), (490 if right != 520 else 485, "Price")]
+                names += [(right, "Tax")] if right else []
+                names += [(left, "No.")] if left else []
+                table, page, others = sheet([HEADER[0], (names, 106)], inside=inside)
+                ImageDraw.Draw(page).line((36, TOP, 36, FOOT), fill=0, width=2)
+                out = recover(table, page, False, others)
+                self.assertEqual(out is not None, kept)
+                if kept:  # numbers and names of the rows that stand in one column of the table are parted later
+                    self.assertEqual(sorted(text(out.rows[0][0]).split()), ["No.", "Place"] if left else ["Place"])
+
+    def test_a_second_box_over_one_column_leaves_the_header_as_it_is(self):
+        for units in (False, True):
+            for name, kept in ((None, True), ("Tax", False)):
+                with self.subTest(units=units, name=name):
+                    names = [(60, "Place"), (180, "New"), (280, "Old"), (360, "Rent"), (470, "Price"), *([(408, name)] if name else [])]
+                    table, page, _ = sheet([HEADER[0], (names, 106)])
+                    ImageDraw.Draw(page).line((388, TOP, 388, FOOT), fill=0, width=2)
+                    for row in table.rows[2:] if units else ():
+                        y = row[3][0].words[0].bbox[1]
+                        row[3][0].words.append(OcrWord("km", [398, y, 414, y + 14], 94))
+                    self.assertEqual(recover(table, page, False) is not None, kept)
+
+    def test_two_names_do_not_meet_where_a_box_or_a_ruling_is_missing(self):
+        box = (486, TOP, 550, FOOT)
+        for words, extra, kept in (([(456, "Price")], None, True), ([(456, "Price"), (510, "Tax")], box, False),
+                                   ([(456, "Price")], box, True), ([(456, "Price"), (526, "Rooms")], None, False),
+                                   ([(456, "Price"), (501, "asked")], None, True), ([(456, "Price"), (526, "מחיר")], None, True)):
+            for rtl in (False, True):
+                with self.subTest(words=words, box=extra, rtl=rtl):
+                    header = [HEADER[0], ([(60, "Place"), (180, "New"), (280, "Old"), (380, "Rent"), *words], 106)]
+                    table, page, _ = sheet(header, rtl=rtl, boxes=False)
+                    draw = ImageDraw.Draw(page)
+                    for ruling in ((4, TOP, 516, TOP), (4, FOOT, 516, FOOT), (130, MIDDLE, 330, MIDDLE), (130, TOP, 130, FOOT),
+                                   (230, MIDDLE, 230, FOOT), (330, TOP, 330, FOOT), (430, TOP, 430, FOOT)):
+                        draw.line(ruling, fill=0, width=2)
+                    if extra:
+                        draw.rectangle(extra, outline=0, width=2)
+                    out = recover(table, page, rtl)
+                    self.assertEqual(out is not None, kept)
+                    if kept:
+                        self.assertEqual(sorted(text(out.rows[0][0 if rtl else -1]).split()), sorted(t for _, t in words))
+
+    def test_two_names_over_two_columns_without_a_ruling_between_them_are_not_one(self):
+        for words, kept in (([(380, "Rent"), (470, "Price")], False), ([(405, "Rent"), (445, "paid")], True)):
+            with self.subTest(words=words):
+                table, page, _ = sheet([HEADER[0], ([(60, "Place"), (180, "New"), (280, "Old"), *words], 106)], boxes=False)
+                for row in table.rows[2:]:
+                    row[0][0].words[0].text = "2,500"
+                draw = ImageDraw.Draw(page)
+                for ruling in ((4, TOP, 516, TOP), (4, FOOT, 516, FOOT), (130, MIDDLE, 330, MIDDLE), (4, TOP, 4, FOOT), (130, TOP, 130, FOOT),
+                               (230, MIDDLE, 230, FOOT), (330, TOP, 330, FOOT), (516, TOP, 516, FOOT)):
+                    draw.line(ruling, fill=0, width=2)
+                out = recover(table, page, False)
+                self.assertEqual([text(c) for c in out.rows[0]] if out else None, ["Place", "Homes sold", "Rent paid"] if kept else None)
+
     def test_boxes_decide_only_where_two_rows_are_missing(self):
         now = lambda: False
         # The header has its two rows by the gaps between its words: the boxes, two rows as well, do not take it apart.
