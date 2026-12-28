@@ -321,6 +321,12 @@ def _recover(table, gray, rtl, others, wider) -> TableRows | None:
     for box in kept:
         kept += [x for x in boxes if x not in kept and abs(x.bottom - box.top) <= NEAR * h and x.first < box.end and box.first < x.end]
     boxes = kept
+    # Bands above them over every column, the rows' names too, hold the table's title: what stands outside the table stays there.
+    inside = {id(w) for row in above for w in row}
+    for box in sorted((box for box in boxes if (box.first, box.end) == (0, n) and box.bottom < foot - NEAR * h), key=lambda box: box.top):
+        ws = [w for w in texts if box.left < _x(w) < box.right and box.top < _y(w) < box.bottom]
+        if ws and not any(id(w) in inside for w in ws) and not any(x.top < box.top for x in boxes if x is not box):
+            boxes.remove(box)
     named = {box.first for box in boxes if box.end - box.first == 1 and abs(box.bottom - foot) <= NEAR * h}
     if len(named & counted) < max(3, COLUMNS * len(counted)):
         return None

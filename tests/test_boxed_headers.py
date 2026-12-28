@@ -385,6 +385,20 @@ class BoxedHeadersTest(unittest.TestCase):
             self.assertEqual([[text(c) for c in row][:: -1 if rtl else 1] for row in out.rows[:2]], [["Place", "", "", "Rent", "Price"], ["New", "Old"]])
             self.assertEqual([[text(c) for c in row] for row in out.rows[2:]], [[text(c) for c in row] for row in table.rows[1:]])
 
+    def test_the_title_in_bands_above_the_names_stays_outside(self):
+        title = [([(200, "Rents"), (260, "by"), (310, "place")], 14), ([(260, "Printed"), (330, "today")], 46)]
+        for rtl in (False, True):
+            for bands in (((4, 5, 516, 38), (4, 38, 516, TOP)), ((4, 38, 516, TOP),)):
+                with self.subTest(rtl=rtl, bands=len(bands)):
+                    table, page, others = sheet([*title[-len(bands):], *HEADER], inside=False, rtl=rtl)
+                    draw = ImageDraw.Draw(page)
+                    for band in bands:
+                        draw.rectangle(band, outline=0, width=2)
+                    draw.line((4, TOP, 4, FOOT), fill=0, width=2)
+                    out = recover(table, page, rtl, others)
+                    self.check(out, rtl)
+                    self.assertEqual([l.text for l in others if not any(l is x for x in out.lines)], [x.text for x in others[: len(bands)]])
+
     def test_without_boxes_nothing_changes(self):
         table, page, _ = sheet(HEADER, boxes=False)
         self.assertIsNone(recover(table, page, False))
