@@ -44,6 +44,12 @@ PAIRED, OFF, FEW_FULL = 0.65, 0.2, 0.3  # of one column's rows with a row of the
 # and the share of lines of running text under which such rows are a list's entries, or a poem's halves, and not two columns
 MORE, ASIDE, BAND, HALF = 0.05, 0.025, 0.014, 0.5  # more columns above or below the two: a gap at least this tall, of the page's height,
 # at most this far to the side, of its width, and beside it text that fills this share of the bands, of about a line's height each
+TABLE, SHORT = 5, 0.75  # rows of a table over both columns with one short piece at each side, at least; and their share of its rows
+LEVEL, ALIGNED, EDGE = 0.5, 0.8, 0.02  # the share of the lower one's height that the two sides of a row have in common; the share of the
+# short rows that begin at one edge at either side, and how near to it, of a column's width: headings and signatures side by side stand
+# in the middle of their columns
+SET_OFF, WRAPPED = 0.5, 1 / 8  # line heights: the white over a table and under it is so much more than that between its rows; and the share of
+# its lines that may stand alone, the second line of a long entry
 TEXT_LINES = 3  # of running text: a column with fewer may be one table from top to bottom
 CLOSE_ROWS, WHITER = 2, 1.25  # a tilt with so many rows fewer is the level one all the same where it leaves this much more white
 TILTS = (0, 8, -8, 16, -16, 24, -24, 32, -32, 40, -40)  # pixels sideways over the page's height, for a sheet not laid straight
@@ -103,8 +109,16 @@ def find(image) -> Columns | None:
     (x, top, bottom, start, end), tilt, level = best
     level = whole = level[:, start:end]
     level = _level(level)
-    top, bottom = _own_rows(level, round(x) - start, top, bottom)
     middle = round(x) - start
+    if _ruled_across(level, top, bottom, 0, middle, middle, level.shape[1]):
+        return None  # on a sheet not laid straight a table's ruling is seen only now
+    top, bottom = _own_rows(level, middle, top, bottom)
+    if (table := _table_over_both(level[top:bottom], middle)) is not None:
+        printed = np.flatnonzero(level[top:bottom].any(1))
+        before, after = table[0] - printed[0], printed[-1] + 1 - table[1]
+        top, bottom = (top, top + table[0]) if before >= after else (top + table[1], bottom)
+        if min(before, after) >= MORE * height or not _still_columns(level[top:bottom], middle, height):
+            return None  # it stands between columns, or little is left of them: the page is read whole
     text = tuple(_text(side, left, TALLEST_LINE * height) for side, left in ((level[top:bottom, :middle], True), (level[top:bottom, middle:], False)))
     if _side_by_side(level[top:bottom], middle, text) or _more_columns(whole[:top][::-1], middle, *ink.shape) or _more_columns(whole[bottom:], middle, *ink.shape):
         return None
@@ -232,6 +246,67 @@ def _text(side, left: bool, tallest: float) -> int:
     if edge is not None:
         start, end = (edge, end) if left else (start, edge)
     return _full_lines(side[:, start:end], tallest)[0]
+
+
+def _table_over_both(ink, middle: int) -> tuple[int, int] | None:
+    """Where a table stands whose own gap the columns' gap runs on into, such as a list of names with a post beside each: many rows with one
+    short piece at each side. Read as two columns, all the names would come before all the posts."""
+    sides = []
+    for side, left in ((ink[:, :middle], True), (ink[:, middle:], False)):
+        edge = _outer_edge(side, 0, side.shape[1], left)
+        start, end = (0 if edge is None else edge, middle) if left else (0, side.shape[1] if edge is None else edge)
+        width, rows = max(end - start, 1), []
+        for a, b in _runs(side.any(1), 4):
+            printed = _runs(side[a:b].any(0))
+            hole = max((right[0] - left[1] for left, right in zip(printed, printed[1:])), default=0)
+            low, high = printed[0][0], printed[-1][1]
+            rows.append((a, b, low / width, high / width, hole <= SPACE * width and high - low < FILLED * width))
+        sides.append(rows)
+    if min(map(len, sides)) < TABLE:
+        return None
+    line = float(np.median([row[1] - row[0] for rows in sides for row in rows]))
+    one, other = sides
+    rows, i, j = [], 0, 0  # top and bottom of what stands level at both sides, and the two where each is one short piece; or of a line alone
+    while i < len(one) or j < len(other):
+        a, b = one[i] if i < len(one) else None, other[j] if j < len(other) else None
+        if a and b and min(a[1], b[1]) - max(a[0], b[0]) >= LEVEL * min(a[1] - a[0], b[1] - b[0]):
+            short = a[4] and b[4] and max(a[1] - a[0], b[1] - b[0]) <= ONE_ROW * line
+            rows.append((min(a[0], b[0]), max(a[1], b[1]), (a, b) if short else None, True))
+            i, j = i + 1, j + 1
+        elif b is None or a and a[0] < b[0]:
+            rows.append((a[0], a[1], None, False))
+            i += 1
+        else:
+            rows.append((b[0], b[1], None, False))
+            j += 1
+    whites = [low[0] - high[1] for high, low in zip(rows, rows[1:])]
+    found = None
+    for start in range(len(rows)):
+        if start and whites[start - 1] < LOOSE * line:
+            continue
+        # From white across both columns down to the next that is wider than the white between the rows so far.
+        for end in range(start + TABLE, len(rows) + 1):
+            block, inside = rows[start:end], whites[start:end - 1]
+            least = max(LOOSE * line, float(np.median(inside)) + SET_OFF * line)
+            if max(inside) >= least:
+                break
+            if start and whites[start - 1] < least or end < len(rows) and whites[end - 1] < least:
+                continue
+            if not block[0][3] or sum(not row[3] for row in block) > WRAPPED * len(block):
+                continue  # the lines of one column go on past the other's: no table
+            short = [row[2] for row in block if row[2]]
+            if len(short) >= max(TABLE, SHORT * len(block)) and all(
+                    max(np.mean(np.abs(ends - np.median(ends)) <= EDGE) for ends in np.array([row[side][2:4] for row in short], float).T) >= ALIGNED
+                    for side in (0, 1)) and (found is None or len(block) > found[2]):
+                found = block[0][0], block[-1][1], len(block)
+    return found and found[:2]
+
+
+def _still_columns(ink, middle: int, height: int) -> bool:
+    """Whether what a table beside them leaves of the two columns is columns of text by itself."""
+    sides = ink[:, :middle], ink[:, middle:]
+    return (len(ink) >= TALLEST_LOST * height and min(len(_runs(side.any(1), 3)) for side in sides) >= ROWS
+            and sum(_text(side, left, TALLEST_LINE * height) for side, left in zip(sides, (True, False))) >= FULL_LINES)
 
 
 def _side_by_side(ink, middle: int, text: tuple[int, int]) -> bool:

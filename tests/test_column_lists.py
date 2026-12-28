@@ -2,10 +2,10 @@
 
 import unittest
 
-from heocr.contract import Block, Line
+from heocr.contract import Block, Cell, Line
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from heocr.pdf import page_foot
-from heocr.pdf.column_lists import _shares, cells_from_text, lists_in_columns, numbered_items, put_list
+from heocr.pdf.column_lists import _shares, cells_from_text, lists_in_columns, numbered_items, numbered_list, put_list
 from heocr.pdf.ocrrows import Piece, TableRows
 
 WIDTH = 1000
@@ -41,6 +41,17 @@ def plans(right=RIGHT, top=400, pairs=PLANS, second=110):
 
 
 class NumberedItemsTests(unittest.TestCase):
+    def test_a_column_of_numbered_items(self):
+        def column(*texts, cells=None):
+            blocks = [Block("text", "\n".join(texts), lines=[Line(text, [0, 0, 9, 9]) for text in texts])]
+            return blocks + ([Block("table", cells=[[Cell(text) for text in row] for row in cells])] if cells else [])
+
+        self.assertTrue(numbered_list(column("1. פריט", "2. 3.5.2019", ".3 פריט", "שורה נוספת", "4 פריט")))
+        self.assertTrue(numbered_list(column("פריט", cells=[["1.", "פריט"], ["2.", "פריט"], ["3.", "פריט"]])))
+        self.assertFalse(numbered_list(column("3.5.2019", "120 פריטים", "פריט", "1. פריט")))
+        self.assertFalse(numbered_list(column("1. פריט", "2. פריט")))
+        self.assertFalse(numbered_list([]))
+
     def test_items_counted_one_by_one(self):
         def table(*rows):
             line = row(100, *((900 - 200 * k, text) for k, text in enumerate(filter(None, sum(rows, ())))))

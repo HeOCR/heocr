@@ -110,6 +110,52 @@ class FindTest(unittest.TestCase):
                         fill(draw, y)
                     self.assertIsNotNone(page_columns.find(image))
 
+    def test_a_table_over_both_columns_stays_whole(self):
+        """Names at one side and a post beside each at the other, with the white of the columns between them."""
+        def page(text, table, last=0, right=lambda y: 0):
+            image = Image.new("L", SIZE, 235)
+            draw = ImageDraw.Draw(image)
+            for y in text:
+                for x0, x1 in (LEFT, RIGHT):
+                    words(draw, x1 - 220 if y == last else x0, x1, y)
+            for k, y in enumerate(table):
+                words(draw, 300 - 30 * (k % 3), 470, y)
+                words(draw, 760 - 25 * (k % 4), 930 - right(k), y)
+            return image
+
+        under, over = page(range(100, 800, 25), range(850, 1200, 35), last=775), page(range(650, 1300, 25), range(150, 600, 35))
+        columns = page_columns.find(under)
+        self.assertTrue(785 / 1400 <= columns.bottom <= 852 / 1400, columns)
+        columns = page_columns.find(over)
+        self.assertTrue(575 / 1400 <= columns.top <= 652 / 1400, columns)
+        between = page(range(100, 500, 25), range(550, 850, 35))
+        draw = ImageDraw.Draw(between)
+        for y in range(900, 1300, 25):
+            words(draw, *LEFT, y)
+            words(draw, *RIGHT, y)
+        self.assertIsNone(page_columns.find(between))
+        for name, image in {"few rows": page(range(100, 1000, 25), range(1050, 1180, 35)),
+                            "headings, each in the middle of its column": page(range(100, 800, 25), range(850, 1200, 35), right=lambda k: 40 * (k % 4))}.items():
+            with self.subTest(name), patch.object(page_columns, "_own_rows", side_effect=lambda ink, middle, top, bottom: (top, bottom)):
+                self.assertGreater(page_columns.find(image).bottom, 1150 / 1400)
+        beside = page(range(100, 800, 25), range(850, 1200, 35))
+        words(ImageDraw.Draw(beside), 300, 470, 1216)  # the list in one column goes on
+        words(ImageDraw.Draw(beside), 700, 930, 1200)
+        with patch.object(page_columns, "_own_rows", side_effect=lambda ink, middle, top, bottom: (top, bottom)):
+            self.assertGreater(page_columns.find(beside).bottom, 1200 / 1400)
+
+    def test_a_ruling_on_a_slanted_sheet_closes_a_table(self):
+        """The old wording beside the new, in lines as full as a text's: only the rulings over and under it say that it is a table."""
+        image = sheet(rows=range(200, 1000, 25), head=False)
+        draw = ImageDraw.Draw(image)
+        for y in (170, 1017):
+            draw.rectangle((60, y, 940, y + 1), fill=40)
+        for y in (130, 1057):
+            words(draw, 60, 940, y)
+        for degrees in (0, 0.5, -0.5, 0.8, -0.8):
+            with self.subTest(degrees):
+                self.assertIsNone(page_columns.find(image.rotate(degrees, resample=Image.Resampling.BICUBIC, fillcolor=235)))
+
     def test_a_sheet_not_laid_straight(self):
         for degrees in (-1.7, 1.7):
             columns = page_columns.find(sheet().rotate(degrees, resample=Image.Resampling.BICUBIC, fillcolor=235))
@@ -296,6 +342,18 @@ class ReadTest(unittest.TestCase):
         self.assertIn("ocr_columns_apart", doc.pages[0].flags)
         self.assertIn("ocr_lists_in_columns", doc.pages[0].flags)
         self.assertEqual([len(block.cells) for block in doc.blocks if block.kind == "table"], [len(listed)])
+
+    def test_two_numbered_lists_leave_the_page_whole(self):
+        image = sheet(head=False)
+        with patch("heocr.pdf.page_columns.find", return_value=None):
+            whole = self.read(image)
+        for lists, apart in (([True, True], False), ([True, False], True), ([False, True], True)):
+            with self.subTest(lists), patch.object(reader, "numbered_list", side_effect=lists):
+                doc = self.read(image)
+                self.assertEqual("ocr_columns_apart" in doc.pages[0].flags, apart)
+                self.assertEqual([block.text for block in doc.blocks] == [block.text for block in whole.blocks], not apart)
+                self.assertEqual(doc.pages[0].flags == whole.pages[0].flags, not apart)
+                self.assertEqual(doc._ocr_engines.keys() == whole._ocr_engines.keys(), True)
 
     def test_a_column_of_text_is_no_sheet_of_numbers(self):
         """A list of figures in it must not take in the text around it. A column that is one table is read as a sheet."""

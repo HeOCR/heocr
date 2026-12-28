@@ -46,6 +46,8 @@ ALIGNED = 0.6  # of a row's gaps have one of the row before over them: cells, no
 WHOLE = 0.8  # the parts of a line that was cut in two hold at least this share of its letters and digits
 JOINS = "/,-"  # a number goes on after these: no cell ends there
 _LETTER = re.compile(r"[^\w]*(?:[א-ת]{1,2}|[a-z])[^\w]*|[^\w]+")
+_ITEM_START = re.compile(r"\W?\d{1,2}\W?(?:\s|$)")
+NUMBERED = 0.4  # of a column's lines start with an item's number, at least: it is a numbered list
 _NUMBER = re.compile(r"[^\w]*(\d{1,3})[^\w]*")
 _DOTTED = re.compile(r"[(\[]?\w{1,2}[.)\]]+|[.)\]]+\w{1,2}[(\[]?")
 _LEADERS = re.compile(r"[.…·]{4,}")
@@ -266,6 +268,13 @@ def _marks(cells, height: float) -> bool:
                  for text, number in zip(texts, numbers))
     widths = [max(word.bbox[2] for word in cell) - min(word.bbox[0] for word in cell) for cell in cells]
     return marked >= MARKED * len(texts) or median(widths) <= MARK_WIDTH * height
+
+
+def numbered_list(blocks) -> bool:
+    """Whether a column that was read by itself is a list of numbered items: many of its lines, or rows, start with a number."""
+    lines = [line.text for block in blocks for line in block.lines or ()]
+    lines += ["".join(cell.text for cell in row[:1]) for block in blocks if block.kind == "table" for row in block.cells or ()]
+    return len(lines) >= MIN_ROWS and sum(_ITEM_START.match(text) is not None for text in lines) >= NUMBERED * len(lines)
 
 
 def numbered_items(table: TableRows) -> bool:

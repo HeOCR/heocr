@@ -58,7 +58,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
 )
 from heocr.pdf import numberflags, ocrfound, ocrmerged, ocrretryfigures, ocrspots, regiontext
 from heocr.pdf.across_columns import tables_without_columns
-from heocr.pdf.column_lists import cells_from_text, lists_in_columns, numbered_items, put_list
+from heocr.pdf.column_lists import cells_from_text, lists_in_columns, numbered_items, numbered_list, put_list
 from heocr.pdf.pdfium_lock import PDFIUM
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, damaged_words, object_stats, stream_signals, text_signals
 from heocr.pdf.clip import hidden
@@ -3977,16 +3977,19 @@ def _ocr_columns_apart(doc: Document, index: int, page, width, height, page_clas
     others = {name: page_columns.apart(other, columns, doc._rtl) for name in ("form_image", "colour_image")
               if (other := options.get(name)) is not None and other.size == image.size and turn is None}
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
-    counted = doc._route["pages"] if doc._route else None
+    counted, route, reviewed = doc._route["pages"] if doc._route else None, copy.deepcopy(doc._route), set(doc._ocr_engines)
+    lists = []
     text_lines = columns.text[::-1] if doc._rtl else columns.text
     try:
         for side, part in enumerate(page_columns.apart(upright, columns, doc._rtl)):
             doc._reading_columns = "text" if text_lines[side] >= page_columns.TEXT_LINES else "list"
+            start = len(doc.blocks)
             given = {**options, **{name: None for name in ("form_image", "colour_image") if name in options},
                      **{name: parts[side] for name, parts in others.items()}}
             _ocr_page_as_found(doc, index, page, width, height, page_class, dict(signals), text, list(flags),
                                (part if turn is None else image, scale), turn=None if turn is None else (turn[0], part, None),
                                select_line_reader=select_line_reader, **given)
+            lists.append(numbered_list(doc.blocks[start:]))
     finally:
         doc._reading_columns = False
     doc._sheet_turn = 0  # lines of text stand upright on it, whatever the numbers of one column say
@@ -4005,8 +4008,12 @@ def _ocr_columns_apart(doc: Document, index: int, page, width, height, page_clas
             return True
         del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
         return False
-    if len(records) != 2 or any(record.route != "ocr" or "ocr_found_no_text" in record.flags for record in records):
+    if all(lists) or len(records) != 2 or any(record.route != "ocr" or "ocr_found_no_text" in record.flags for record in records):
+        # Two numbered lists beside each other are read as two tables from the whole page.
         del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
+        doc._route = route
+        for key in [key for key in doc._ocr_engines if key not in reviewed and isinstance(key, tuple) and key[-1:] == (index,)]:
+            del doc._ocr_engines[key]
         return False
     doc.pages[first_page:] = [_one_record(*records)]
     doc.pages[-1].flags.append("ocr_columns_apart")
