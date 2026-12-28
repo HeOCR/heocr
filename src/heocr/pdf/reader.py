@@ -5571,6 +5571,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                         continue
                     if not has_prose_column(candidate.lines, trial.width):
                         continue
+                    # A newly bridged scan with hidden text can lose the first letter but keep its points.
+                    # In that case let the original image supply the reading as before.
+                    if (signals.get("invisible_share", 0.0) >= INVISIBLE_SHARE
+                            and any(re.match(r"\s*[\u05b0-\u05bc\u05c1\u05c2\u05c7]+[א-ת]", line.text) for line in candidate.lines)):
+                        continue
                     if angle:
                         image = page_image = trial
                         deskew = angle
