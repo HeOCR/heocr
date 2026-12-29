@@ -6790,6 +6790,25 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                             empty -= 1
                         text = _with_marks(result, half_text)
                         second = half
+                if readings and "." not in text:
+                    from heocr.ocr import decimal_retry
+
+                    # Agreement at two resolutions of the same model can
+                    # erase a faint point. Keep the existing reading only
+                    # if its point is visible between the same digits.
+                    position = decimal_retry.dropped(first["text"], text)
+                    if position and decimal_retry.visible(crop, *position):
+                        text = first["text"]
+                        for flag in ("number_read_by_number_model", "number_read_at_half_resolution"):
+                            if flag in cell_flags:
+                                cell_flags.remove(flag)
+                                checks["read_by_number_model"] -= 1
+                        cell_flags.append("table_cell_decimal_checked")
+                    elif position or (not first["text"].strip() and decimal_retry.empty_retry(crop, text)):
+                        cell_flags.append("table_cell_decimal_unconfirmed")
+                        doc.unread.append(Unread(scope="block", reason="table_cell_decimal_unconfirmed", page=index,
+                                                 bbox=cell_bbox.copy(),
+                                                 detail=f"row {len(rows)}, column {len(out_row)}: check the decimal point against the scan"))
                 # A third reading that agrees with the cell's text confirms it.
                 confirmed = half is not None and half["text"] == text.strip()
                 if checked and second is not None and not confirmed:

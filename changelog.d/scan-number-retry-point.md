@@ -1,0 +1,1 @@
+- **Check decimal points on scanned table retries.** Keep a decimal reading when the point is visible between the same digits. Flag unresolved disagreements and possible missed points in amounts recovered from empty cells.

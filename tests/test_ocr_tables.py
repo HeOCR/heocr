@@ -834,6 +834,35 @@ class OcrTableTest(unittest.TestCase):
         self.assertEqual([reading["text"] for reading in doubted.readings][:2], ["1", "4"])
         self.assertEqual(cell("4", line="ו").text, "4")  # with no figure of its own, it is still helped
 
+    def test_number_retries_cannot_silently_remove_a_decimal_point(self) -> None:
+        # The fake reader keys off solid grey patches. There is no visible point to confirm.
+        for confidence in ("40.0", "98.0"):
+            doc, cell = self.half_case("4.56%", "456%", "456%", eng_conf=confidence)
+            self.assertEqual(cell.text, "456%")
+            self.assertIn("table_cell_decimal_unconfirmed", cell.flags)
+            self.assertTrue(any(u.reason == "table_cell_decimal_unconfirmed" and u.bbox == cell.bbox for u in doc.unread))
+            self.assertEqual(cell.readings[0]["text"], "4.56%")
+            self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_number_retries_keep_a_visible_decimal_point(self) -> None:
+        with mock.patch("heocr.ocr.decimal_retry.visible", return_value=True):
+            for confidence in ("40.0", "98.0"):
+                doc, cell = self.half_case("4.56%", "456%", "456%", eng_conf=confidence)
+                self.assertEqual(cell.text, "4.56%")
+                self.assertIn("table_cell_decimal_checked", cell.flags)
+                self.assertNotIn("number_read_at_half_resolution", cell.flags)
+                self.assertNotIn("number_read_by_number_model", cell.flags)
+                self.assertFalse(any(u.reason == "table_cell_decimal_unconfirmed" for u in doc.unread))
+                self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_empty_first_reading_cannot_supply_a_decimal_point(self) -> None:
+        with mock.patch("heocr.ocr.decimal_retry.visible", return_value=True):
+            doc, cell = self.half_case("", None, "456", half_conf="98.0")
+        self.assertEqual(cell.text, "456")
+        self.assertIn("table_cell_decimal_unconfirmed", cell.flags)
+        self.assertTrue(any(u.reason == "table_cell_decimal_unconfirmed" and u.bbox == cell.bbox for u in doc.unread))
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
     def test_an_unsupported_half_resolution_reading_is_not_taken(self) -> None:
         doc, cell = self.half_case("92", "32", "52", half_conf="60.0")
         self.assertNotEqual(cell.text, "52")
