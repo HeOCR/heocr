@@ -21,7 +21,10 @@ ROW_SPAN = 0.5  # share of the common width that loose cells must span
 
 def _short_boxes(blocks):
     # A line model may empty the text. Tesseract still found and boxed its words.
-    return [line.bbox for block in blocks if block.kind != "table" for line in block.lines or ()
+    # Turning a deskewed table back can put a caption inside its rectangular envelope.
+    # The printed edge already established that these lines are not loose cells.
+    return [line.bbox for block in blocks if block.kind != "table" and "outside_table_rule" not in getattr(block, "flags", ())
+            for line in block.lines or ()
             if line.bbox and 0 < len(line.text.split() or line._words) <= SHORT_WORDS]
 
 
