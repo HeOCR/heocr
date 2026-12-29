@@ -6219,11 +6219,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                                          bbox=[v / scale for v in row.bbox], detail="a number in boxes: the readings do not agree"))
             elif not row.check:  # read, and the same three times: a place to check, not missing text
                 _flag_blocks_at(doc, first, [v / scale for v in row.bbox], "digit_boxes_check_digit")
-    if steps and image is ticks_on and not (rectified or page_failed or gated or learned_grids or time_up(doc)):
+    if steps and image is ticks_on and not (rectified or page_failed or gated or learned_grids):
         # Turning a box before layout can move text and even change a table elsewhere on the page.
         plain = reading_image.convert("L")
         turned, boxes = darkboxes.turn(plain, scale, paper_level(plain))
-        if boxes:
+        if boxes and not time_up(doc):
             signals["ocr_dark_boxes"] = len(boxes)
             recovered, delta, ticks, missed = darkboxes.recover(
                 doc.blocks, first, index, turned, boxes, scale, ticks, lambda: number_engine_for(doc) or engine,
