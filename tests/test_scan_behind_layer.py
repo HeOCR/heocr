@@ -12,6 +12,7 @@ import pypdfium2 as pdfium
 from PIL import Image, ImageDraw
 
 import heocr
+from heocr.contract import Block, Page
 from heocr.pdf import reader
 from tests.synth.pdf import PdfPage, TextLine, make_pdf
 from tests.test_ocr import FAKE
@@ -149,7 +150,7 @@ class SamePictureTest(unittest.TestCase):
         self.assertEqual(bare.pages[0].page_class, "T5")
         self.assertIn("שלום עולם", bare.text)
         doc, read_as = self.read(scan(garbage()))
-        self.assertEqual((read_as, doc.pages[0].page_class), (["T5"], "T4"))
+        self.assertEqual((read_as[0], doc.pages[0].page_class), ("T5", "T4"))
         self.assertEqual(doc.to_dict()["blocks"], bare.to_dict()["blocks"])
         self.assertEqual(set(doc.pages[0].flags) - set(bare.pages[0].flags), {"foreign_ocr_layer", "text_layer_ignored"})
         self.assertEqual(heocr.validate(doc.to_dict()), [])
@@ -163,18 +164,42 @@ class SamePictureTest(unittest.TestCase):
             heocr.extract(scan(HEBREW, invisible=False), tesseract=FAKE)  # text that shows is read as text
         self.assertEqual(preview.call_count, 0)
 
-    def test_a_scan_kept_as_several_pictures_is_not_read_as_a_photo(self):
-        """Pieces are for print in a picture on the page. A scan short for its ink stays as the ordinary reading has it."""
+    def test_a_sheet_with_a_layer_is_not_given_to_the_handwriting_routes(self):
+        """They return the written lines alone: the print of a sheet filled in by hand would be lost."""
+        for words, asked in ((garbage(), False), ((), True)):
+            with self.subTest(words=words[:2]), mock.patch("heocr.handwriting_page.gate", return_value=False) as gate:
+                heocr.extract(scan(words), tesseract=FAKE)
+                self.assertIs(gate.called, asked)
+
+    def test_a_scan_in_several_pictures_left_unread_is_tried_in_pieces(self):
+        """With a layer or without one: a page short for its ink gets the second reading."""
         two = [(0, 0, 595, 842, paper()), (0, 0, 595, 842, paper())]
-        for words, tries in ((garbage(), 0), ((), 1)):
+        for words in (garbage(), ()):
             with self.subTest(words=words[:2]), mock.patch.object(reader, "_ocr_photo_pieces", return_value=(None, None)) as pieces:
                 doc = heocr.extract(make_pdf([PdfPage(lines=rows(list(words)), rasters=two, invisible=True)]), tesseract=FAKE)
                 self.assertIn("ocr_short_for_ink", doc.pages[0].flags)
-                self.assertEqual(pieces.call_count, tries)
+                self.assertTrue(pieces.called)
+
+    def test_a_page_left_with_little_text_is_read_the_other_way_too(self):
+        """Its other reading replaces it only with clearly more sure letters."""
+        def reading(texts):
+            def read(doc, index, page, width, height, page_class, signals, text, flags, *rest, **options):
+                words = texts[page_class]
+                doc.blocks.append(Block(kind="text", text=words, page=index, bbox=[0, 0, 9, 9], source="ocr",
+                                        ocr={"mean_confidence": 90.0}))
+                doc.pages.append(Page(index, width, height, page_class, "ocr", signals, {},
+                                      list(flags) + (["ocr_short_for_ink"] if page_class == "T5" else [])))
+            return read
+
+        few, many = "שלום", " ".join(HEBREW)
+        for texts, wins in (({"T5": few, "T4": many}, many), ({"T5": many, "T4": few}, many), ({"T5": many, "T4": many + " עוד"}, many)):
+            with self.subTest(wins=texts), mock.patch.object(reader, "_ocr_page", side_effect=reading(texts)):
+                doc = heocr.extract(scan(garbage()), tesseract=FAKE)
+                self.assertEqual(([b.text for b in doc.blocks], len(doc.pages), doc.pages[0].page_class), ([wins], 1, "T4"))
 
     def test_ocr_asked_for_reads_the_scan_not_its_layer(self):
         doc, read_as = self.read(scan(ENGLISH), force_ocr=True)
-        self.assertEqual((read_as, doc.pages[0].page_class), (["T5"], "T4"))
+        self.assertEqual((read_as[0], doc.pages[0].page_class), ("T5", "T4"))
 
     def test_text_that_shows_is_no_layer_behind_a_scan(self):
         doc, read_as = self.read(scan(ENGLISH, invisible=False), force_ocr=True)

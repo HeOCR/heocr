@@ -3661,8 +3661,25 @@ def _ocr_over_layer(doc: Document, index: int, page, width, height, page_class, 
     """Read a page by OCR whose own text is not used. A scan is the same picture whatever hidden text lies behind it: it is read
     as one with none (T5), and its record keeps the page's own class."""
     scan = signals["invisible_share"] >= INVISIBLE_SHARE and signals["image_coverage"] >= PAGE_IMAGE
-    first = len(doc.pages)
+    lists = doc.blocks, doc.unread, doc.pages, doc.form_fields
+    starts = [len(items) for items in lists]
+    first = starts[2]
+    before = copy.deepcopy(signals) if scan else None
     _ocr_page(doc, index, page, width, height, "T5" if scan else page_class, signals, text, flags)
+    if (scan and page_class != "T5" and len(doc.pages) == first + 1 and not time_up(doc)
+            and (_left_unread(doc.pages[-1]) or _mostly_unread(doc.pages[-1], doc.unread[starts[1]:]))):
+        # The page is left with little text. Read it the way any other page with a text layer is read, and take that reading when
+        # it has clearly more sure letters.
+        kept = [items[start:] for items, start in zip(lists, starts)]
+        for items, start in zip(lists, starts):
+            del items[start:]
+        _ocr_page(doc, index, page, width, height, page_class, before, text, list(flags))
+        if (len(doc.pages) != first + 1 or doc.pages[-1].route != "ocr" or _sure_letters(doc.blocks[starts[0]:])
+                < max(PLAIN_REREAD_MIN, PLAIN_REREAD_TIMES * _sure_letters(kept[0]))):
+            for items, start, reading in zip(lists, starts, kept):
+                items[start:] = reading
+        else:
+            doc.pages[-1].flags.append("ocr_read_as_text_page")
     ignored = {"T4": "text_layer_ignored", "T3": "text_layer_ignored_broken_mapping"}.get(page_class) if scan else None
     for record in doc.pages[first:]:
         record.page_class = page_class
@@ -3793,10 +3810,12 @@ def _ocr_page_routed(doc: Document, index: int, page, width, height, page_class,
     # A scanner can add a bad invisible text layer. These scans have already
     # been sent for OCR, but are not image-only T5 pages. Limit the extra
     # trial to notebooks. Never reconsider a usable native text layer.
-    scan_layer = (notebook is not None and page_class != "T5"
+    # The page-level routes give the written lines alone, and would drop the printed ones of a sheet filled in by hand.
+    picture_alone = page_class == "T5" and signals.get("invisible_share", 0.0) < INVISIBLE_SHARE
+    scan_layer = (notebook is not None and not picture_alone
                   and (page_class == "T4" or signals.get("image_coverage", 0) >= PAGE_IMAGE))
-    automatic = page_class == "T5" and doc._hw_page_auto is not None
-    manuscript = doc._hw_manuscript if page_class == "T5" else None
+    automatic = picture_alone and doc._hw_page_auto is not None
+    manuscript = doc._hw_manuscript if picture_alone else None
     trial = notebook is not None and (scan_layer or page_class == "T5")
     register = doc._form_catalog is not None and (page_class == "T5" or scan_layer)
     if not (automatic or trial or register or manuscript is not None or diagnostics is not None):
@@ -3826,9 +3845,10 @@ def _ocr_page_routed(doc: Document, index: int, page, width, height, page_class,
     # A wide space in the writing can make notebook rules look like table
     # rows. Check before a table reading vetoes all handwriting hypotheses.
     if trial and (judged or not automatic) and "form_registration" not in signals:
-        record = Page(index, width, height, page_class, "ocr", dict(signals),
+        layer_class = "T4" if page_class == "T5" and not picture_alone else page_class
+        record = Page(index, width, height, layer_class, "ocr", dict(signals),
                       {"chars_total": text.chars_total}, list(flags))
-        if page_class == "T4":
+        if layer_class == "T4":
             record.flags.append("text_layer_ignored")
         elif page_class == "T3":
             record.flags.append("text_layer_ignored_broken_mapping")
@@ -4233,13 +4253,14 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
     if (len(doc.pages) != first_page + 1 or doc.pages[-1].route != "ocr" or not _reads_photos(doc)
             or any(key in doc.pages[-1].signals for key in BOX_SIGNALS)):  # the other reading would lose them
         return
-    if signals.get("invisible_share", 0.0) >= INVISIBLE_SHARE:
-        return  # a scan with hidden text is no phone photo: there the pieces lost points and mixed columns
+    # A scan with hidden text is no phone photo: where it was read, the pieces lost points and mixed columns. They stay the
+    # way out for one that was not.
+    hidden_scan = page_class == "T5" and signals.get("invisible_share", 0.0) >= INVISIBLE_SHARE
     # Short lists that stand beside each other in two columns of text look like a table read column by column. Where the page
     # was just found to have such columns, they are no reason to read it another way.
     in_columns = "ocr_columns_no_table" in doc.pages[-1].flags
-    misread = (_misread_tables(doc.blocks[first_block:], doc.unread[first_unread:])
-               or not in_columns and columns_apart(doc.blocks[first_block:]))
+    misread = not hidden_scan and (_misread_tables(doc.blocks[first_block:], doc.unread[first_unread:])
+                                   or not in_columns and columns_apart(doc.blocks[first_block:]))
     whole_page = signals.get("images") == 1 and signals.get("image_coverage", 0.0) >= PAGE_IMAGE  # _photo_in_pdf has judged it
     unread = page is not None and not whole_page and _left_unread(doc.pages[-1]) and "few_text_marks" not in signals
     if not (misread or unread) or time_up(doc):

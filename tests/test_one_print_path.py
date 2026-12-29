@@ -172,6 +172,9 @@ class KeptPointsTest(unittest.TestCase):
         self.assertTrue(crnn._lost_in_scan("מדוע? עוד", "מדוע. עוד"))
         self.assertTrue(crnn._lost_in_scan("דַּי !", "די."))
         self.assertFalse(crnn._lost_in_scan('״משל״! סוף', '״משל״ סוף'))
+        self.assertTrue(crnn._lost_in_scan('האם ראית "מגדל"?.', 'האם ראית "מגדל".'))
+        self.assertTrue(crnn._lost_in_scan("לאן הלכ ילד?", "לאן הלכת ילד."))
+        self.assertFalse(crnn._lost_in_scan("לפני שכ? הילדים באו", "לפני שכל הילדים באו"))  # the mark stood for a letter
         self.assertFalse(crnn._lost_in_scan("!) הערה", ") הערה"))
         self.assertFalse(crnn._lost_in_scan("!) די!", ") די!"))
         self.assertFalse(crnn._lost_in_scan("!", ""))

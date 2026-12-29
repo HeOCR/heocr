@@ -1404,7 +1404,7 @@ def signed_figures(reader, crops, texts, **options) -> dict[int, LineReading]:
 
 _SPEECH_EDGE = r"""[\s"'״׳“”„«»()\[\]]*"""
 _SPEECH = re.compile(rf"^{_SPEECH_EDGE}[-–—]{_SPEECH_EDGE}(?=[א-ת])")
-_WORD_STOP = re.compile(r"[א-ת]\s*([!?])")
+_WORD_STOP = re.compile(r"""([א-ת]+)(?:\s*|["'״׳”’»]+(?=[!?][\s.]*$))([!?])""")
 _PAUSE_RUN = re.compile(r"[.…]+")
 
 
@@ -1418,11 +1418,14 @@ def _lost_in_scan(first: str, second: str) -> bool:
         return True
     if _SPEECH.match(first) and not _SPEECH.match(second):
         return True
-    # A stop after a word can turn into a period. Ignore isolated marks and
-    # marks after quotes (often note numbers), and allow a recovered letter.
+    # A stop after a word can turn into a period. Ignore isolated marks, and marks after a quote inside the line (often note
+    # numbers). A mark that stood for a letter ("העיכו?" for "העיכול") may go: then the word before it isn't in the second reading.
     if "!" in first or "?" in first:
-        stops = _WORD_STOP.findall(_strip_marks(first))
-        if any(stops.count(c) > second.count(c) for c in set(stops)) and len(_letters(second)) <= len(_letters(first)):
+        stops, words = _WORD_STOP.findall(_strip_marks(first)), set(re.findall("[א-ת]+", _strip_marks(second)))
+        marks = [mark for _, mark in stops]
+        if any(marks.count(c) > second.count(c) for c in set(marks)) and (
+                len(_letters(second)) <= len(_letters(first))
+                or any(marks.count(mark) > second.count(mark) and word in words for word, mark in stops)):
             return True
     if "…" in first or "..." in first:
         def pauses(text):
