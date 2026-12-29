@@ -1416,15 +1416,20 @@ def _pauses(text: str) -> int:
 
 
 def _keep_pauses(first: str, second: str) -> str:
-    """``second`` with the pause that ends ``first`` where it has a stop or nothing; ``first`` where any other pause is lost."""
+    """``second`` with the pauses of ``first`` it has a stop or nothing for: at the end of the line, and after a word both read."""
     if _pauses(first) <= _pauses(second):
         return second
     end = re.search(r"([ \u00a0]?[.…](?:[ \u00a0]?[.…])*)[\"״”»’']*\s*$", first)
     if end and _pauses(end[1]):
         kept = re.sub(r"\s*[.,:;·]*([\"״”»’']*)\s*$", lambda m: end[1] + m[1], second, count=1)
-        if _pauses(kept) == _pauses(first):
-            return kept
-    return first
+        if _pauses(kept) > _pauses(second):
+            second = kept
+    for word, run in re.findall(r"([\u0591-\u05c7א-ת]+)([ \u00a0]?[.…](?:[ \u00a0]?[.…])*)", first):
+        if _pauses(run) and _pauses(first) > _pauses(second):
+            places = [m for m in re.finditer(r"([\u0591-\u05c7א-ת]+)[.,:;·]*(?=\s|$)", second) if _letters(m[1]) == _letters(word)]
+            if len(places) == 1 and _letters(word):
+                second = second[:places[0].end(1)] + run + second[places[0].end():]
+    return second
 
 
 def _lost_in_scan(first: str, second: str) -> bool:

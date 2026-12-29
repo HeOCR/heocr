@@ -208,7 +208,8 @@ class KeptPointsTest(unittest.TestCase):
             with self.subTest(first=first):
                 self.assertEqual(crnn._lost_in_scan(first, second), lost)
         for first, second, kept in (("שָם…", "שָׁם.", "שָׁם…"), ('שָם..."', 'שָׁם."', 'שָׁם..."'), ("שָם . . .", "שָׁם", "שָׁם . . ."),
-                                    ("שָם… אַךְ", "שָׁם אַךְ", "שָם… אַךְ"), ("שָם.", "שָׁם,", "שָׁם,")):
+                                    ("שָם… אַךְ", "שָׁם. אַךְ", "שָׁם… אַךְ"),
+                                    ("זָח… לכד", "זֶה. לָמַד", "זֶה. לָמַד"), ("שָם.", "שָׁם,", "שָׁם,")):
             with self.subTest(first=first):
                 self.assertEqual(crnn._keep_pauses(first, second), kept)
 
