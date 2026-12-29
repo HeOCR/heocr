@@ -4461,7 +4461,9 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
             result = OcrResult([line for line, _ in read])
     first_block, first_unread = len(doc.blocks), len(doc.unread)
     progress.stage(doc, "order")  # minutes, on a newspaper page
-    characters, has_tables, foot_moved = _pieces_to_blocks(doc, index, engine, read, pieces, scale, image.width, ruled, image=image)
+    cell_lines = [] if dark_scans is not None else None
+    characters, has_tables, foot_moved = _pieces_to_blocks(doc, index, engine, read, pieces, scale, image.width, ruled,
+                                                          image=image, cell_lines=cell_lines)
     if _line_model_reads(doc):
         crnn.mark_blocks(doc, doc.blocks[first_block:])
     if photo_reader is not None:
@@ -4518,7 +4520,12 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     if dark_scans is not None:
         # Piece coordinates are back on the original sheet. Keep the temporary
         # line reader with this candidate until the winning page is known.
-        dark_scans.append(_DarkScan(doc.pages[-1], rendered[0], scale, engine, photo_reader or doc._crnn, []))
+        if sheet is not None:
+            cell_lines = [(cell, text, from_flat(box)) for cell, text, box in cell_lines]
+        if turn is not None:
+            cell_lines = [(cell, text, orientation.box_before_turn(box, turn[0], size)) for cell, text, box in cell_lines]
+        original = gray if sheet is None and turn is None else rendered[0]
+        dark_scans.append(_DarkScan(doc.pages[-1], original, scale, engine, photo_reader or doc._crnn, [], cell_lines))
     return sure, turn
 
 
@@ -4667,7 +4674,7 @@ def _banded_tables(lines, lean: float, rtl: bool) -> list[TableRows]:
 
 
 def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float, width: int, ruled=None, *,
-                      image=None) -> tuple[int, bool, bool]:
+                      image=None, cell_lines=None) -> tuple[int, bool, bool]:
     """The pieces' lines as blocks in reading order, tables in rows. Returns the characters, whether there are unruled tables and
     whether the row at the page's foot was moved to the end.
     ``image``, the page the pieces were found on, gives the rules between columns of verse, which are no table."""
@@ -4786,6 +4793,13 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     for part in ordered:
         if isinstance(part, TableRows):
             blocks, count = _ocr_row_tables(doc, index, engine, [part], scale)
+            if cell_lines is not None:
+                # Unruled cells lack public coordinates. Keep their individual
+                # line positions privately until the page reading is selected.
+                for row, held in zip(blocks[0].cells, part.rows):
+                    for cell, pieces_here in zip(row, held):
+                        if cell and not cell.bbox:
+                            cell_lines.extend((cell, piece.text, [v / scale for v in piece.bbox]) for piece in pieces_here)
             for block in blocks:
                 block.flags.append("ocr_photo_pieces")
             doc.blocks.extend(blocks)
@@ -5230,20 +5244,25 @@ class _DarkScan:
     engine: object
     reader: object
     ticks: list
+    cell_lines: list | None = None
 
 
 def _read_dark_boxes(doc, first, first_unread, scan):
     """Only the selected reading receives the box text. A crop cannot veto a page retry."""
     record = scan.record
-    plain = scan.image.convert("L")
-    turned, boxes = darkboxes.turn(plain, scan.scale, paper_level(plain))
+    paper = darkboxes.preview(scan.image, scan.scale)
+    if paper is None:
+        return
+    plain = scan.image if scan.image.mode == "L" else scan.image.convert("L")
+    warning_only = set()
+    turned, boxes = darkboxes.turn(plain, scan.scale, paper, warning_only=warning_only)
     if not boxes or time_up(doc):
         return
     record.signals["ocr_dark_boxes"] = len(boxes)
     ticks = scan.ticks if "ocr_checkboxes" in record.signals else []
     recovered, delta, kept, missed = darkboxes.recover(
         doc.blocks, first, record.index, turned, boxes, scan.scale, ticks, lambda: number_engine_for(doc) or scan.engine,
-        scan.reader, lambda: time_up(doc), original=plain)
+        scan.reader, lambda: time_up(doc), original=plain, cell_lines=scan.cell_lines, warning_only=warning_only)
     if recovered:
         record.signals["ocr_dark_boxes_read"] = recovered
         record.coverage["chars_ocr"] = record.coverage.get("chars_ocr", 0) + delta
@@ -6435,7 +6454,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if (dark_scans is not None and steps and image is ticks_on
             and not (rectified or page_failed or gated or learned_grids or deskew or quarter_turn or photo_turn)):
         # Keep the pixels only until this page's retries and handwriting decisions are over.
-        dark_scans.append(_DarkScan(doc.pages[-1], reading_image, scale, engine, doc._crnn, ticks))
+        original = gray if page_image is reading_image else reading_image
+        dark_scans.append(_DarkScan(doc.pages[-1], original, scale, engine, doc._crnn, ticks))
     if late_rows:
         records = {id(reading): line for block in doc.blocks[first_block:] for line in block.lines or ()
                    if (reading := line_records.by_line.get(id(line))) is not None}

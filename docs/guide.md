@@ -1820,12 +1820,12 @@ The thresholds are provisional, and not measured on a held-out set yet.
 
 ### Light text in dark boxes
 
-HeOCR looks for light lettering on dark backgrounds on ordinary scans and on pages read in pieces, including photos. HeOCR first chooses the page reading, including any second attempt to read misread tables. It then reverses the contrast in each candidate box and reads the crop separately. A recovered label cannot prevent a table retry.
+HeOCR looks for light lettering on dark backgrounds on ordinary scans and on pages read in pieces, including photos. HeOCR first chooses the page reading, including any second attempt to read misread tables. It checks a small copy for dark fills around light strokes. On a likely page it checks the original pixels, reverses the contrast in each candidate box and reads the crop separately. A recovered label cannot prevent a table retry.
 
 - A section number can go at the start of a Hebrew line when other aligned boxes contain different numbers. A single box or repeated marks can still look like tick boxes.
-- A fading bar can look like several boxes. HeOCR extends a crop across a smooth fade when the top and bottom margins agree and both ends reach paper. If lettering touches the edge or the fill appears to continue beyond an uncertain cut, HeOCR leaves the crop out of the text.
+- A fading bar can look like several boxes. HeOCR extends a crop across a smooth fade when the top and bottom margins agree and both ends reach paper. If lettering touches the edge or the fill appears to continue beyond an uncertain cut, HeOCR leaves the crop out of the text. A steep, smooth fade can trigger an unread warning even when no single shade covers the word.
 - The line reader checks Hebrew headings with two crop sizes. A table heading must line up with a single cell in the first row. The reader leaves the grid in place. A heading split across cells can still be missed.
-- Review `ocr_dark_box_unread` entries in `unread` against the scan. A warning needs a row of letter shapes and either an uncertain boundary or a reading that suggests a missing word. A label already present on its own line is skipped. A single symbol, an isolated number or a word with joined letters can be missed without a warning.
+- Review `ocr_dark_box_unread` entries in `unread` against the scan. A warning needs a row of letter shapes and either an uncertain boundary or a reading that suggests a missing word. A label already present on its own line is skipped. On pages read in pieces, the reader also checks the positions of lines kept in unruled table cells. A single symbol, an isolated number or a word with joined letters can be missed without a warning.
 
 The check skips ordinary readings that were rotated or deskewed and pages read from a retained text layer. On a page read in pieces, it checks the original image after the text locations have been mapped back. Tilt, curvature and strong shading can still hide a box. Check important labels and numbers against the original.
 

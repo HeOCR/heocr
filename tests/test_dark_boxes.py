@@ -44,6 +44,30 @@ class DarkBoxes(unittest.TestCase):
         self.assertIs(turned, self.image)
         self.assertEqual(boxes, [])
 
+    def test_preview_rejects_rules_print_and_solid_fill_before_the_full_pass(self):
+        from unittest.mock import patch
+
+        from heocr.pdf.reader import _DarkScan, _read_dark_boxes
+
+        self.draw.rectangle((150, 150, 650, 210), fill=0)
+        for x in range(50, 800, 45):
+            self.seven(x, 300, level=0)
+        self.draw.line((50, 400, 850, 400), fill=0, width=6)
+        for mode in ("L", "RGB"):
+            scan = _DarkScan(None, self.image.convert(mode), SCALE, None, None, [])
+            with patch("heocr.ocr.darkboxes.turn", side_effect=AssertionError("full pass")):
+                _read_dark_boxes(None, 0, 0, scan)
+
+    def test_preview_keeps_a_small_section_square_between_samples(self):
+        from heocr.ocr.darkboxes import preview
+
+        for shift in range(6):
+            self.draw.rectangle((0, 0, 899, 699), fill=250)
+            x = 200 + shift
+            self.draw.rectangle((x, 240, x + 55, 295), fill=50)
+            self.seven(x + 18, 252)
+            self.assertIsNotNone(preview(self.image, SCALE), shift)
+
     def test_a_blacked_out_box_is_left_alone(self):
         self.draw.rectangle((300, 300, 600, 360), fill=0)
         self.assertEqual(self.turn()[1], [])
@@ -102,7 +126,7 @@ class LocalRead(unittest.TestCase):
             line = Line(("☒ " if tick else "") + "דוגמה לסעיף", [10, y + 1, right if tick else x - 5, bottom - 1], _inserted=tick)
             self.blocks.append(Block("text", text=line.text, lines=[line], source="ocr", bbox=list(line.bbox)))
 
-    def read(self, *values, reader=None, stop=False):
+    def read(self, *values, reader=None, stop=False, cell_lines=None):
         from PIL import Image
 
         from heocr.ocr import darkboxes
@@ -117,7 +141,7 @@ class LocalRead(unittest.TestCase):
         for pixels in self.boxes:
             original.paste(self.image.crop(pixels).point(lambda v: 255 - v), pixels)
         return darkboxes.recover(self.blocks, 0, 0, self.image, self.boxes, SCALE, self.ticks, Engine, reader, lambda: stop,
-                                 original=original)
+                                 original=original, cell_lines=cell_lines)
 
     def test_different_numbers_replace_only_their_own_ticks(self):
         from heocr.ocr.tickboxes import TickBox
@@ -212,6 +236,39 @@ class LocalRead(unittest.TestCase):
                         self.assertIn("ocr_dark_box_unread", page.flags)
                         self.assertTrue(doc.unread)
                         self.assertTrue(all(u.reason == "ocr_dark_box_unread" and u.bbox for u in doc.unread))
+
+    def test_a_steep_fade_can_warn_but_cannot_supply_a_word(self):
+        from unittest.mock import patch
+
+        from heocr.ocr import darkboxes
+
+        for x in range(100, 800):
+            self.pen.line((x, 200, x, 300), fill=25 + (x - 100) * 120 // 700)
+        for x in range(320, 560, 28):
+            self.pen.rectangle((x, 230, x + 17, 265), outline=255, width=4)
+        # No one shade of the fill survived as an ordinary candidate.
+        with patch.object(darkboxes, "_fills", return_value=[]):
+            doc = self.read_bar(self.image)
+        self.assertFalse(doc.blocks)
+        self.assertEqual([u.reason for u in doc.unread], ["ocr_dark_box_unread"])
+        self.assertEqual(doc.unread[0].bbox, [v / SCALE for v in (100, 200, 800, 301)])
+
+    def test_unruled_table_pieces_cover_only_the_lettering_they_kept(self):
+        from heocr.contract import Block, Cell
+
+        box = self.heading()
+        cell = Cell("מספר פריט")
+        self.blocks = [Block("table", cells=[[cell]], bbox=box, source="ocr")]
+        # A continuing fill makes the crop uncertain even without a separate reading.
+        from unittest.mock import patch
+
+        with patch("heocr.ocr.darkboxes._uncertain_edge", return_value=True):
+            pieces = [(cell, cell.text, box)]
+            self.assertFalse(self.read(cell_lines=pieces)[3])
+            self.assertIsNone(cell.bbox)
+            for lost in ([(cell, cell.text, [0, 0, 10, 10])], [(cell, "שם אחר", box)],
+                         [(Cell(cell.text), cell.text, box)], [(cell, cell.text, [24, 24, 65, 43])]):
+                self.assertEqual(self.read(cell_lines=lost)[3], [box])
 
     def test_a_rule_separates_cells_with_the_same_fill(self):
         import numpy as np

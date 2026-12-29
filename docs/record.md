@@ -428,7 +428,7 @@ Reasons are an open list. Those in use:
 | `table_cell_unconfirmed` | A scanned table cell whose two readings disagree, neither confident, or whose figure the readings disagree on (`table_cell_figures_differ`); the readings are in the cell |
 | `table_cell_sign_unconfirmed` | A scanned table cell of one figure whose readings disagree on its plus or minus, where the mark's shape does not tell; the detail names the readings |
 | `checkbox_state_unsure` | A printed tick box found with `ocr_tick_boxes` whose state is not clear: the text has no sign for it |
-| `ocr_dark_box_unread` | A row of light letter shapes had an uncertain crop boundary or no reliable reading. The reader found no text at that location or matching line elsewhere. Check the `part_line` rectangle for a missed label. |
+| `ocr_dark_box_unread` | A row of light letter shapes had an uncertain crop boundary or no reliable reading. The reader could not account for the lettering from text at that location or a matching line elsewhere. On pages read in pieces it checks the original positions of lines kept in table cells, even when the cells have no recorded bounds. Check the `part_line` rectangle for a missed label. |
 | `digit_boxes_unsure` | A number written one digit to a box, found with `ocr_digit_boxes`, whose readings do not agree: the text has only what OCR made of the boxes |
 | `table_cell_garbled` | A scanned table cell OCR read as letters and marks no cell holds (a final letter inside a word, ₪ against a letter, digits fused with letters) |
 | `table_cell_not_a_number` | A scanned table cell read with no digit in a column whose other cells mostly hold numbers |

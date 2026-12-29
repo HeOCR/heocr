@@ -29,14 +29,108 @@ OWN_FILL = 0.6  # of the box's flat tiles have its own fill: a picture's go over
 DARKER = 0.1  # of the light pixels: more pixels than this darker than the fill are print of its own, which turning would lose
 
 
-def turn(image, scale: float, paper: int):
-    """``(the image with its dark boxes of light text turned, their pixel boxes)``; the image itself when there is none.
-    ``scale`` is pixels per point, ``paper`` the paper's grey level."""
+def preview(image, scale: float) -> int | None:
+    """Estimate paper on a small copy only if light ink has dark fill around it."""
     import numpy as np
     from PIL import Image
 
-    gray = np.asarray(image.convert("L"))
-    boxes = find(gray, scale, paper)
+    from heocr.ocr.regions import paper_level
+    from heocr.ocr.tickboxes import _blobs
+
+    step = max(1, round(scale * TILE_PT))
+    size = image.width // step, image.height // step
+    if min(size) < 6:
+        return None
+    small = image.resize(size, Image.Resampling.NEAREST).convert("L")
+    gray = np.asarray(small)
+
+    # Join adjacent samples of a dark fill. Ignore isolated print and thin
+    # rules. Leave room for the edges lost when sampling at tile spacing.
+    high = np.maximum(gray[:-1], gray[1:])
+    low = np.minimum(gray[:-1], gray[1:])
+    high = np.maximum(high[:, :-1], high[:, 1:])
+    low = np.minimum(low[:, :-1], low[:, 1:])
+    flat = (high < 255 - FILL_BELOW + FLAT) & (high - low < LIGHTER // 2)
+    solid = flat[:-1, :-1] & flat[1:, :-1] & flat[:-1, 1:] & flat[1:, 1:]
+    # A small section number can split the fill into thin strips. Look
+    # also for an isolated square containing a lighter stroke.
+    if _number_square(gray, flat):
+        return paper_level(small)
+    for x, y, r, b in _blobs(solid, 1):
+        if min(r - x, b - y) < 5:
+            continue
+        fill = solid[y:b, x:r]
+        share = fill.mean()
+        if share < MIN_FILL:
+            continue
+        part = gray[y:b + 2, x:r + 2]
+        level = float(np.median(part[1:-1, 1:-1][fill]))
+        light = part > level + LIGHTER - FLAT / 2
+        area = light.mean()
+        if area < LIGHT_SHARE[0] or light[1:-1, 1:-1].sum() < 2:
+            continue
+        # A long bar may fade from end to end. Its margins can be
+        # much lighter than the median even though both are solid.
+        if (r - x >= 4 * (b - y) and abs(int(part[0, 0]) - int(part[0, -1])) > STEADY
+                and np.all(np.abs(part[0].astype(int) - part[-1]) <= 2 * STEADY)):
+            return paper_level(small)
+        if (part < level - LIGHTER).mean() > DARKER * area:
+            continue
+        # A few highlights in a textured patch are not a row of strokes.
+        if min(part.shape) < 12 and (light.sum() < 5 or share < .5):
+            continue
+        if share < OWN_FILL and (np.abs(part - level) < FLAT).mean() < .75:
+            continue
+        broad = min(part.shape) * step > 2 * LETTER_PT[1] * scale
+        if broad and area > .12:
+            # A dense panel of print or a photo. Joined boxes of different
+            # shades can also form a single region in the small copy.
+            if share < .85:
+                continue
+        else:
+            edges = (light[:2], light[-2:], light.T[:2], light.T[-2:])
+            if any(edge.mean(axis=1).min() > (.3 if broad else .2) for edge in edges):
+                continue
+        return paper_level(small)
+    return None
+
+
+def _number_square(gray, dark):
+    """An isolated square can be smaller than the wider heading search."""
+    import numpy as np
+
+    paper = gray > 255 - FILL_BELOW // 2
+    for gap in (4, 6):
+        if min(dark.shape) <= gap + 6:
+            continue
+        corners = dark[:-gap, :-gap] & dark[gap:, :-gap] & dark[:-gap, gap:] & dark[gap:, gap:]
+        width = gap + 7
+        isolated = (paper[:-width, :-width] & paper[width:, :-width]
+                    & paper[:-width, width:] & paper[width:, width:])
+        candidates = corners[3:-3, 3:-3] & isolated
+        if not candidates.any():
+            continue
+        for y, x in zip(*np.nonzero(candidates)):
+            patch = gray[y + 3:y + width - 2, x + 3:x + width - 2]
+            edge = np.concatenate((patch[0], patch[-1], patch[1:-1, 0], patch[1:-1, -1]))
+            if np.ptp(edge) > FLAT:
+                continue
+            surrounding = paper[y:y + width + 1, x:x + width + 1]
+            if (surrounding[0].all() and surrounding[-1].all()
+                    and surrounding[:, 0].all() and surrounding[:, -1].all()
+                    and int(patch.max()) > int(edge.min()) + LIGHTER // 2):
+                return True
+    return False
+
+
+def turn(image, scale: float, paper: int, *, warning_only=None):
+    """``(the image with its dark boxes of light text turned, their pixel boxes)``; the image itself when there is none.
+    ``scale`` is pixels per point, ``paper`` the paper's grey level. Pass the same warning_only set to recover."""
+    import numpy as np
+    from PIL import Image
+
+    gray = np.asarray(image if image.mode == "L" else image.convert("L"))
+    boxes = find(gray, scale, paper, warning_only=warning_only)
     if not boxes:
         return image, []
     out = gray.copy()
@@ -45,17 +139,18 @@ def turn(image, scale: float, paper: int):
         bar = _whole_bar(gray, box, scale, paper)
         if bar is not None:
             box, fill = bar
-        if tuple(box) not in turned:
+        key = tuple(box)
+        if key not in turned:
             _turn(out, gray, box, scale, fill, paper)
-            turned[tuple(box)] = box
+            if warning_only and key in warning_only and not _letter_row(Image.fromarray(out).crop(key), scale):
+                continue
+            turned[key] = box
     return Image.fromarray(out), list(turned.values())
 
 
-def find(gray, scale: float, paper: int) -> list[tuple[list[int], float]]:
+def find(gray, scale: float, paper: int, *, warning_only=None) -> list[tuple[list[int], float]]:
     """``(pixel box, grey level of its fill)`` of the flat dark fills that hold light letters."""
     import numpy as np
-
-    from heocr.ocr.tickboxes import _blobs
 
     tile = max(3, round(TILE_PT * scale))
     rows, cols = gray.shape[0] // tile, gray.shape[1] // tile
@@ -63,11 +158,20 @@ def find(gray, scale: float, paper: int) -> list[tuple[list[int], float]]:
     if rows < 3 or cols < 3:
         return []
     tiles = gray[:rows * tile, :cols * tile].reshape(rows, tile, cols, tile)
-    dark = tiles.max(axis=(1, 3)) < paper - FILL_BELOW + FLAT
-    if not dark.any():
+    # A solid tile must be dark at both corners. Gather only those
+    # candidates before computing the exact range, mean and deviation.
+    limit = paper - FILL_BELOW + FLAT
+    possible = (tiles[:, 0, :, 0] < limit) & (tiles[:, -1, :, -1] < limit)
+    if not possible.any():
         return []
-    levels = tiles.mean(axis=(1, 3))
-    solid = dark & (levels < paper - FILL_BELOW) & (tiles.std(axis=(1, 3)) <= FLAT)
+    y, x = np.nonzero(possible)
+    values = tiles[y, :, x, :].reshape(len(y), -1)
+    dark = values.max(axis=1) < limit
+    values, y, x = values[dark], y[dark], x[dark]
+    levels = np.zeros((rows, cols))
+    levels[y, x] = values.mean(axis=1)
+    solid = np.zeros_like(possible)
+    solid[y, x] = (levels[y, x] < paper - FILL_BELOW) & (values.std(axis=1) <= FLAT)
     found = []
     for c0, r0, c1, r1, own in _fills(solid, levels, (least / tile - 2) ** 2):
         if (r1 - r0 + 2) * tile < least or (c1 - c0 + 2) * tile < least:
@@ -84,6 +188,10 @@ def find(gray, scale: float, paper: int) -> list[tuple[list[int], float]]:
             continue
         if (large or _on_the_page(gray, solid, box, tile, scale, paper)) and _holds_letters(gray, box, scale, fill, paper):
             found.append((box, fill))
+    if warning_only is not None:
+        for box, profile in _faded_bars(gray, solid, levels, tile, scale, paper, found):
+            warning_only.add(tuple(box))
+            found.append((box, profile))
     return sorted(found, key=lambda item: -(item[0][2] - item[0][0]) * (item[0][3] - item[0][1]))  # a box on a box after it
 
 
@@ -166,8 +274,15 @@ def _inside(part, middle: float):
     import numpy as np
 
     dark = part < middle
-    ways = [np.logical_or.accumulate(turned, axis=axis) for turned, axis in ((dark, 0), (dark[::-1], 0), (dark, 1), (dark[:, ::-1], 1))]
-    return ways[0] & ways[1][::-1] & ways[2] & ways[3][:, ::-1]
+    # The first and last dark pixel in each row and column delimit the
+    # interior. An empty row or column cannot enclose any light marks.
+    def between(rows):
+        xs = np.arange(rows.shape[1], dtype=np.int32)
+        left = rows.argmax(axis=1)
+        right = rows.shape[1] - rows[:, ::-1].argmax(axis=1)
+        return (xs >= left[:, None]) & (xs < right[:, None]) & rows.any(axis=1)[:, None]
+
+    return between(dark) & between(dark.T).T
 
 
 def _islands(light, scale: float):
@@ -220,7 +335,42 @@ def _holds_letters(gray, box, scale: float, fill: float, paper: int) -> bool:
     return total > 0 and letters >= LETTER_SHARE * total
 
 
-def _whole_bar(gray, box, scale, paper):
+def _faded_bars(gray, solid, levels, tile, scale, paper, found):
+    """A steep fade may have no single shade wide enough to find a label.
+
+    Look for a long strip with a gradual change across its width. Require
+    paper on both ends and matching ramps above and below a row of letters.
+    These extra candidates can only warn, never supply text.
+    """
+    import numpy as np
+
+    from heocr.ocr.tickboxes import _blobs
+
+    span = max(3, round(LETTER_PT[0] * 4 * scale / tile))
+    if solid.shape[1] <= 2 * span:
+        return
+    change = np.abs(levels[:, :-span] - levels[:, span:])
+    slope = solid[:, :-span] & solid[:, span:] & (change > 2) & (change < STEADY * 2)
+    ramp = slope[:, :-span] & slope[:, span:]
+    if not (ramp[:, 1:] & ramp[:, :-1]).any():
+        return
+    for x, y, r, b in _blobs(solid, 1):
+        if not MIN_SIDE_PT * scale <= (b - y + 2) * tile <= 42 * scale or r - x < 4 * (b - y):
+            continue
+        if abs(levels[y, r - 1] - levels[y, x]) < STEADY:
+            continue
+        bounds = [x * tile, y * tile, r * tile, b * tile]
+        if any(_overlap(bounds, box) for box, _ in found):
+            continue
+        box = _edges(gray, bounds, tile, paper - FILL_BELOW / 2)
+        if box is None:
+            continue
+        bar = _whole_bar(gray, box, scale, paper, full=True)
+        if bar is not None:
+            yield bar
+
+
+def _whole_bar(gray, box, scale, paper, *, full=False):
     """Join bands of one smooth horizontal fade only between two clear paper edges.
 
     Both long margins must trace the same fill across the whole bar. A
@@ -240,7 +390,7 @@ def _whole_bar(gray, box, scale, paper):
     if not left.size or not right.size:
         return None
     a, c = int(left[-1]) + 1, int(right[0]) + r
-    if c - a < 4 * h or x - a + c - r < inset * 2:
+    if c - a < 4 * h or (not full and x - a + c - r < inset * 2):
         return None
     top, bottom = top[a:c], bottom[a:c]
     profile = (top + bottom) / 2
@@ -456,7 +606,28 @@ def _already_read(blocks, readings):
     return bool(labels) and any(key(line.text) in labels for block in blocks for line in block.lines or ())
 
 
-def _letter_row(part, scale):
+def _placed_letters(blocks, cell_lines, box):
+    """Locate surviving pieces in unruled cells, including headings spanning rows."""
+    import re
+
+    live = {id(c) for block in blocks for row in block.cells or () for c in row if c and c.text}
+    placed = []
+    for cell, text, rect in cell_lines:
+        if id(cell) not in live or not _overlap(rect, box) or sum(c.isalpha() for c in text) < 2:
+            continue
+        if text not in cell.text.splitlines():
+            continue
+        # Keep the warning if a word switches script mid-word or the lines
+        # came out in the opposite order to the ink.
+        if re.search("[a-zA-Z][א-ת]|[א-ת][a-zA-Z]", text):
+            return []
+        if any(other is cell and prev[1] > rect[1] for other, prev in placed):
+            return []
+        placed.append((cell, rect))
+    return [rect for _, rect in placed]
+
+
+def _letter_row(part, scale, covered=(), origin=(0, 0)):
     """Require separate glyphs of comparable height on a baseline. A single icon is not a missing word."""
     import numpy as np
 
@@ -468,6 +639,11 @@ def _letter_row(part, scale):
         h = b - y
         if (4 * scale <= h <= 36 * scale and .1 * h <= r - x <= 1.6 * h
                 and .1 <= mask[y:b, x:r].mean() <= .9):
+            if covered:
+                cx = (origin[0] + (x + r) / 2) / scale
+                cy = (origin[1] + (y + b) / 2) / scale
+                if any(left <= cx <= right and top <= cy <= bottom for left, top, right, bottom in covered):
+                    continue
             glyphs.append((x, b, r, h))
     if len(glyphs) > 300:  # dense texture or a panel of prose, not a short label
         return False
@@ -572,13 +748,14 @@ def _label(blocks, first, page, box, pixels, image, scale, reader, seen, uncerta
     return delta
 
 
-def recover(blocks, first, page, image, boxes, scale, ticks, numbers, reader, stop, *, original):
+def recover(blocks, first, page, image, boxes, scale, ticks, numbers, reader, stop, *, original, cell_lines=None, warning_only=()):
     """Read only the turned crops. Return successful boxes, character delta, remaining ticks and unplaced ink."""
     import numpy as np
 
     gray = np.asarray(original)
     pairs = [(pixels, [v / scale for v in pixels]) for pixels in boxes]
-    uncertain = {tuple(pixels) for pixels in boxes[:MOST_READ] if _uncertain_edge(gray, pixels, scale)}
+    uncertain = {tuple(pixels) for pixels in boxes[:MOST_READ]
+                 if tuple(pixels) in warning_only or _uncertain_edge(gray, pixels, scale)}
     complete = [pair for pair in pairs[:MOST_READ] if tuple(pair[0]) not in uncertain]
     sections = _sections(blocks[first:], image, complete, scale, ticks, numbers, stop)
     done, claimed = set(), set()
@@ -614,6 +791,7 @@ def recover(blocks, first, page, image, boxes, scale, ticks, numbers, reader, st
         if any(l.text and _overlap(l.bbox, box) for b in blocks[first:] for l in b.lines or ()) or any(
                 c and c.text and c.bbox and _overlap(c.bbox, box) for b in blocks[first:] for row in b.cells or () for c in row):
             continue
-        if _letter_row(image.crop(tuple(pixels)), scale):
+        covered = _placed_letters(blocks[first:], cell_lines, box) if cell_lines else ()
+        if _letter_row(image.crop(tuple(pixels)), scale, covered, pixels):
             missed.append(box)
     return len(done), delta, ticks, missed
