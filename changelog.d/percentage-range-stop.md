@@ -1,0 +1,1 @@
+- **Stops after percentage ranges.** On Hebrew scans, a closing stop read before a percentage range on its own line can move back to the end. The endpoints keep their order.
