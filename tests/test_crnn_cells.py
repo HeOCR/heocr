@@ -75,7 +75,9 @@ def reader_with(session, directory, **options):
     model = Path(directory) / "reader.onnx"
     model.write_bytes(b"model bytes")
     digest = hashlib.sha256(b"model bytes").hexdigest()
-    import onnxruntime
+    from heocr._onnx import runtime
+
+    onnxruntime = runtime()
 
     with mock.patch.object(onnxruntime, "InferenceSession", return_value=session):
         return crnn.CrnnReader(model, digest, **options)

@@ -15,9 +15,10 @@ AGREE, SCORE = 0.8, 1.0  # ... and this share of the lines must each say the sam
 
 @lru_cache(maxsize=1)
 def _session():
-    import onnxruntime
-
+    from heocr._onnx import runtime
     from heocr.models import bundled_dir
+
+    onnxruntime = runtime()
 
     data = (bundled_dir() / "orient-v1.onnx").read_bytes()
     if hashlib.sha256(data).hexdigest() != SHA256:
