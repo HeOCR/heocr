@@ -12,7 +12,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass
 
-from heocr.ocr.lone import HEIGHT, LINE_PSM, SMALLER, WORD_PSM, cut, cut_box, read_crops
+from heocr.ocr.lone import HEIGHT, LINE_PSM, SMALLER, WORD_PSM, _bound, _ink, _runs, cut, cut_box, read_crops
 from heocr.ocr.tesseract import OcrUnavailable
 
 NUMBER = re.compile(r"\d(?:[\d,.]*\d)?")
@@ -86,6 +86,36 @@ class _Until:
         return engine.recognize_batch(images, dpi, psm=psm)
 
 
+def _equals_sign(image) -> bool:
+    """Two short horizontal strokes between digits can look like a single digit to every reader."""
+    ink = _ink(image, _bound(image)[0])
+    bounds = ink.getbbox()
+    if bounds is None:
+        return False
+    height = bounds[3] - bounds[1]
+    groups = _runs(ink.getprojection()[0], 0)
+    for left, right in groups[1:-1]:
+        width = right - left
+        if width < height / 4:
+            continue
+        part = ink.crop((left, 0, right, ink.height))
+        rows = _runs(part.getprojection()[1], 0)
+        if len(rows) != 2 or rows[-1][1] - rows[0][0] > 0.7 * height:
+            continue
+        if all(end - start <= 0.65 * width and sum(part.crop((0, start, width, end)).getprojection()[0]) >= width * 0.7
+               for start, end in rows):
+            return True
+    return False
+
+
+def _vote(text: str) -> str:
+    """Keep a symbol outside a number distinct from one separating two numbers."""
+    values = NUMBER.findall(text)
+    if not values or any(ch.isalpha() for ch in text):
+        return ""
+    return plain(values[0]) if len(values) == 1 else "multiple"
+
+
 def confirmed(numbers: list[LayerNumber], gray, scale: float, engine, other=None, *, remaining=None) -> list[LayerNumber] | None:
     """Those whose own place on the page gives the same digits: in ``VOTES`` of the readings, by ``engine`` in two sizes and by ``other``.
     None when that is not known: there are more than ``MOST``, a reading failed, or ``SECONDS`` were over."""
@@ -100,7 +130,7 @@ def confirmed(numbers: list[LayerNumber], gray, scale: float, engine, other=None
         if box[0] < 0 or box[1] < 0 or box[2] > gray.width or box[3] > gray.height or box[2] <= box[0] or box[3] <= box[1]:
             continue
         image = cut_box(gray, box) if number.bracketed else cut(gray, box, limits)
-        if image is not None:
+        if image is not None and not _equals_sign(image):
             placed.append((number, image))
     images = [image for _, image in placed]
     try:
@@ -111,7 +141,7 @@ def confirmed(numbers: list[LayerNumber], gray, scale: float, engine, other=None
         return None
     out = []
     for (number, _), *each in zip(placed, *readings, strict=True):
-        figures = [(plain(text), confidence) for text, confidence in each if plain(text) and not any(ch.isalpha() for ch in text)]
+        figures = [(digits, confidence) for text, confidence in each if (digits := _vote(text))]
         same = [confidence for digits, confidence in figures if digits == plain(number.text)]
         if len(same) >= VOTES and max(same) >= SURE and not any(digits != plain(number.text) and confidence >= SURE for digits, confidence in figures):
             out.append(number)

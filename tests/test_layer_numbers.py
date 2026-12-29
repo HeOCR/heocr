@@ -34,6 +34,13 @@ class MissingNumbers(unittest.TestCase):
         self.assertEqual(missing([line("s550", "s550"), line("10N", "10N")], ""), [])
 
 
+    def test_numbers_on_either_side_are_counted_separately(self) -> None:
+        for text, read, expected in (("4.8 = 51", "4.8", ["51"]), ("₪42", "", ["42"]), ("1/2", "1", ["2"]),
+                                     ("20°", "20", []), ("15%", "", ["15"]), ("³", "", []),
+                                     ("12.3.2026", "12.3.2026", []), ("11–17", "11", ["17"]), ("4.8²", "4.8", [])):
+            with self.subTest(text=text):
+                self.assertEqual([n.text for n in missing([line(text, text)], read)], expected)
+
     def test_a_bracket_beside_it_is_noted(self) -> None:
         self.assertEqual([number.bracketed for number in missing([line("(345) 67", "(345) 67")], "")], [True, False])
 
@@ -92,6 +99,36 @@ class ConfirmedNumbers(unittest.TestCase):
 
     def test_letters_beside_the_digits_do_not(self) -> None:
         self.assertEqual(self.read(("S345", 95.0), ("S345", 95.0), ("345", 95.0)), [])
+
+    def test_a_symbol_must_not_join_separate_numbers_into_one_vote(self) -> None:
+        for reading in ("4.8=51", "4.8 ₪51", "4.8/51", "4.8°51", "4.8%51", "4.85¹1", "4.8 51", "4.8–51"):
+            with self.subTest(reading=reading):
+                self.assertEqual(self.read((reading, 85), (reading, 90), ("", -1), text="4.851"), [])
+        for reading in ("12/03/26", "12-03-26", "12–0326"):
+            with self.subTest(reading=reading):
+                self.assertEqual(self.read((reading, 92), (reading, 93), ("", -1), text="120326"), [])
+
+    def test_symbols_outside_a_number_do_not_cost_its_vote(self) -> None:
+        for text in ("345 =", "=345", "₪345", "345%", "345°", "(345)", "345¹"):
+            with self.subTest(text=text):
+                self.assertEqual(len(self.read((text, 90), (text, 85), ("", -1))), 1)
+
+    def test_a_confident_split_blocks_two_joined_readings(self) -> None:
+        self.assertEqual(self.read(("4851", 90), ("4851", 95), ("4.8 = 51", 89), text="4851"), [])
+
+    def test_two_false_votes_cannot_overrule_an_equals_sign_in_the_print(self) -> None:
+        from PIL import Image, ImageDraw
+
+        page = Image.new("L", (180, 80), 255)
+        draw = ImageDraw.Draw(page)
+        for x in (25, 49, 92, 110):
+            draw.rectangle((x, 20, x + 11, 49), fill=0)
+        draw.rectangle((40, 45, 44, 49), fill=0)
+        for y in (28, 36):
+            draw.rectangle((68, y, 78, y + 5), fill=0)
+        number = layer_numbers.LayerNumber("4.8551", [25, 20, 122, 50], (None, None))
+        with mock.patch("heocr.pdf.layer_numbers.read_crops", lambda engine, images, *_: [("4.8551", 95)] * len(images)):
+            self.assertEqual(confirmed([number], page, 1, object(), object()), [])
 
     def test_a_number_that_something_touches_is_read_only_beside_a_bracket(self) -> None:
         same = [("345", 95.0)] * 3
