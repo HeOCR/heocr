@@ -1,0 +1,1 @@
+- **PDF tables.** Keep a single framed question and answer in their cells in browser PDFs. Recover short faint question grids on searchable scans even when no other table shares the page.

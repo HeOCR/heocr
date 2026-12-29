@@ -13,7 +13,7 @@ from heocr.pdf.lines import components, rows as text_rows, visual_words
 from heocr.pdf.ocrtables import (CELL_INSET_PT, FAINT_DARK_SHARE, FAINT_INK_DELTA, FAINT_INNER_DELTA, _tables_at, cell_crop,
                                  cell_has_faint_ink, cell_has_ink, image_rulings, short_verticals, tables_in)
 from heocr.pdf.regiontext import REDACTION_PAD_PT, blank_boxes, redacted_cells
-from heocr.pdf.tables import INSIDE, MIN_GAP, SNAP, WORD_GAP, Rule, Table, _merge, find_tables
+from heocr.pdf.tables import INSIDE, MIN_GAP, SNAP, WORD_GAP, Rule, Table, _merge, find_tables, question_rows
 
 
 def _faint_siblings(gray, scale: float, known: list[Table]) -> list[Table]:
@@ -90,7 +90,8 @@ def text_grids(gray, scale: float, known: list[Table], atoms: list) -> tuple[lis
     if level <= INK_LEVEL or sum(counts[:level]) > GRID_DARK_SHARE * sum(counts):
         return [], False
     found, refused = [], []
-    for table in _tables_at(gray, scale, level):
+    rules = image_rulings(gray, scale, level)
+    for table in _tables_at(gray, scale, level, rules):
         if _overlaps(table, known + found):
             continue
         filled = _filled(table, atoms)
@@ -101,8 +102,8 @@ def text_grids(gray, scale: float, known: list[Table], atoms: list) -> tuple[lis
         elif filled:
             table.flags.append("table_light_grid")
             found.append(table)
-    siblings = _light_siblings(gray, scale, level, known + found, atoms)
-    return found + siblings, any(not _overlaps(table, siblings) for table in refused)
+    small = _small_grids(gray, scale, level, known + found, atoms, rules)
+    return found + small, any(not _overlaps(table, small) for table in refused)
 
 
 def _overlaps(table: Table, others: list[Table]) -> bool:
@@ -110,24 +111,46 @@ def _overlaps(table: Table, others: list[Table]) -> bool:
     return any(a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1] for b in (other.bbox for other in others))
 
 
-def _light_siblings(gray, scale: float, level: int, taken: list[Table], atoms: list) -> list[Table]:
-    """Small light grids with the columns of a grid already taken. Between the few rows of a small table a column line can
-    be shorter than a ruling's least length, so here the known columns' lines count at any length, and two columns that
-    hold text in both of its rows are enough (``_filled``)."""
+def _small_grids(gray, scale: float, level: int, taken: list[Table], atoms: list, rulings) -> list[Table]:
+    """Small light grids whose dividers are shorter than a ruling. Require the same columns as another grid,
+    or repeated questions and answers in a closed grid."""
     found: list[Table] = []
     grids = [grid for grid in taken if len(grid.xs) >= 3]
-    if not grids:
+    questions = sum(a.text == "?" for a in atoms) >= 2
+    if not grids and not questions:
         return found
-    horizontal, vertical = image_rulings(gray, scale, level)
+    horizontal, vertical = rulings
+    if not grids and len(horizontal) < 3:
+        return found
     short = short_verticals(gray, scale, level, (0, 0, *gray.size))
     for grid in grids:
         columns = [rule for rule in vertical + short if any(abs(rule.pos - x) <= SNAP for x in grid.xs)]
         rules = _merge(_reach_rules(columns, horizontal, grid.xs))
         for table in _tables_at(gray, scale, level, (horizontal, rules)):
             if (len(table.xs) == len(grid.xs) and all(abs(a - b) <= SNAP for a, b in zip(table.xs, grid.xs))
-                    and not _overlaps(table, taken + found) and _filled(table, atoms, sibling=True)
+                    and not _overlaps(table, taken + found) and _filled(table, atoms, allow_two=True)
                     and not _shaded(gray, scale, table, level)):
                 table.flags += ["table_light_grid", "table_faint_sibling"]
+                found.append(table)
+    if questions:
+        # A short divider can stop on both sides of every row line. short_verticals
+        # joins those pieces. Require both ends on the grid, with no extension.
+        def meets(rule, y):
+            return any(abs(h.pos - y) <= SNAP and h.start - SNAP <= rule.pos <= h.end + SNAP for h in horizontal)
+
+        columns = [v for v in short if meets(v, v.start) and meets(v, v.end)]
+        for table in find_tables(horizontal, columns, require_closed=True):
+            if not 2 <= len(table.rows) <= 3 or _overlaps(table, taken + found):
+                continue
+            if any(len(row) != len(table.xs) - 1 or any(c["placeholder"] for c in row) for row in table.rows):
+                continue
+            ys = [row[0]["box"][1] for row in table.rows] + [table.bbox[3]]
+            if not all(any(abs(h.pos - y) <= SNAP and abs(h.start - table.xs[0]) <= SNAP
+                           and abs(h.end - table.xs[-1]) <= SNAP for h in horizontal) for y in ys):
+                continue
+            if (question_rows(table.xs, ys, atoms) and _filled(table, atoms, allow_two=True)
+                    and not _shaded(gray, scale, table, level)):
+                table.flags.append("table_light_grid")
                 found.append(table)
     return found
 
@@ -168,9 +191,9 @@ def _shaded(gray, scale: float, table: Table, level: int) -> bool:
     return bool(shares) and sorted(shares)[len(shares) // 2] > SHADED
 
 
-def _filled(table: Table, atoms: list, sibling: bool = False) -> bool | None:
+def _filled(table: Table, atoms: list, allow_two: bool = False) -> bool | None:
     """Whether text fills the grid's cells in rows and in columns; None when half the cells hold text and it does not.
-    A ``sibling`` repeats the columns of a grid already taken, so two rows show its columns as well as three."""
+    With independent evidence for the columns, two rows of text in them suffice."""
     left, top, right, bottom = table.bbox
     letters = [a for a in atoms if not a.is_space and left < (a.x0 + a.x1) / 2 < right and top < (a.y0 + a.y1) / 2 < bottom]
     cells = [cell for row in table.rows for cell in row if not cell["placeholder"]]
@@ -197,7 +220,7 @@ def _filled(table: Table, atoms: list, sibling: bool = False) -> bool | None:
     in_column = [[i in held for i, cell in enumerate(cells) if cell["col"] == c and cell["colspan"] == 1] for c in range(columns)]
     if len(held) >= FILLED * len(cells) and all(2 * sum(column) >= len(column) for column in in_column):
         return True
-    if (sibling or len(table.rows) >= 3) and sum(sum(column) >= EVERY_ROW * len(table.rows) for column in in_column) >= 2:
+    if (allow_two or len(table.rows) >= 3) and sum(sum(column) >= EVERY_ROW * len(table.rows) for column in in_column) >= 2:
         return True
     return None
 

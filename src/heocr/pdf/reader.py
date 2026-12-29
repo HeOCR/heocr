@@ -1898,7 +1898,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         doc.unread.append(Unread(scope="page", reason=f"class_{page_class}_no_route", page=index, detail=_NO_ROUTE[page_class]))
         return
     # Ruled tables first: their characters go to cells, the rest to lines (D3b).
-    rules = rulings(page) if stats.paths else ([], [])
+    rules = rulings(page, text.atoms) if stats.paths else ([], [])
     field_boxes = [] if not text.invisible and "text_layer_is_ocr" not in flags else None
     tables = find_tables(*rules, boxes=field_boxes)
     if field_boxes:
