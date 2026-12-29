@@ -552,6 +552,13 @@ class OcrRouteTest(unittest.TestCase):
                 self.assertEqual([item.detail.split()[-1] for item in warnings], missing)
                 self.assertTrue(all(item.bbox and item.page == 0 for item in warnings))
 
+    def test_a_missing_single_digit_can_be_reported_even_on_a_mostly_right_layer(self) -> None:
+        with mock.patch("heocr.pdf.reader.DAMAGED_AGREES", 0), \
+                mock.patch("heocr.pdf.layer_numbers.confirmed", lambda numbers, *a, **kw: numbers):
+            doc = self.read_damaged_layer(HEBREW, number=" 6", ocr_recover_lines=False)
+        self.assertEqual(doc.pages[0].route, "ocr")
+        self.assertEqual([u.detail.split()[-1] for u in doc.unread if u.reason == "ocr_layer_number_unread"], ["6"])
+
     def test_no_warning_for_a_retained_layer_or_an_unchecked_number(self) -> None:
         for threshold, route in ((0, "text_layer"), (1.1, "ocr")):
             with self.subTest(route=route), mock.patch("heocr.pdf.reader.DAMAGED_AGREES", threshold), \

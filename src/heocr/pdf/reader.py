@@ -956,7 +956,7 @@ def _replace_damaged_layer(doc: Document, index: int, page, width, height, signa
     figures_kept = not Counter(_NUMBER.findall(layer)) - Counter(_NUMBER.findall(read)) and digits_lost <= DAMAGED_DIGITS_LOST
     if (len(doc.pages) == first[2] + 1 and doc.pages[-1].route == "ocr" and 2 * damaged_words(read) <= damaged
             and _sure_letters(blocks) >= share * _letters_digits(layer) and (figures_kept or not agrees)):
-        if not agrees and not time_up(doc):
+        if not time_up(doc):
             _warn_missing_numbers(doc, index, page, built, read, blocks)
         return True
     for items, count in zip(lists, first):
