@@ -63,14 +63,17 @@ def _letters(line) -> int:
     return sum(ch.isalnum() for ch in line.text)
 
 
-def read(engine, image, found, dpi: int, more=lambda: True, count=lambda total: None):
+def read(engine, image, found, dpi: int, more=lambda: True, count=lambda total: None, *, slopes=None):
     """``pieces.read`` with every piece made straight and ready first, and the second readings a hard photo needs. The first
     readings stand when ``more()`` says there is no time for others, or when Tesseract fails at one. ``count(total)`` is asked
-    before each reading of ``total`` pieces, and gives what to call with the number done so far, or None."""
+    before each reading of ``total`` pieces, and gives what to call with the number done so far, or None. ``slopes`` can supply
+    the leans already measured for this image and these pieces in order."""
     from heocr.ocr import pieces
     from heocr.ocr.tesseract import OcrUnavailable
 
-    lean = {id(piece): value for piece, value in zip(found, leans(image.convert("L"), found))}
+    if slopes is None:
+        slopes = leans(image.convert("L"), found)
+    lean = {id(piece): value for piece, value in zip(found, slopes)}
     straight = {}
 
     def cut(gray, piece, near=False, paper=255):

@@ -725,6 +725,18 @@ class ReaderTest(unittest.TestCase):
     LINES = [Piece((600, 250 + 60 * k), 900, 30, 0.0) for k in range(3)]
     TURNS = {"ocr_try_turns": None}  # the default; the tests that script each reading leave the page as it stands
 
+    def test_bracket_check_uses_the_lean_measured_for_that_piece(self):
+        from heocr.ocr import hardphoto
+
+        engine = Reader(["ראשונה אחת", "שנייה [ ]", "שלישית שלוש"])
+        with mock.patch.object(hardphoto, "leans", return_value=[0.0, 0.12, -0.08]) as measure, \
+                mock.patch.object(hardphoto, "straightened", wraps=hardphoto.straightened) as cut:
+            doc = self.extract(self.LINES, engine)
+        self.assertIn("ocr_photo_pieces", doc.pages[0].flags)
+        self.assertEqual(measure.call_count, 1)
+        middle = [call.kwargs["lean"] for call in cut.call_args_list if call.args[1] == self.LINES[1]]
+        self.assertEqual(middle, [0.12, 0.12])
+
     def test_the_pieces_become_the_page(self):
         engine = Reader(["ראשונה אחת", "שנייה שתיים", "שלישית שלוש"])
         doc = self.extract(self.LINES, engine)

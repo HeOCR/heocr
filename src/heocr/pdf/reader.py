@@ -4377,9 +4377,12 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
             if ruled is not None:
                 pieces = ruledcells.cut_at_lines(ruled, pieces)
             pieces = found.cut_apart(image, pieces)
-            return ruled, pieces, hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc), count=count)
+            # Keep the leans with the reading. A flattened page has its own pieces and leans.
+            slopes = hardphoto.leans(image.convert("L"), pieces)
+            read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc), count=count, slopes=slopes)
+            return ruled, pieces, read, slopes
 
-        ruled, pieces, read = reading(image, pieces)
+        ruled, pieces, read, slopes = reading(image, pieces)
         sheet = None
         if (doc._photo and not time_up(doc) and flatsheet.may_bend(pieces) and (flattener := flatsheet.flattener_for(doc)) is not None
                 and (flat := flattener.flat(image)) is not None):
@@ -4392,7 +4395,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                     pass  # the first reading stands
             if other is not None and flatsheet.sure_text(line for line, _ in other[2]) > flatsheet.SURER * flatsheet.sure_text(line for line, _ in read):
                 sheet, image = flat, flat.image
-                ruled, pieces, read = other
+                ruled, pieces, read, slopes = other
     except OcrUnavailable:
         return None, turn
     result = OcrResult([line for line, _ in read])
@@ -4406,7 +4409,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                 return None, turn
             engine.hebrew_page = True
             try:
-                read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc), count=count)
+                read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc), count=count, slopes=slopes)
             except OcrUnavailable:
                 return None, turn
             result = OcrResult([line for line, _ in read])
@@ -4414,7 +4417,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                 return None, turn
     progress.stage(doc, "ocr")  # its brackets and figures once more
     gray = image.convert("L")
-    boxes = _bracket_boxes(gray, read, pieces)
+    boxes = _bracket_boxes(gray, read, pieces, slopes)
     numbers = _ocr_number_engine(doc)
     number_words = None
     if numbers is not None and numbers is not engine:
@@ -4576,17 +4579,13 @@ def _table_arithmetic(blocks) -> None:
             block.flags.append(UNCONFIRMED)
 
 
-def _bracket_boxes(gray, read, pieces) -> int:
+def _bracket_boxes(gray, read, pieces, slopes) -> int:
     """The boxes printed as "[X]" and "[ ]" among the pieces, put into their lines by the ink between the brackets."""
     from heocr.ocr import bracketcells, hardphoto
     from heocr.ocr.bracketboxes import bracket_boxes
 
-    lean: list[float] = []
-
     def crop(i):
-        if not lean:
-            lean.extend(hardphoto.leans(gray, pieces))
-        return hardphoto.straightened(gray, pieces[i], lean=lean[i])
+        return hardphoto.straightened(gray, pieces[i], lean=slopes[i])
 
     return bracketcells.settle(read, pieces, crop, bracket_boxes)
 
