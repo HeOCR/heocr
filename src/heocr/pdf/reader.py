@@ -6858,7 +6858,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                         final_nuns["ו", "ן"] += corrected.count("ן") - text.count("ן")
                         text = corrected
                         cell_flags.append(repairs.OCR_CELL_FINAL_NUN.rule_id)
-                if getattr(doc._crnn, "sha256", None) == table_signs.CANDIDATE and not in_cell:
+                if table_signs.enabled(doc._crnn) and not in_cell:
                     checked_text, unsure = table_signs.check(crop, text, tesseract_text, isolated=True)
                     if checked_text != text:
                         text = checked_text

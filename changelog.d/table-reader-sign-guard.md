@@ -1,1 +1,1 @@
-- **Check uncertain signs in scanned numbers.** The candidate table reader keeps a range dash supported by the scan and flags uncertain signs and leading figures for review.
+- **Check uncertain signs in scanned numbers.** The table reader keeps a range dash supported by the scan and flags uncertain signs and leading figures for review.

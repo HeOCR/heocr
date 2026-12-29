@@ -1751,7 +1751,7 @@ def read_row_tables(doc, image, tables) -> dict[int, tuple[str | None, dict | No
         cells += [id(cell)] * len(inside)
     lines = [OcrLine(piece.text, piece.bbox, [word.confidence for word in piece.words], words=list(piece.words)) for piece in pieces]
     seen = [k for k, line in enumerate(lines) if (box := line_box(image, line.bbox, 1.0, CROP_MARGIN_X, CROP_MARGIN_Y))[0] < box[2] and box[1] < box[3]]
-    observed = {} if seen and getattr(doc._crnn, "sha256", None) == table_signs.CANDIDATE else None
+    observed = {} if seen and table_signs.enabled(doc._crnn) else None
     readings = reread_lines(doc, image, [lines[k] for k in seen], cells=[cells[k] for k in seen], observed=observed) if seen else None
     out = {}
     for k, reading in zip(seen, readings or ()):

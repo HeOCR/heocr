@@ -4,10 +4,18 @@ from __future__ import annotations
 
 import re
 
-CANDIDATE = "3ff5ffeef167e775695c917f26a790f8b34f9cf32ea8329029587d55716d9587"
+from heocr import models
+
 FLAG = "table_cell_sign_unconfirmed"
 _DASH = str.maketrans("–—−", "---")
+_AMOUNT = re.compile(r"(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?")
+_DECIMAL = re.compile(r"(?:\d+|\d{1,3}(?:,\d{3})+)\.\d{1,2}")
 _RANGE = re.compile(r"(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)")
+
+
+def enabled(reader) -> bool:
+    """Only the shipped specialist can supply the competing cell reading."""
+    return getattr(reader, "sha256", None) == models.TABLE_LINE_READER.sha256
 
 
 def _compact(s):
@@ -102,20 +110,26 @@ def check(image, text, first, raw="", *, isolated=False):
         if _bar(image, len(m[1]) / len(value)):
             return first, False
         return text, True
-    digits = re.sub(r"\D", "", value)
     if value.startswith("§"):
         return text, any(other.count("§") > value.count("§") for other in (prior, raw))
     for other in (prior, _compact(raw)):
         if not other or other == value:
             continue
-        figures = re.sub(r"\D", "", other)
         if "§" in other and "§" not in value:
             return text, True
-        if digits == figures:
-            if ("-" in other and "-" not in value or re.search(r"\d\.\d", other) and "." not in value):
-                return text, True
-        elif figures and (figures[1:] == digits or digits[1:] == figures or
-                          len(digits) >= 2 and figures[1:] == digits[1:]):
+        # An extra thin one can vanish at the edge. A different first
+        # digit alone is weak evidence, especially in a rejected reading.
+        if other == "1" + value and _AMOUNT.fullmatch(other):
+            return text, True
+        # RTL reordering can swap the endpoints. Warn in either order,
+        # but never restore a range from reversed or rejected evidence.
+        match = _RANGE.fullmatch(other)
+        if match and value in (match[1] + match[2], match[2] + match[1]):
+            return text, True
+        if other == "-" + value and _AMOUNT.fullmatch(value):
+            return text, True
+        # Do not mistake alternate thousands grouping for a lost point.
+        if _DECIMAL.fullmatch(other) and other.replace(".", "") == value:
             return text, True
     if isolated and "-" not in value and _faint_bar(image):
         return text, True

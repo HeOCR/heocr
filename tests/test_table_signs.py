@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from PIL import Image, ImageDraw
 
+from heocr import models
 from heocr.ocr import crnn, table_signs
 from tests.test_cell_points import Unsure, cells
 
@@ -45,20 +46,35 @@ class TableSignsTest(unittest.TestCase):
                 self.assertEqual(table_signs.check(crop, chosen, first), (chosen, True))
         self.assertEqual(table_signs.check(crop, "B7 report", "B8 report"), ("B7 report", False))
 
-    def test_reuse_low_confidence_reading_only_for_the_candidate(self):
+    def test_ordinary_disagreement_is_not_a_sign_warning(self):
+        crop = Image.new("L", (100, 30), 255)
+        for chosen, other in (("68", "88"), ("24", "4"), ("7,052", "7.052"),
+                              ("2345", "2.345"), ("48", "48-"), ("32", "132 cats")):
+            with self.subTest(other=other):
+                self.assertEqual(table_signs.check(crop, chosen, other), (chosen, False))
+                self.assertEqual(table_signs.check(crop, chosen, chosen, other), (chosen, False))
+
+    def test_rejected_range_can_warn_but_cannot_replace_the_first_reading(self):
+        crop = Image.new("L", (100, 30), 255)
+        ImageDraw.Draw(crop).rectangle((20, 12, 80, 15), 0)
+        self.assertEqual(table_signs.check(crop, "3762", "3762", "37–62"), ("3762", True))
+        self.assertEqual(table_signs.check(crop, "3762", "62–37"), ("3762", True))
+        self.assertEqual(table_signs.check(crop, "3762", "3762", "62–37"), ("3762", True))
+
+    def test_reuse_low_confidence_reading_only_for_the_shipped_table_reader(self):
         image, lines = cells(["34"])
         piece = lines[0]
         table = SimpleNamespace(rows=[[[piece]]], row_major=False)
-        for pin in ("other", table_signs.CANDIDATE):
-            reader = Unsure(["94"])
+        for pin in ("other", models.TABLE_LINE_READER.sha256):
+            reader = Unsure(["3–4"])
             reader.sha256 = pin
             doc = SimpleNamespace(_crnn=reader, _deadline=None)
             found = crnn.read_row_tables(doc, image, [table])
             self.assertEqual(reader.asked, 1)
-            if pin == table_signs.CANDIDATE:
+            if pin == models.TABLE_LINE_READER.sha256:
                 text, note, _ = found[id(piece)]
                 self.assertIsNone(text)
                 self.assertTrue(note[table_signs.FLAG])
-                self.assertEqual((note["first"], note["second"]), ("34", "94"))
+                self.assertEqual((note["first"], note["second"]), ("34", "3–4"))
             else:
                 self.assertEqual(found, {})
