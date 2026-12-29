@@ -6147,6 +6147,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             from heocr.ocr.header_graphic import review as review_header_graphic
             from heocr.ocr.heading_letters import review as review_heading_letters
             from heocr.ocr.latin_parentheses import review as review_latin_parentheses
+            from heocr.ocr.percentage_range_stop import review as review_percentage_range_stop
             from heocr.ocr.paired_quotes import review as review_quotes
             from heocr.ocr.repeated_heading import review as review_headings
             from heocr.ocr.slanted_quotes import review as review_slanted_quotes
@@ -6173,6 +6174,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             if slanted := review_slanted_quotes(gray, doc.blocks[first:], line_records.by_line):
                 flags = flags + ["ocr_slanted_quotes"]
                 signals["ocr_slanted_quotes"] = slanted
+            if changes := review_percentage_range_stop(gray, doc.blocks[first:], line_records.by_line):
+                flags = flags + ["ocr_percentage_range_stop"]
+                signals["ocr_percentage_range_stop"] = changes
             if quotes := review_quotes(doc.blocks[first:], line_records.by_line, gray):
                 flags = flags + ["ocr_paired_quotes"]
                 signals["ocr_paired_quotes"] = quotes
