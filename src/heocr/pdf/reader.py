@@ -6591,9 +6591,10 @@ def _cell_number_boxes(text, result, geometry, window, scale, offset):
     return found
 
 
-def _cell_to_read(image, box, scale: float, ticks, own_line: bool) -> tuple:
+def _cell_to_read(image, box, scale: float, ticks, own_line: bool = True) -> tuple:
     """(a cell's image for OCR, or None without ink; whether its ink is faint; the tick boxes in it, painted out). With
-    ``own_line`` a line along the cell's side is ink too: it can be a pen's (``cells_with_a_line_of_their_own``)."""
+    ``own_line`` a line along the cell's side is ink too: it can be a pen's (``cells_with_a_line_of_their_own``).
+    Without a grid there is no neighbouring cell to confirm that a line continues."""
     crop = cell_crop(image, box, scale, whole=True)
     in_cell = tickboxes.in_window(ticks, cell_window(image, box, scale, whole=True)) if ticks else []
     if in_cell:
