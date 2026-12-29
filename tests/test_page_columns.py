@@ -355,6 +355,40 @@ class ReadTest(unittest.TestCase):
                 self.assertEqual(doc.pages[0].flags == whole.pages[0].flags, not apart)
                 self.assertEqual(doc._ocr_engines.keys() == whole._ocr_engines.keys(), True)
 
+    def test_only_a_table_straddling_the_end_of_the_gutter_requires_a_retry(self):
+        columns = page_columns.Columns(0.5, 0, 0.3, 0.8)
+
+        def crosses(box, turn=0):
+            return reader._table_crosses_column_end([Mock(kind="table", bbox=box)], columns, 600, 800, turn)
+
+        self.assertTrue(crosses([50, 600, 550, 710]))  # table continues into the foot
+        self.assertTrue(crosses([380, 200, 520, 700], 90))  # top of the turned columns
+        self.assertFalse(crosses([20, 50, 580, 220]))  # wide table entirely above
+        self.assertFalse(crosses([315, 170, 550, 500]))  # list inside the right column
+        self.assertFalse(crosses([30, 670, 570, 750]))  # wide footer
+
+    def test_a_table_that_absorbs_prose_below_its_full_width_heading_retries_the_whole_page(self):
+        image = sheet(head=False)
+        with patch.object(page_columns, "find", return_value=None):
+            whole = self.read(image)
+
+        def mistaken_grid(blocks):
+            # First pass has both sides of the heading, then only the right column of prose.
+            if not mistaken_grid.seen:
+                blocks[0].kind = "table"
+                blocks[0].bbox = [30, 30, 550, 620]
+                mistaken_grid.seen = True
+            return False
+
+        mistaken_grid.seen = False
+        columns = page_columns.Columns(0.5, 0, 0.3, 0.9, (20, 20))
+        with patch.object(page_columns, "find", return_value=columns), patch.object(reader, "numbered_list", side_effect=mistaken_grid):
+            doc = self.read(image)
+        self.assertTrue(mistaken_grid.seen)
+        self.assertNotIn("ocr_columns_apart", doc.pages[0].flags)
+        self.assertEqual(doc.text, whole.text)
+        self.assertEqual(doc.pages[0].flags, whole.pages[0].flags)
+
     def test_a_column_of_text_is_no_sheet_of_numbers(self):
         """A list of figures in it must not take in the text around it. A column that is one table is read as a sheet."""
         sheets = []

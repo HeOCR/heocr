@@ -3972,6 +3972,26 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
             doc.pages[-1].flags.append("reading_order_ocr_header_reference")
 
 
+def _table_crosses_column_end(blocks, columns, width, height, degrees=0) -> bool:
+    """A table around the end of the gutter covers both the unsplit part and a masked column.
+
+    Reading it on a partial page can attach the column's prose to a wide table, or leave out
+    cells on the hidden side. Check the two ends in the original page coordinates.
+    """
+    for y in (columns.top, columns.bottom):
+        if not 0 < y < 1:
+            continue
+        x = columns.x + columns.lean * (y - 0.5)
+        if degrees:
+            x, y, _, _ = orientation.box_before_turn([x, y, x, y], degrees, (1, 1))
+        for block in blocks:
+            if block.kind == "table" and block.bbox:
+                left, top, right, bottom = block.bbox
+                if left < x * width < right and top < y * height < bottom:
+                    return True
+    return False
+
+
 def _ocr_columns_apart(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags, rendered, *,
                        turn=None, select_line_reader=None, **options) -> bool:
     """Read a scanned page of two columns of text one column at a time, each as a page that holds nothing else
@@ -4030,7 +4050,8 @@ def _ocr_columns_apart(doc: Document, index: int, page, width, height, page_clas
             return True
         del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
         return False
-    if all(lists) or len(records) != 2 or any(record.route != "ocr" or "ocr_found_no_text" in record.flags for record in records):
+    if (all(lists) or len(records) != 2 or any(record.route != "ocr" or "ocr_found_no_text" in record.flags for record in records)
+            or _table_crosses_column_end(doc.blocks[first_block:], columns, width, height, turn[0] if turn else 0)):
         # Two numbered lists beside each other are read as two tables from the whole page.
         del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
         doc._route = route
