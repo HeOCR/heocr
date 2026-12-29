@@ -1,19 +1,19 @@
-"""Two columns of text on a scanned page, found before anything on it is taken for a table.
+"""Use the white strip between two columns to order an already recognised scan.
 
-Official notices are often printed in two columns, and a column can hold lists of numbers or small tables. The table steps look
-for numbers and words that line up across the page, and two such columns line up well: one table came out, with a line of each
-column in each of its rows. So the white gap between the columns is looked for first. It stands near the middle of the page and is
-tall, the columns are equally wide, and lines of running text fill them; a table has gaps too, but its cells do not fill the width
-between them. Few entries of a list, or halves of a poem's lines, do either, and their rows stand side by side. Each column is
-then read on its own, as a page on which nothing else is printed.
+A column of notices can contain tables or numbered lists. The strip must divide
+two columns of running text, with full lines on both sides. Rulings, aligned
+short entries and additional columns can all disqualify a gap. Coordinates are
+measured on the upright scan before restoring the page's original orientation.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from PIL import Image
+
+from heocr.contract import Block, Line
 
 LONG_SIDE = 1400  # pixels: the page is looked at this small
 DARKER = 60  # grey levels darker than the paper is ink
@@ -451,22 +451,113 @@ def _between_rows(ink, y: int, way: int) -> int:
     return min(near, key=lambda row: (int(ink[row].sum()), abs(row - y)))
 
 
-def apart(image, columns: Columns, rtl: bool = True) -> list:
-    """The page as two pages of the same size, in reading order: the column read first with all that stands above the two, and the
-    other with all that stands below them. The rest of each is painted as paper."""
-    from heocr.ocr.regions import paper_level
+def _above_footer(blocks, columns, height):
+    """A folio and an imprint can leave the gutter clear right down to the foot.
 
-    width, height = image.size
-    top, bottom = round(columns.top * height), round(columns.bottom * height)
-    pixels = np.asarray(image)
-    middle = (columns.x + columns.lean * (np.arange(height) / height - 0.5)) * width
-    on_right = np.arange(width)[None] >= middle[:, None]
-    down = np.arange(height)[:, None]
-    first = (down < top) | (down < bottom) & (on_right if rtl else ~on_right)
-    level = paper_level(image)
-    pages = []
-    for kept in (first, ~first):
-        page = pixels.copy()
-        page[~kept] = level
-        pages.append(Image.fromarray(page))
-    return pages
+    Keep an isolated bottom band together, even if the imprint spans several lines.
+    """
+    from heocr.pdf.furniture import BAND
+
+    end = 0
+    for block in sorted(blocks, key=lambda b: b.bbox[1]):
+        y = block.bbox[1]
+        if end and (1 - BAND) * height <= y < columns.bottom * height and y - end > TALLEST_LINE * height:
+            return replace(columns, bottom=(end + y) / (2 * height))
+        end = max(end, block.bbox[3])
+    return columns
+
+
+def _band(box, columns, width, height):
+    """Above, right, left or below. A block straddling the gutter or its ends is ambiguous."""
+    x0, y0, x1, y1 = box
+    top, bottom = columns.top * height, columns.bottom * height
+    if y1 <= top:
+        return 0
+    if y0 >= bottom:
+        return 3
+    if y0 < top or y1 > bottom:
+        return None
+    edges = [(columns.x + columns.lean * (y / height - 0.5)) * width for y in (y0, y1)]
+    if x0 >= max(edges):
+        return 1
+    if x1 <= min(edges):
+        return 2
+    return None
+
+
+def _prose(block, table, columns, size, scale):
+    """Recover the two runs of text from a plain, unruled table of long sentences.
+
+    Only accept one complete line per cell, on opposite sides of the same
+    gutter throughout. Keep the recognised strings, including all combining
+    marks. Leave structured cells, checked numbers and uncertain layouts alone.
+    """
+    if (not table or table.horizontal_rules or table.closed or table.header_rows or table.cell_boxes
+            or table.spans or table.rowspans or table.detector_score is not None or block.checks or block.repairs
+            or table.leading_form_words or table.duplicates or not block.cells
+            or len(block.cells) != len(table.rows) or len(table.rows) < TEXT_LINES):
+        return None
+    sides = [], []
+    paragraphs = set(), set()
+    for row, cells in zip(table.rows, block.cells):
+        if len(row) != 2 or len(cells) != 2:
+            return None
+        for index, (pieces, cell) in enumerate(zip(row, cells)):
+            if (len(pieces) != 1 or cell.readings or cell.number_boxes or cell.colspan != 1 or cell.rowspan != 1 or set(cell.flags) - {"crnn_cell_read"}
+                    or any(c.isdigit() for c in cell.text) or sum(any(c.isalpha() for c in w) for w in cell.text.split()) < 4):
+                return None
+            paragraphs[index].add(pieces[0].line.paragraph)
+            box = pieces[0].bbox
+            if _band(box, columns, *size) != index + 1 or box[2] - box[0] < size[0] / 4:
+                return None
+            sides[index].append(Line(cell.text, [v / scale for v in box]))
+    # The layout engine must independently have grouped each column into a
+    # paragraph. Matching long cells alone could be a list of names and posts.
+    if any(len(group) != 1 or ("0", "0") in group for group in paragraphs) or paragraphs[0] == paragraphs[1]:
+        return None
+    blocks = []
+    for lines in sides:
+        box = [op(line.bbox[k] for line in lines) for k, op in enumerate((min, min, max, max))]
+        blocks.append(Block("text", "\n".join(line.text for line in lines), lines=lines, bbox=box, page=block.page,
+                            direction="rtl", source=block.source, tool=block.tool, ocr=block.ocr and block.ocr.copy(),
+                            flags=[f for f in block.flags if f not in ("unruled_table", "ocr_row_major_table")]))
+    return blocks
+
+
+def order(blocks, first, image, scale, rows) -> bool:
+    """Stably partition whole blocks. Do nothing unless both columns can be placed in full."""
+    current = blocks[first:]
+    if not current or any(not b.bbox for b in current):
+        return False
+    columns = find(image)
+    if columns is None or min(columns.text) < TEXT_LINES:
+        return False
+    width, height = image.width / scale, image.height / scale
+    columns = _above_footer(current, columns, height)
+    groups = [[], [], [], []]
+    for block in current:
+        # A letter may project past the gap's end. All line centres must agree,
+        # and a table must fit in its entirety.
+        if block.kind == "text" and block.lines:
+            bands = {_band((x0, (y0 + y1) / 2, x1, (y0 + y1) / 2), columns, width, height)
+                     for x0, y0, x1, y1 in (line.bbox for line in block.lines)}
+            side = bands.pop() if len(bands) == 1 else None
+        else:
+            side = _band(block.bbox, columns, width, height)
+        if side is not None:
+            groups[side].append(block)
+            continue
+        parts = block.kind == "table" and _prose(block, rows.get(id(block)), columns, image.size, scale)
+        if not parts:
+            return False
+        groups[1].append(parts[0])
+        groups[2].append(parts[1])
+    if not all(any(b.kind == "text" for b in group) for group in groups[1:3]):
+        return False
+    if all(any(b.kind == "table" for b in group) for group in groups[1:3]):
+        return False  # in particular, two numbered lists beside one another
+    ordered = [block for group in groups for block in group]
+    if len(current) == len(ordered) and all(a is b for a, b in zip(current, ordered)):
+        return False
+    blocks[first:] = ordered
+    return True

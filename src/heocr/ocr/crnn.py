@@ -250,10 +250,6 @@ def _right_to_left_list(seen: str, first: str) -> bool:
     return commas > 1 or not re.search(r"\d,\d{3}(?!\d)", first)
 
 
-# A date or a number of a file, or two dates, with an item's number at the right: "5.10.2011 .2", as it looks from the left.
-_ITEM_AT_RIGHT = re.compile(r"[\d./\s–—-]*\d(?:\s+\.\d{1,2}|(?<=[./]\d{4})\s+\d{1,2})")
-
-
 def _goes_on_from_english(k: int, texts, boxes, cells=None) -> bool:
     """Whether line ``k`` stands right under an English line, or under numbers that do: a list of numbers there goes on from the
     left, however its commas stand. ``cells`` says which cell each line is in; only lines of one cell count."""
@@ -269,11 +265,9 @@ def _goes_on_from_english(k: int, texts, boxes, cells=None) -> bool:
             return bool(re.search("[A-Za-z]{2}", texts[k])) and not re.search("[א-ת]", texts[k])
 
 
-def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: bool = True, english_above=None,
-               in_column: bool = False) -> LineReading:
+def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: bool = True, english_above=None) -> LineReading:
     """The reading with its words in the order nearer to ``first``, Tesseract's text of the line, which knows its direction, and
-    with its look-alikes settled by it. ``english_above`` is called to ask whether the line goes on from an English one.
-    ``in_column``: the line is of a Hebrew page's column that is read by itself; figures there can start with an item's number."""
+    with its look-alikes settled by it. ``english_above`` is called to ask whether the line goes on from an English one."""
     if not first.strip():
         return reading
     reading = reading._replace(text=settle_look_alikes(reading.text, first), left=reading.left and settle_look_alikes(reading.left, first))
@@ -286,8 +280,7 @@ def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: b
     if reading.left is not None and reading.left != reading.text:
         english = re.search("[A-Za-z]{2}", reading.left) and not re.search("[א-ת]", reading.left + first)
         if english or near(reading.left) > near(reading.text) and not (
-                (_right_to_left_list(reading.left, first) or in_column and _ITEM_AT_RIGHT.fullmatch(reading.left.strip()))
-                and not (english_above and english_above())):
+                _right_to_left_list(reading.left, first) and not (english_above and english_above())):
             reading = reading._replace(text=reading.left)
     signs = signed(first), signed(reading.text)
     if sorted(signs[0]) == sorted(signs[1]):
@@ -1423,8 +1416,7 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
         position += len(boxes)
         original = block.text
         above = partial(_goes_on_from_english, texts=[line.text for line in block.lines], boxes=[line.bbox for line in block.lines])
-        readings = [reading and ordered_as(reading, line.text, line._words, restore_slashes=_settles_words(reader), english_above=partial(above, k),
-                                           in_column=bool(getattr(doc, "_reading_columns", False)))
+        readings = [reading and ordered_as(reading, line.text, line._words, restore_slashes=_settles_words(reader), english_above=partial(above, k))
                     for k, (line, reading) in enumerate(zip(block.lines, readings, strict=True))]
         readings = [reading and reading._replace(text=_settled_by(reader, reading, line._words)) for line, reading in zip(block.lines, readings, strict=True)]
         joined = [k for k, reading in enumerate(readings) if lists_reader and reading and may_join_numbers(reading.text)]
@@ -1454,14 +1446,6 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
             block.flags.append("crnn_empty_line")
             readings = [None if nothing and _sureness(line) >= EMPTY_LINE_SURE else reading
                         for line, nothing, reading in zip(block.lines, empty, readings, strict=True)]
-        if getattr(doc, "_reading_columns", False):
-            turned = [line for line, reading in zip(block.lines, readings, strict=True)
-                      if reading is None and _ITEM_AT_RIGHT.fullmatch(line.text.strip())]
-            for line in turned:  # Tesseract's own line, read from the left
-                line.text = logical_with_order(line.text.strip())[0]
-                line._align_words()
-            if turned:
-                block.text = "\n".join(line.text for line in block.lines)
         if all(reading is None for reading in readings):
             if notes:
                 block.checks = {**(block.checks or {}), "number_readings": [*((block.checks or {}).get("number_readings") or ()), *notes]}

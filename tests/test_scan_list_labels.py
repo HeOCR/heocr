@@ -27,12 +27,12 @@ class Numbers(Reader):
 
 
 def scan(numbers, *, votes=((".4", 88), (".4", 79)), rtl=True,
-         lang="heocr_modern_measured", stop=lambda: False, table=False, in_column=False, **options):
+         lang="heocr_modern_measured", stop=lambda: False, table=False, **options):
     page, original = list_page(**options)
     engine = Reader(*votes)
     engine.lang = lang
     return recover(engine, lambda: numbers, page, original, rtl=rtl, stop=stop,
-                   whole={id(original.lines[2])} if table else (), in_column=in_column)
+                   whole={id(original.lines[2])} if table else ())
 
 
 class ScanListLabelTest(unittest.TestCase):
@@ -84,22 +84,6 @@ class ScanListLabelTest(unittest.TestCase):
         self.assertFalse(scan(conflict).added)
         self.assertEqual(len(conflict.batches), 1)
         self.assertFalse(scan(None).added)
-
-    def test_in_a_column_by_itself_a_number_stands_anywhere_and_before_a_date(self):
-        for options in (dict(width=1400), dict(body="4.10.2011"), dict(width=1400, body="4.10.2011")):
-            with self.subTest(options=options):
-                self.assertFalse(scan(Numbers(), **options).added)
-                got = scan(Numbers(), in_column=True, **options)
-                self.assertEqual(got.added, ["4."])
-                self.assertEqual(got.unread, [])
-
-    def test_in_a_column_by_itself_the_evidence_is_the_same(self):
-        for options in (dict(anchor=None), dict(anchor="6."), dict(offset=35), dict(dot=False), dict(high=True),
-                        dict(votes=((".4", 85), (".3", 90)))):
-            with self.subTest(options=options):
-                self.assertFalse(scan(Numbers(), in_column=True, width=1400, body="4.10.2011", **options).added)
-        self.assertFalse(scan(Numbers(original=(("8", 53), ("4", 65))), in_column=True).added)
-        self.assertFalse(scan(Numbers(retry=(("7", 98), ("7", 98))), in_column=True).added)
 
     def test_time_limit_before_or_after_retry_leaves_the_marker_unread(self):
         for times, batches in (((False, True), 1), ((False, False, True), 2)):

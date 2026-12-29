@@ -817,6 +817,12 @@ nothing and the head is sure, the two are joined with `basis: scan_link`; its lo
 one table (logit −12 or less), the join is undone and `checks.scan_table.rule_join_vetoed` names the rules' basis.
 It is on by default since 0.4.16.
 
+On ordinary Hebrew scans, a long white gap between two columns of running text can also guide reading order.
+heocr keeps the text it read on the whole page and places the right column before the left, between the heading
+and the notes. The page flag `ocr_columns_apart` marks a change. Tables inside a column move as a unit.
+A plain unruled table across the gap can become two text blocks when each cell is a long line of prose.
+A ruling, a checked number or an ambiguous boundary keeps such a table intact.
+
 ### Historical print with router v2
 
 ```sh
@@ -1272,11 +1278,6 @@ or aligned rows of numbers keep their order.
 The same option reads the whole row at the foot of a scanned or photographed Hebrew page last: a title or date with the page number
 at the other side, clear of all the text above it. On a page of two columns the title would otherwise end the first column.
 These pages carry `ocr_page_foot_last`.
-
-A scanned page printed in two columns of text is read one column at a time: what stands above the columns, the first column to its end,
-the other column, and what stands below them. The columns are told by the white gap near the middle of the page and by lines of
-running text that fill the width on its sides, before any table is looked for, so no table is laid over both. A page whose gap or
-text is not clear is read as before, and so is one with more columns of text above or below those two, or a list, a table of contents or a poem in halves, where the rows at the two sides belong together. Pages read this way carry `ocr_columns_apart`.
 
 Wrapped-row recovery handles a scanned table row that spans several printed lines between two horizontal rules. When aligned headings and gaps establish the columns, the reader groups the existing OCR words into cells. The page signal `ocr_wrapped_rule_tables` counts recovered tables, and each carries the block flag `ocr_wrapped_rule_body`. It is on by default since 0.4.9; `--no-ocr-wrapped-rule-tables` (Python `ocr_wrapped_rule_tables=False`) turns it off.
 

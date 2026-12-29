@@ -2,11 +2,10 @@
 
 import unittest
 
-from heocr.contract import Block, Cell, Line
+from heocr.contract import Block, Line
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from heocr.pdf import page_foot
-from heocr.pdf.column_lists import _shares, cells_from_text, lists_in_columns, numbered_items, numbered_list, put_list
-from heocr.pdf.ocrrows import Piece, TableRows
+from heocr.pdf.column_lists import _shares, cells_from_text, lists_in_columns, put_list
 
 WIDTH = 1000
 RIGHT, LEFT = 960, 480  # where the two text columns begin
@@ -38,31 +37,6 @@ PLANS = [("סוג", "מספר"), ("שינוי", "ק/ 12"), ("כפיפות", "ק/
 
 def plans(right=RIGHT, top=400, pairs=PLANS, second=110):
     return [row(top + 30 * k, (right, a), (right - second, b)) for k, (a, b) in enumerate(pairs)]
-
-
-class NumberedItemsTests(unittest.TestCase):
-    def test_a_column_of_numbered_items(self):
-        def column(*texts, cells=None):
-            blocks = [Block("text", "\n".join(texts), lines=[Line(text, [0, 0, 9, 9]) for text in texts])]
-            return blocks + ([Block("table", cells=[[Cell(text) for text in row] for row in cells])] if cells else [])
-
-        self.assertTrue(numbered_list(column("1. פריט", "2. 3.5.2019", ".3 פריט", "שורה נוספת", "4 פריט")))
-        self.assertTrue(numbered_list(column("פריט", cells=[["1.", "פריט"], ["2.", "פריט"], ["3.", "פריט"]])))
-        self.assertFalse(numbered_list(column("3.5.2019", "120 פריטים", "פריט", "1. פריט")))
-        self.assertFalse(numbered_list(column("1. פריט", "2. פריט")))
-        self.assertFalse(numbered_list([]))
-
-    def test_items_counted_one_by_one(self):
-        def table(*rows):
-            line = row(100, *((900 - 200 * k, text) for k, text in enumerate(filter(None, sum(rows, ())))))
-            words = iter(line.words)
-            return TableRows([[[Piece(line, [next(words)])] if text else [] for text in cells] for cells in rows])
-
-        for rows in ((("1.", "צבע"), ("2.", "3.10.2030"), (".3", "עץ")), (("גג", "6"), ("קיר", "7"), ("רצפה", "8."))):
-            self.assertTrue(numbered_items(table(*rows)))
-        for rows in ((("1.", "צבע"), ("3.", "עץ")), (("גוש", "שטח"), ("1", "24"), ("2", "30")), (("1", ""), ("", "עץ")),
-                     (("1.", "צבע", "20"), ("2.", "עץ", "30"))):
-            self.assertFalse(numbered_items(table(*rows)))
 
 
 class FindTests(unittest.TestCase):
@@ -121,12 +95,6 @@ class FindTests(unittest.TestCase):
             with self.subTest(heading=heading.words[1].bbox):  # evenly spaced words are no row, wide or not
                 self.assertEqual(len(self.page([*self.pairs(*self.PAIRS), heading])[0].rows), 4)
 
-    def test_a_heading_without_the_gap_does_not_hide_a_column(self):
-        body = [("חלקה א", "14", "305"), ("חלקה ב", "27", "118"), ("חלקה ג", "35", "240"), ("חלקה ד", "48", "912")]
-        lines = [row(400, (RIGHT, "שם החלקה בגינה"), (700, "שטח")), *(row(430 + 30 * k, (960, a), (830, b), (700, c)) for k, (a, b, c) in enumerate(body))]
-        table, = self.page(lines)
-        self.assertEqual(rows(table)[1:], [list(r) for r in body])
-
     def test_a_space_inside_some_cells_is_no_column(self):
         lines = [row(400 + 30 * k, (RIGHT, "חלקה"), *more, (700, "דרך")) for k, more in enumerate([[(890, "מקודם")], [], [(890, "אחרת")], []])]
         self.assertEqual([len(table.rows[0]) for table in self.page(lines)], [2])
@@ -174,71 +142,9 @@ class FindTests(unittest.TestCase):
             lines.append(row(400 + 30 * k, *placed))
         self.assertEqual(len(self.page(lines)), 0)
 
-    def test_running_text_with_spaces_under_each_other_is_no_table(self):
-        """Three short justified lines of a narrow column, with a wide space at one place; a list there ends where its cells do."""
-        def lines(ends):
-            return [OcrLine("", [end, y, RIGHT, y + 20], words=[OcrWord("מילה", [a, y, b, y + 20], 95.0) for a, b in ((end, 700), (732, RIGHT))])
-                    for y, end in zip((400, 430, 460), ends)]
-
-        page = text(RIGHT, 100, 9) + text(RIGHT, 500, 9)
-        edge = min(line.bbox[0] for line in page)
-        for name, ends, count in (("text", [edge] * 3, 0), ("a list", [edge, edge + 40, edge + 25], 1)):
-            with self.subTest(name):
-                self.assertEqual(len(lists_in_columns(page + lines(ends), WIDTH, True)), count)
-                self.assertEqual(len(lists_in_columns(page + lines(ends), WIDTH)), 1)
-
     def test_lines_with_dot_leaders_are_no_table(self):
         lines = [row(400 + 30 * k, (RIGHT, "פרק ............"), (640, str(20 + 7 * k))) for k in range(4)]
         self.assertEqual(len(self.page(lines)), 0)
-
-    def test_a_wide_list_above_a_column_is_not_cut_in_the_middle_of_the_page(self):
-        people = [("דנה", "מנהלת הגינה", "קומה א", "12"), ("יואב", "גנן", "קומה ב", "305"), ("נועה", "רכזת", "קומה ג", "7"), ("אורי", "שומר", "קומה א", "48")]
-        wide = [row(100 + 30 * k, *zip((960, 760, 420, 150), person)) for k, person in enumerate(people)]
-        table, = lists_in_columns([*wide, *text(RIGHT, 300, 12)], WIDTH, True)
-        self.assertEqual(rows(table), [list(person) for person in people])
-
-    def test_a_list_goes_on_past_a_cell_of_two_lines_and_a_value_not_read(self):
-        body = [("גינה", "חלק מן", "14"), (None, "השטח", None), ("חצר", "כל השטח", "27"), ("שביל", None, None), ("גדר", "חלק מן", "35"), ("שער", "כל השטח", "42"), (None, "השטח", None)]
-        lines = [row(100 + 30 * k, *((x, cell) for x, cell in zip((960, 840, 640), r) if cell)) for k, r in enumerate(body)]
-        after = text(RIGHT, 340, 6)
-        table, = lists_in_columns([*lines, *after], WIDTH, True)
-        self.assertEqual(rows(table), [[cell or "" for cell in r] for r in body])
-        self.assertEqual(lists_in_columns([*lines, *after, *text(LEFT, 100, 20)], WIDTH), [])  # a page that was not taken apart: as before
-
-    def test_words_beside_some_lines_of_text_make_no_list(self):
-        lines = [row(100 + 30 * k, (860, "שורה של טקסט בחוק"), *([(980, "הערה")] if k in (0, 3, 7) else [])) for k in range(12)]
-        self.assertEqual(lists_in_columns(lines, WIDTH, True), [])
-
-    def test_rows_of_many_cells_evenly_apart_are_no_loose_text(self):
-        body = [("גוש", str(20 + k), "עד", str(30 + k), "כן") for k in range(8)]
-        lines = [row(100 + 30 * k, *zip((960, 895, 840, 785, 730), r)) for k, r in enumerate(body)]
-        table, = lists_in_columns([*lines, *text(RIGHT, 370, 6)], WIDTH, True)
-        self.assertEqual(len(table.rows), 8)
-
-    def test_a_first_column_with_one_value_for_the_last_rows(self):
-        body = [("סוג", "הדבר", "מספר"), ("הגן", "שנמצא", "כולל"), ("כאן", "ונספר", "הכול"), ("גינה", "עצים", "14"), ("חצר", "שיחים", "27"), ("", "פרחים", "31"), ("", "דשא", "35"), ("", "אבנים", "42")]
-        lines = [row(100 + 30 * k, *((x, cell) for x, cell in zip((960, 840, 640), r) if cell)) for k, r in enumerate(body)]
-        table, = lists_in_columns([*lines, *text(RIGHT, 370, 6)], WIDTH, True)
-        self.assertEqual(rows(table), [list(r) for r in body])
-
-    def test_loose_lines_of_text_below_a_list_are_none_of_its_rows(self):
-        body = [("גינה", "14"), ("חצר", "27"), ("שביל", "31"), ("גדר", "35")]
-        lines = [row(100 + 30 * k, (960, a), (700, b)) for k, (a, b) in enumerate(body)]
-        loose = [row(220 + 30 * k, (960, "מילה"), (890, "ועוד"), (820, "מילה"), (750, "כאן"), (690, "ועוד"), (620, "אחת")) for k in range(3)]
-        table, = lists_in_columns([*lines, *loose, *text(RIGHT, 310, 6)], WIDTH, True)
-        self.assertEqual(rows(table), [list(r) for r in body])
-
-    def test_a_column_that_most_rows_leave_empty(self):
-        body = [("גינה", "חלק", "", "14"), ("חצר", "חלק", "5", "27"), ("שביל", "חלק", "", "31"), ("גדר", "חלק", "8", "35"), ("שער", "חלק", "", "42"), ("בור", "חלק", "", "46")]
-        lines = [row(100 + 30 * k, *((x, cell) for x, cell in zip((960, 860, 740, 640), r) if cell)) for k, r in enumerate(body)]
-        table, = lists_in_columns([*lines, *text(RIGHT, 310, 6)], WIDTH, True)
-        self.assertEqual(rows(table), [list(r) for r in body])
-
-    def test_short_last_lines_of_paragraphs_do_not_make_text_a_list(self):
-        lines = []
-        for k in range(4):
-            lines += [*text(RIGHT, 100 + 120 * k, 3), row(190 + 120 * k, (RIGHT, "סוף פסקה"))]
-        self.assertEqual(lists_in_columns(lines, WIDTH, True), [])
 
     def test_a_page_with_one_column_of_text_is_left_alone(self):
         across = [row(100 + 30 * k, (RIGHT - 9 * (k % 5), "שורה אחת ארוכה של טקסט רגיל שעוברת לכל רוחב הדף בלי שום רווח באמצע שלה כלל")) for k in range(20)]
@@ -296,45 +202,6 @@ class PlaceTests(unittest.TestCase):
         blocks = [block(lines)]
         self.assertTrue(self.put(blocks, lines))
         self.assertEqual(cells(blocks[0]), [list(pair) for pair in PLANS])
-
-    def test_two_rows_that_the_reading_order_mixed_up_stay_a_list(self):
-        lines = [row(400 + 30 * k, (x, pair[c])) for k, pair in enumerate(PLANS) for c, x in enumerate((RIGHT, 850))]
-        lines[1], lines[2] = lines[2], lines[1]  # the second row begins before the first one ends
-        blocks = [block(lines)]
-        self.assertTrue(self.put(blocks, lines))
-        self.assertEqual(cells(blocks[0]), [list(pair) for pair in PLANS])
-
-    def test_a_heading_read_one_cell_after_the_other(self):
-        heads = [("סוג", "מספר"), ("הדבר", "הדברים"), ("שנמצא", "שנספרו")]
-        body = [("גינה", "14"), ("חצר", "27"), ("שביל", "31"), ("גדר", "35")]
-        lines = [row(400 + 30 * k, (x, pair[c])) for k, pair in enumerate(heads + body) for c, x in enumerate((RIGHT, 780))]
-        table, = lists_in_columns(lines, WIDTH, True)
-        read = [*lines[0:6:2], *lines[1:6:2], *lines[6:]]  # the first heading, the second one, then row by row
-        for one_column in (True, False):  # a page that was not taken apart: as before
-            with self.subTest(one_column=one_column):
-                blocks = [block(read)]
-                given = cells_from_text(blocks, 0, table, 2)
-                self.assertEqual(put_list(blocks, 0, table, given, one_column), one_column)
-        by_column = [block([*lines[::2], *lines[1::2]])]
-        self.assertFalse(put_list(by_column, 0, table, cells_from_text(by_column, 0, table, 2), True))
-
-    def test_a_cell_whose_line_was_cut_in_two_is_still_found(self):
-        def cut(line, *texts):
-            x0, y0, x1, y1 = line.bbox
-            third = (x1 - x0) / 3
-            return [Line(texts[0], [x1 - third, y0, x1, y1]), Line(texts[1], [x0, y0, x0 + third, y1])]
-
-        pairs = [("גינה קטנה", "12"), *PLANS]
-        lines = [row(400 + 30 * k, (x, pair[c])) for k, pair in enumerate(pairs) for c, x in enumerate((RIGHT, 780))]
-        for parts, placed in ((("גינה", "קטנה"), True), (("ג", "ק"), False)):  # the second has lost most of the cell
-            with self.subTest(parts=parts):
-                made = block(lines)
-                made.lines[:1] = cut(made.lines[0], *parts)
-                made.text = "\n".join(line.text for line in made.lines)
-                blocks = [made]
-                self.assertEqual(self.put(blocks, lines), placed)
-                if placed:
-                    self.assertEqual(cells(blocks[0]), [list(pair) for pair in pairs])
 
     def test_a_list_on_a_page_whose_foot_is_read_last(self):
         def part(lines):

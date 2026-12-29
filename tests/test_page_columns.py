@@ -1,6 +1,5 @@
-"""Two columns of text on a scanned page are found and read one at a time: drawn pages and a scripted engine, invented text only."""
+"""Two columns of text on a scanned page keep their whole-page OCR: drawn pages and a scripted engine, invented text only."""
 
-from dataclasses import replace
 from io import BytesIO
 import random
 import unittest
@@ -10,7 +9,7 @@ import heocr
 import numpy as np
 from PIL import Image, ImageDraw
 
-from heocr.contract import Page
+from heocr.contract import Block, Cell, Line
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.pdf import ocrrows, page_columns, reader
 
@@ -278,17 +277,6 @@ class FindTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertIsNone(page_columns.find(image))
 
-    def test_the_page_is_parted_in_reading_order(self):
-        image = sheet(foot=True).convert("RGB")
-        columns = page_columns.find(image)
-        for rtl, first, second in ((True, RIGHT, LEFT), (False, LEFT, RIGHT)):
-            pages = page_columns.apart(image, columns, rtl)
-            ink = [[page.convert("L").crop(box).getextrema()[0] < 100 for box in ((0, 90, 1000, 120), (first[0], 190, first[1], 1220),
-                                                                                (second[0], 190, second[1], 1220), (0, 1290, 1000, 1320))]
-                   for page in pages]
-            self.assertEqual(ink, [[True, True, False, False], [False, False, True, True]])
-            self.assertEqual({page.size for page in pages}, {SIZE})
-
 
 def on_its_head(image) -> bool:
     """Whether the bar over each letter that ``print_word`` draws lies under it."""
@@ -298,7 +286,7 @@ def on_its_head(image) -> bool:
 
 
 class ReadTest(unittest.TestCase):
-    def read(self, image, short_list=(), **options):
+    def read(self, image):
         """What the reader makes of ``image`` with an engine that reads one line of each column wherever it sees print."""
         def recognize(page, dpi=300, psm=None, **_):
             self.modes.append(psm)
@@ -310,8 +298,6 @@ class ReadTest(unittest.TestCase):
                 for name, (x0, x1) in (("ימין", RIGHT), ("שמאל", LEFT)):
                     if gray.crop((x0, y, x1, y + 12)).getextrema()[0] < 100:
                         found = [OcrWord(text, [x0 + 105 * k, y, x0 + 105 * k + 90, y + 12], 95) for k, text in enumerate((name, "שורה", "בגינה", str(n)))]
-                        if y in short_list and name == "ימין":
-                            found = [OcrWord(text, [x, y, x + 90, y + 12], 95) for x, text in ((850, "גוש"), (700, str(3000 + n)), (550, str(40 + n)))]
                         lines.append(OcrLine(" ".join(w.text for w in found), [x0, y, x1, y + 12], [95] * 4, ("1", str(len(lines))), found))
             return OcrResult(lines)
 
@@ -322,143 +308,110 @@ class ReadTest(unittest.TestCase):
         stream = BytesIO()
         image.save(stream, "PNG", dpi=(120, 120))
         with patch.object(reader, "engine_for", return_value=engine), patch.object(reader, "_ocr_number_engine", return_value=None):
-            return heocr.extract(stream.getvalue(), **options)
+            return heocr.extract(stream.getvalue())
 
-    def test_each_column_is_read_to_its_end(self):
-        doc = self.read(sheet(head=False))
-        page, = doc.pages
-        self.assertIn("ocr_columns_apart", page.flags)
-        sides = [word for block in doc.blocks for word in block.text.split() if word in ("ימין", "שמאל")]
-        self.assertEqual(sides, ["ימין"] * len(ROWS) + ["שמאל"] * len(ROWS))
-        self.assertFalse(doc._reading_columns)
-
-    def test_a_short_list_in_a_column_is_a_table(self):
-        listed = ROWS[12:18]
-
-        def right(draw, x0, x1, y):
-            cells(draw, (550, 700, 850), y, 90) if y in listed else words(draw, x0, x1, y)
-
-        doc = self.read(sheet(right=right, head=False), listed)
-        self.assertIn("ocr_columns_apart", doc.pages[0].flags)
-        self.assertIn("ocr_lists_in_columns", doc.pages[0].flags)
-        self.assertEqual([len(block.cells) for block in doc.blocks if block.kind == "table"], [len(listed)])
-
-    def test_two_numbered_lists_leave_the_page_whole(self):
-        image = sheet(head=False)
-        with patch("heocr.pdf.page_columns.find", return_value=None):
-            whole = self.read(image)
-        for lists, apart in (([True, True], False), ([True, False], True), ([False, True], True)):
-            with self.subTest(lists), patch.object(reader, "numbered_list", side_effect=lists):
-                doc = self.read(image)
-                self.assertEqual("ocr_columns_apart" in doc.pages[0].flags, apart)
-                self.assertEqual([block.text for block in doc.blocks] == [block.text for block in whole.blocks], not apart)
-                self.assertEqual(doc.pages[0].flags == whole.pages[0].flags, not apart)
-                self.assertEqual(doc._ocr_engines.keys() == whole._ocr_engines.keys(), True)
-
-    def test_only_a_table_straddling_the_end_of_the_gutter_requires_a_retry(self):
-        columns = page_columns.Columns(0.5, 0, 0.3, 0.8)
-
-        def crosses(box, turn=0):
-            return reader._table_crosses_column_end([Mock(kind="table", bbox=box)], columns, 600, 800, turn)
-
-        self.assertTrue(crosses([50, 600, 550, 710]))  # table continues into the foot
-        self.assertTrue(crosses([380, 200, 520, 700], 90))  # top of the turned columns
-        self.assertFalse(crosses([20, 50, 580, 220]))  # wide table entirely above
-        self.assertFalse(crosses([315, 170, 550, 500]))  # list inside the right column
-        self.assertFalse(crosses([30, 670, 570, 750]))  # wide footer
-
-    def test_a_table_that_absorbs_prose_below_its_full_width_heading_retries_the_whole_page(self):
+    def test_same_ocr_calls_with_or_without_the_gap(self):
         image = sheet(head=False)
         with patch.object(page_columns, "find", return_value=None):
             whole = self.read(image)
-
-        def mistaken_grid(blocks):
-            # First pass has both sides of the heading, then only the right column of prose.
-            if not mistaken_grid.seen:
-                blocks[0].kind = "table"
-                blocks[0].bbox = [30, 30, 550, 620]
-                mistaken_grid.seen = True
-            return False
-
-        mistaken_grid.seen = False
-        columns = page_columns.Columns(0.5, 0, 0.3, 0.9, (20, 20))
-        with patch.object(page_columns, "find", return_value=columns), patch.object(reader, "numbered_list", side_effect=mistaken_grid):
+            modes = self.modes
+        with patch.object(page_columns, "order", wraps=page_columns.order) as order:
             doc = self.read(image)
-        self.assertTrue(mistaken_grid.seen)
-        self.assertNotIn("ocr_columns_apart", doc.pages[0].flags)
-        self.assertEqual(doc.text, whole.text)
-        self.assertEqual(doc.pages[0].flags, whole.pages[0].flags)
-
-    def test_a_column_of_text_is_no_sheet_of_numbers(self):
-        """A list of figures in it must not take in the text around it. A column that is one table is read as a sheet."""
-        sheets = []
-
-        def whole(doc, index, engine, image, *options, **more):
-            sheets.append([side for side, (x0, x1) in (("right", RIGHT), ("left", LEFT))
-                           if np.asarray(image.convert("L"))[200:1200, x0:x1].min() < 100])
-            return False
-
-        with (patch("heocr.pdf.numeric_grid.candidate", return_value=True), patch("heocr.ocr.table_turns.numeric_turn", return_value=0),
-              patch.object(reader, "_numeric_sheet", side_effect=whole)):
-            for image, expected in ((sheet(head=False), []), (sheet(right=table_row, head=False), [["right"]])):
-                sheets.clear()
-                self.assertIn("ocr_columns_apart", self.read(image).pages[0].flags)
-                self.assertEqual(sheets, expected)
-
-    def test_a_second_short_list_is_still_looked_for_below_the_first(self):
-        """A column can hold two short lists apart: the search for the second goes on in what the first one left."""
-        first = ROWS[5:8]
-        table = ocrrows.TableRows([[[ocrrows.Piece(None, None)]]], lines=[])  # stands for a table found elsewhere
-        looked = []
-
-        def fake_table_rows(lines, *_, **__):
-            held = [line for line in lines if line.bbox[1] in first]
-            if not held:
-                return []
-            table.lines = held
-            return [replace(table, rows=[[[ocrrows.Piece(line, line.words)] for line in held]])]
-
-        real = reader.lists_in_columns
-
-        def look(lines, width, one=False):
-            looked.append({line.bbox[1] for line in lines})
-            return real(lines, width, one)
-
-        with (patch.object(reader, "table_rows", side_effect=fake_table_rows), patch.object(reader, "lists_in_columns", side_effect=look)):
-            self.read(sheet(head=False), short_list=ROWS[12:18])
-        self.assertTrue(looked, "the short-list search was skipped once a table was found")
-        self.assertFalse(looked[0] & set(first), "the rows already given to a table were looked at again")
-
-    def test_short_lists_are_no_reason_to_read_a_column_again(self):
-        with patch.object(reader, "_reads_photos", return_value=True), patch.object(reader, "columns_apart", return_value=True) as looked:
-            self.assertNotIn("ocr_pieces_for_misread_tables", self.read(sheet(head=False)).pages[0].flags)
-            looked.assert_not_called()
-            self.read(sheet(table_row, table_row))
-            looked.assert_called()
-
-    def test_a_sheet_on_its_head(self):
-        """The number sheet's own check turns one column: the page is then turned as a whole, so that its columns come in order."""
-        def number_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags, turn=0, probed=False, inked=None):
-            if not on_its_head(image) or np.asarray(image.convert("L"))[:, :500].min() < 100:
-                return False
-            doc.pages.append(Page(index, width, height, page_class, "ocr", {**signals, "ocr_page_turn_degrees": 180}, {"chars_ocr": 0}, flags))
-            return True
-
-        with patch.object(reader, "_automatic_sheet", side_effect=number_sheet):
-            doc = self.read(sheet(head=False).rotate(180))
-        page, = doc.pages
-        self.assertEqual(page.signals["ocr_page_turn_degrees"], 180)
-        self.assertIn("ocr_columns_apart", page.flags)
-        sides = [word for block in doc.blocks for word in block.text.split() if word in ("ימין", "שמאל")]
-        self.assertEqual(sides, ["ימין"] * len(ROWS) + ["שמאל"] * len(ROWS))
-
-    def test_a_column_is_read_as_one_column(self):
-        """Tesseract looks for columns by itself, and takes the numbers of a list's items for one."""
-        self.assertIn("ocr_columns_apart", self.read(sheet(head=False)).pages[0].flags)
-        self.assertEqual(self.modes.count(4), 2)
-        self.assertNotIn(None, self.modes)  # 6 is for the pieces read again
-        self.read(sheet(table_row, table_row))
+        self.assertTrue(order.called)
+        self.assertEqual(self.modes, modes)
         self.assertNotIn(4, self.modes)
+        self.assertCountEqual([line.text for b in doc.blocks for line in b.lines or []],
+                              [line.text for b in whole.blocks for line in b.lines or []])
+        self.assertEqual(doc.unread, whole.unread)
 
-    def test_a_table_stays_whole(self):
-        self.assertNotIn("ocr_columns_apart", self.read(sheet(table_row, table_row)).pages[0].flags)
+
+class OrderTest(unittest.TestCase):
+    def setUp(self):
+        self.image = sheet(head=False)
+        self.columns = page_columns.Columns(0.5, 0, 0.1, 0.9, (15, 15))
+        gap = patch.object(page_columns, "find", return_value=self.columns)
+        self.addCleanup(gap.stop)
+        gap.start()
+
+    def order(self, blocks, tables=None, first=0):
+        return page_columns.order(blocks, first, self.image, 2, tables or {})
+
+    def test_only_order_changes(self):
+        def line(text, box):
+            return Block("text", text, bbox=box, lines=[Line(text, box)])
+
+        prior = Block("text", "דף אחר")
+        title = line("שער", [100, 25, 400, 34])
+        right = line("כּוֹתֶרֶת 1820—1834", [261, 100, 467, 109])
+        left = line("מילה בקצה לבחור", [34, 100, 240, 109])
+        chart = line("שרטוט", [320, 160, 440, 170])
+        table = Block("table", bbox=[50, 170, 190, 260], cells=[[Cell("א"), Cell("ב")], [Cell("ג"), Cell("ד")]])
+        note = line("הערה", [40, 650, 467, 660])
+        blocks = [prior, right, left, note, title, table, chart]
+        before = [b.to_dict(0) for b in blocks]
+        self.assertTrue(self.order(blocks, first=1))
+        self.assertEqual(blocks, [prior, title, right, chart, left, table, note])
+        self.assertCountEqual([b.to_dict(0) for b in blocks], before)
+        self.assertFalse(self.order(blocks, first=1))
+
+    def test_ambiguous_or_paired_blocks_leave_the_page_untouched(self):
+        left = Block("text", "שמאל", bbox=[30, 110, 240, 118])
+        right = Block("text", "ימין", bbox=[260, 110, 470, 118])
+        for more in ([Block("table", bbox=[30, 50, 470, 170])], [Block("text", bbox=[30, 220, 470, 235])],
+                     [Block("table", bbox=[30, 200, 240, 365]), Block("table", bbox=[260, 200, 470, 365])],
+                     [Block("text", bbox=[30, 600, 240, 660])], [Block("text")]):
+            blocks = [left, right, *more]
+            self.assertFalse(self.order(blocks))
+            self.assertEqual(blocks, [left, right, *more])
+
+    def test_prose_paired_as_rows_keeps_the_recognised_cells(self):
+        left = Block("text", "המשך משמאל", bbox=[30, 108, 240, 117])
+        right = Block("text", "המשך מימין", bbox=[260, 108, 470, 117])
+        lines = [("לְיַד הדרך צמח עץ " + letter, "בבית הסמוך גרה משפחה " + letter) for letter in "אבגד"]
+        def piece(x, y):
+            word = OcrWord("הדפסה", [x, y, x + 390, y + 12], 92)
+            return ocrrows.Piece(OcrLine(word.text, word.bbox, paragraph=(str(x), "1")), [word])
+
+        table = ocrrows.TableRows([[[piece(x, y)] for x in (530, 60)] for y in range(260, 360, 25)])
+        paired = Block("table", bbox=[30, 130, 460, 174], cells=[[Cell(a), Cell(b)] for a, b in lines],
+                       source="ocr", flags=["unruled_table", "ocr_unverified"])
+        blocks = [left, right, paired]
+        rows = {id(paired): table}
+        for name, value in (("horizontal_rules", True), ("header_rows", 1), ("detector_score", 0.7), ("spans", {(0, 0): 2})):
+            with patch.object(table, name, value):
+                self.assertFalse(self.order(blocks, rows))
+        with patch.object(table.rows[1][0][0].line, "paragraph", ("530", "2")):
+            self.assertFalse(self.order(blocks, rows))
+        for text in ("א. רשימה", "חשבונית מספר מאה 15", "יוסף כהן"):
+            with patch.object(paired.cells[0][0], "text", text):
+                self.assertFalse(self.order(blocks, rows))
+        self.assertTrue(self.order(blocks, rows))
+        self.assertEqual(blocks[::2], [right, left])
+        for k, block in enumerate(blocks[1::2]):
+            self.assertEqual([line.text for line in block.lines], [row[k] for row in lines])
+            self.assertEqual(block.text, "\n".join(row[k] for row in lines))
+            self.assertEqual(block.flags, ["ocr_unverified"])
+
+    def test_isolated_imprint_and_folio_follow_both_columns(self):
+        left = Block("text", "שמאל", bbox=[30, 100, 240, 610])
+        right = Block("text", "ימין", bbox=[260, 100, 470, 610])
+        imprint = Block("text", "רשומות", bbox=[30, 655, 240, 663])
+        number = Block("text", "5", bbox=[410, 655, 470, 663])
+        stamp = Block("text", "משרד", bbox=[370, 666, 470, 671])
+        blocks = [left, right, imprint, number, stamp]
+        with patch.object(page_columns, "find", return_value=page_columns.Columns(0.5, 0, 0, 1, (20, 20))):
+            self.assertTrue(self.order(blocks))
+        self.assertEqual(blocks, [right, left, imprint, number, stamp])
+
+    def test_heading_ink_can_reach_the_columns_but_a_paragraph_cannot_straddle_them(self):
+        left = Block("text", "שמאל", bbox=[30, 110, 240, 118])
+        right = Block("text", "ימין", bbox=[260, 110, 470, 118])
+        title = Line("הסבר", [200, 61, 300, 71])
+        head = Block("text", title.text, bbox=title.bbox, lines=[title])
+        blocks = [left, head, right]
+        self.assertTrue(self.order(blocks))
+        self.assertEqual(blocks, [head, right, left])
+        head.lines.append(Line("ממשיך", [260, 80, 470, 91]))
+        blocks = [left, head, right]
+        self.assertFalse(self.order(blocks))
+        self.assertEqual(blocks, [left, head, right])

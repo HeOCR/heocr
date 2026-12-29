@@ -5,8 +5,8 @@ from PIL import Image, ImageDraw
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 
 
-def list_page(*, dot=True, high=False, anchor="5.", offset=0, body="לצבוע", detached=False, width=720):
-    image = Image.new("L", (width, 800), 255)
+def list_page(*, dot=True, high=False, anchor="5.", offset=0, body="לצבוע", detached=False):
+    image = Image.new("L", (720, 800), 255)
     draw = ImageDraw.Draw(image)
     rows = []
     for i, text in enumerate(("צבעים", "ארגז", body, "לטאטא", "מברשות", "צלחות")):

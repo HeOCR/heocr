@@ -45,7 +45,6 @@ FRAME = .25  # of the band around a spot is ink: a heavy frame or a picture, not
 PATTERN = .1  # the same of a band a line wide, without rules and frames: a code or a pattern
 RIM = .012  # of the page's width and height
 PIECE_GAP = .25  # word heights from a word that was read: a piece of that word
-LABEL_GAP, LABEL_GAP_IN_COLUMN = 2, 5  # word heights between a list's number and its text, at most
 MAX_RUNS = 2000  # strokes long enough to be a piece of a rule
 MAX_MARKS, MAX_SLIGHT, MAX_SPOTS = 600, 3000, 150  # more than this on a page: not a few pieces left out of a page that was read
 READ_SIZES = ((34, .25), (46, .12))  # the page's words this many pixels high, with this much of the page around the spot
@@ -379,9 +378,9 @@ def looks_like_text(spot, said) -> bool:
             or spot.solid < OPEN and any(len(key) > 1 and confidence >= DOUBT for key, confidence in sure.items()))
 
 
-def read(engine, numbers, gray, spots, *, list_lines=(), in_column=False, stop=lambda: False) -> list[OcrLine | bool]:
+def read(engine, numbers, gray, spots, *, list_lines=(), stop=lambda: False) -> list[OcrLine | bool]:
     """Each spot read by itself: a line when its readings settle it; else whether they look like text at all.
-    ``numbers()`` gives the number model. ``in_column``: the picture holds one column of its page and nothing else."""
+    ``numbers()`` gives the number model."""
     paper = paper_level(gray)
     cuts = [[_crop(gray, spot, height, margin, paper) for height, margin in READ_SIZES] for spot in spots]
     images = [cut[0] for pair in cuts for cut in pair]
@@ -413,20 +412,17 @@ def read(engine, numbers, gray, spots, *, list_lines=(), in_column=False, stop=l
             placed = [OcrWord(text, box, min(main[i][0][1], main[i][1][1]) if main[i][0][0] == text else main[i][1][1])]
         lines.append(OcrLine(text, box, [word.confidence for word in placed], ("heocr-spot", str(i)), placed))
     if list_lines and second and any(line is True for line in lines):
-        _list_labels(gray, model, list_lines, spots, lines, main, second, stop, in_column)
+        _list_labels(gray, model, list_lines, spots, lines, main, second, stop)
     return lines
 
 
-def _beside_hebrew(lines, box, height, in_column=False):
-    """A detached label must be just to the right of the first Hebrew word. In a column by itself any text will do, a date too: no
-    other column's figures can stand there."""
+def _beside_hebrew(lines, box, height):
+    """A detached label must be just to the right of the first Hebrew word."""
     before, after = _row_neighbour(lines, box, height, True)
     if before is not None or after is None:
         return False
     line = lines[after]
-    if in_column:
-        return 0 < box[0] - line.bbox[2] <= LABEL_GAP_IN_COLUMN * height
-    return (0 < box[0] - line.bbox[2] <= LABEL_GAP * height
+    return (0 < box[0] - line.bbox[2] <= 2 * height
             and re.match("[א-ת]{2}", line.text) is not None)
 
 
@@ -448,18 +444,14 @@ def _digit_cut(gray, spot):
     return crop.crop((digit.start(), 0, crop.width, h))
 
 
-def _list_labels(gray, model, lines, spots, found, main, second, stop, in_column=False):
+def _list_labels(gray, model, lines, spots, found, main, second, stop):
     """Recheck a rejected list number without its dot. Never infer a digit from position."""
     anchors = [(line.bbox, int(line.text[0])) for line in lines
                if re.match(r"[1-9]\. [א-ת]", line.text) and line.words
                and line.words[0].text == line.text[:2] and line.words[0].confidence >= SURE_FIGURE]
-    if in_column:  # numbers before a date or an amount too
-        first = [max(line.words, key=lambda word: word.bbox[2]) for line in lines if line.words]
-        anchors = [(word.bbox, int(word.text.strip("."))) for word in first
-                   if re.fullmatch(r"\.[1-9]|[1-9]\.", word.text) and word.confidence >= SURE_FIGURE]
     for spot, label in zip(spots, found):
         if (isinstance(label, OcrLine) and re.fullmatch(r"\.[1-9]|[1-9]\.", label.text)
-                and _beside_hebrew(lines, spot.bbox, spot.height, in_column)):
+                and _beside_hebrew(lines, spot.bbox, spot.height)):
             anchors.append((spot.bbox, int(label.text.strip("."))))
     if not anchors:
         return
@@ -470,7 +462,7 @@ def _list_labels(gray, model, lines, spots, found, main, second, stop, in_column
         if found[i] is not True or i not in second or spot.marks != 1 or spot.solid >= OPEN:
             continue
         x, y, right, bottom = spot.bbox
-        if not in_column and x < .7 * gray.width or not _beside_hebrew(lines, spot.bbox, spot.height, in_column):
+        if x < .7 * gray.width or not _beside_hebrew(lines, spot.bbox, spot.height):
             continue
         # Page model at both sizes and as one word. No competing numeral
         # may appear in either of the original number-model readings.
@@ -612,10 +604,9 @@ class Recovered:
     unread: list = field(default_factory=list)  # boxes, page pixels
 
 
-def recover(engine, numbers, gray, result, tables=(), rtl=True, stop=lambda: False, whole=(), *, places=None, typical=None,
-            in_column=False) -> Recovered:
+def recover(engine, numbers, gray, result, tables=(), rtl=True, stop=lambda: False, whole=(), *, places=None, typical=None) -> Recovered:
     """The page's reading with the short pieces of text it left out, each a line of its own, and those that could not be read.
-    ``whole``: the ids of lines that keep all their words. ``typical``: as for ``find``. ``in_column``: as for ``read``."""
+    ``whole``: the ids of lines that keep all their words. ``typical``: as for ``find``."""
     seen = find(gray, result, tables, typical)
     spots = seen.spots
     if not spots or stop():
@@ -624,7 +615,7 @@ def recover(engine, numbers, gray, result, tables=(), rtl=True, stop=lambda: Fal
         list_lines = ()
         if rtl and getattr(engine, "lang", None) == "heocr_modern_measured":
             list_lines = [line for line in result.lines if id(line) not in whole]
-        found = read(engine, numbers, _painted(gray, seen.rules), spots, list_lines=list_lines, in_column=in_column, stop=stop)
+        found = read(engine, numbers, _painted(gray, seen.rules), spots, list_lines=list_lines, stop=stop)
     except OcrUnavailable:
         return Recovered(result)
     height = spots[0].height

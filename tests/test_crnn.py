@@ -108,17 +108,6 @@ class CrnnTest(unittest.TestCase):
         sequence = LineReading("קוד: ATA-ACC-CGG")  # Tesseract's own order is not taken over
         self.assertEqual(ordered_as(sequence, "קוד: CGG-ACC-ATA").text, "קוד: ATA-ACC-CGG")
 
-    def test_figures_after_an_item_number_in_a_column(self):
-        for left, text in (("4321/2019 .1", "1. 4321/2019"), ("3.5.2019 .2", "2. 3.5.2019"), ("3.5.2019 2", "2 3.5.2019"),
-                           ("9.8.2020 - 3.5.2019 .8", "8. 3.5.2019 - 9.8.2020")):
-            with self.subTest(left):
-                reading = LineReading(text, (), left)
-                self.assertEqual(ordered_as(reading, left, in_column=True).text, text)
-                self.assertEqual(ordered_as(reading, left).text, left)  # elsewhere Tesseract's order stands
-                self.assertEqual(ordered_as(reading, left, in_column=True, english_above=lambda: True).text, left)
-        for left, text in (("12 34", "34 12"), ("1 234 567", "567 234 1")):
-            self.assertEqual(ordered_as(LineReading(text, (), left), left, in_column=True).text, left)
-
     def test_quotation_marks_without_a_partner(self):
         for text in ("קנינו (Latitude) ״Dell חדש", "Dell״ (Latitude)", '"(Latitude) ״Dell', "'Dell", "ר׳ יהודה (Dell) ״Lenovo"):
             with self.subTest(text=text):
@@ -190,11 +179,10 @@ class CrnnTest(unittest.TestCase):
         read_page_lines(doc, [block], image or Image.new("L", (100, 220), 255), 1.0)
         return block, doc
 
-    def test_tesseracts_own_figures_after_an_item_number(self):
-        for column, text in ((True, "7. 3.5.2019"), (False, "3.5.2019 .7")):
-            block, _ = self.read_lines([("3.5.2019 .7", None)], column=column)
-            self.assertEqual((block.text, block.lines[0].text), (text, text))
-        self.assertEqual(self.read_lines([("3.5.2019 .7", None), ("פריט", "פריט")], column=True)[0].text, "7. 3.5.2019\nפריט")
+    def test_a_column_does_not_change_the_order_of_dates(self):
+        pairs = [("3.5.2019 .7", None), ("1820—1834", "1820—1834")]
+        image = Image.new("L", (100, 220), 255)
+        self.assertEqual(self.read_lines(pairs, image=image, column=True)[0], self.read_lines(pairs, image=image)[0])
 
     def test_a_dialogue_dash_needs_a_stroke_and_the_same_opening_word(self):
         image = Image.new("L", (100, 220), 255)

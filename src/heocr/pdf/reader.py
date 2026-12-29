@@ -58,7 +58,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
 )
 from heocr.pdf import numberflags, ocrfound, ocrmerged, ocrretryfigures, ocrspots, regiontext
 from heocr.pdf.across_columns import tables_without_columns
-from heocr.pdf.column_lists import cells_from_text, lists_in_columns, numbered_items, numbered_list, put_list
+from heocr.pdf.column_lists import cells_from_text, lists_in_columns, put_list
 from heocr.pdf.pdfium_lock import PDFIUM
 from heocr.pdf.classify import FIGURE_IMAGE, PAGE_IMAGE, classify, damaged_words, object_stats, stream_signals, text_signals
 from heocr.pdf.clip import hidden
@@ -3640,18 +3640,12 @@ def _print_key(engine, image, dpi: int) -> tuple:
     return engine.lang, engine.psm, dpi, _image_key(image)
 
 
-def _layout(doc: Document) -> dict:
-    """How Tesseract is to look at a page: by itself it looks for columns, and in one column of text that is read alone it took the
-    numbers of a list's items for a column, and read some of them nowhere. Such a part is said to be one column (``--psm 4``)."""
-    return {"psm": 4} if doc._reading_columns else {}
-
-
 def _whole_page(doc: Document, engine, image, dpi: int) -> OcrResult:
     """The whole-page print reading of ``image``: the one ``_print_look`` made, when it is of this very image. It is kept for
     ``_first_reading``."""
     kept, key, unmarked = (doc._hw_kept or {}).get("print"), _print_key(engine, image, dpi), engine.hebrew_page is None
     if kept is None or kept[0] != key:
-        result = engine.recognize(image, dpi=dpi, **_layout(doc))
+        result = engine.recognize(image, dpi=dpi)
     else:
         result = _read_again(engine, kept[1])
     # What was read before a page can say whether it is Hebrew, and that changes a reading of few lines. Such a one is not kept.
@@ -3927,9 +3921,6 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     pieces, sure = None, False
     by_camera = doc._photo and _reads_photos(doc)
-    if not by_camera and _ocr_columns_apart(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn,
-                                            select_line_reader=select_line_reader, **options):
-        return
     if by_camera:
         again = bool(doc.options.get("check_numbers", "suspect"))
         samples = doc._route["pages"] if routes.pending(doc) else None
@@ -3970,122 +3961,6 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
         doc.blocks[first_block:] = blocks
         if header:
             doc.pages[-1].flags.append("reading_order_ocr_header_reference")
-
-
-def _table_crosses_column_end(blocks, columns, width, height, degrees=0) -> bool:
-    """A table around the end of the gutter covers both the unsplit part and a masked column.
-
-    Reading it on a partial page can attach the column's prose to a wide table, or leave out
-    cells on the hidden side. Check the two ends in the original page coordinates.
-    """
-    for y in (columns.top, columns.bottom):
-        if not 0 < y < 1:
-            continue
-        x = columns.x + columns.lean * (y - 0.5)
-        if degrees:
-            x, y, _, _ = orientation.box_before_turn([x, y, x, y], degrees, (1, 1))
-        for block in blocks:
-            if block.kind == "table" and block.bbox:
-                left, top, right, bottom = block.bbox
-                if left < x * width < right and top < y * height < bottom:
-                    return True
-    return False
-
-
-def _ocr_columns_apart(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags, rendered, *,
-                       turn=None, select_line_reader=None, **options) -> bool:
-    """Read a scanned page of two columns of text one column at a time, each as a page that holds nothing else
-    (``heocr.pdf.page_columns``), so that no table is looked for across them. Returns whether it did."""
-    settings = doc._ocr_settings or {}
-    if (doc._reading_columns or not settings.get("auto_numeric") or not settings.get("scan_tables") or not _ordinary_reading(doc)
-            or doc._photo or doc._hybrid or doc._handwriting or page_class not in OCR_CLASSES or options.get("camera_jpeg")
-            or "few_text_marks" in signals or time_up(doc)):
-        return False
-    from heocr.pdf import page_columns
-
-    if rendered is None:
-        if page is None:
-            return False
-        rendered = _render(page)
-        if rendered[1] * 72 < RENDER_DPI:
-            flags = flags + ["render_dpi_reduced"]
-    image, scale = rendered
-    upright = image if turn is None else turn[1]
-    if upright.mode not in ("L", "RGB"):
-        upright = upright.convert("RGB")
-    columns = page_columns.find(upright)
-    if columns is None:
-        return False
-    others = {name: page_columns.apart(other, columns, doc._rtl) for name in ("form_image", "colour_image")
-              if (other := options.get(name)) is not None and other.size == image.size and turn is None}
-    first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
-    counted, route, reviewed = doc._route["pages"] if doc._route else None, copy.deepcopy(doc._route), set(doc._ocr_engines)
-    lists = []
-    text_lines = columns.text[::-1] if doc._rtl else columns.text
-    try:
-        for side, part in enumerate(page_columns.apart(upright, columns, doc._rtl)):
-            doc._reading_columns = "text" if text_lines[side] >= page_columns.TEXT_LINES else "list"
-            start = len(doc.blocks)
-            given = {**options, **{name: None for name in ("form_image", "colour_image") if name in options},
-                     **{name: parts[side] for name, parts in others.items()}}
-            _ocr_page_as_found(doc, index, page, width, height, page_class, dict(signals), text, list(flags),
-                               (part if turn is None else image, scale), turn=None if turn is None else (turn[0], part, None),
-                               select_line_reader=select_line_reader, **given)
-            lists.append(numbered_list(doc.blocks[start:]))
-    finally:
-        doc._reading_columns = False
-    doc._sheet_turn = 0  # lines of text stand upright on it, whatever the numbers of one column say
-    if counted is not None and doc._route["pages"] > counted + 1:
-        doc._route["pages"] = counted + 1
-    records = doc.pages[first_page:]
-    turned = {int(record.signals.get("ocr_page_turn_degrees") or 0) for record in records} - {0} if turn is None else set()
-    if turned:  # the page does not lie as it was read: its columns are the other way round, and one of them may have been read on its head
-        read = doc.blocks[first_block:]
-        del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
-        if turned != {180} or time_up(doc):
-            return False
-        _ocr_page_as_found(doc, index, page, width, height, page_class, signals, text, flags, rendered,
-                           turn=(180, orientation.turned(image, 180), None), select_line_reader=select_line_reader, **options)
-        if _letters_by_sureness(doc.blocks[first_block:]) >= _letters_by_sureness(read):
-            return True
-        del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
-        return False
-    if (all(lists) or len(records) != 2 or any(record.route != "ocr" or "ocr_found_no_text" in record.flags for record in records)
-            or _table_crosses_column_end(doc.blocks[first_block:], columns, width, height, turn[0] if turn else 0)):
-        # Two numbered lists beside each other are read as two tables from the whole page.
-        del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
-        doc._route = route
-        for key in [key for key in doc._ocr_engines if key not in reviewed and isinstance(key, tuple) and key[-1:] == (index,)]:
-            del doc._ocr_engines[key]
-        return False
-    doc.pages[first_page:] = [_one_record(*records)]
-    doc.pages[-1].flags.append("ocr_columns_apart")
-    return True
-
-
-def _one_record(first: Page, second: Page) -> Page:
-    """The record of a page whose two columns were read as a page each: what was counted is added up."""
-    signals = dict(first.signals)
-    for name, value in second.signals.items():
-        mine = signals.get(name)
-        if name.startswith("ocr_") and "degrees" not in name and type(value) is type(mine) and isinstance(value, (int, list)) and not isinstance(value, bool):
-            signals[name] = mine + value
-        else:
-            signals.setdefault(name, value)
-    coverage, more = dict(first.coverage), second.coverage
-    read = [record.coverage.get("chars_ocr", 0) for record in (first, second)]
-    for name, value in more.items():
-        if name == "ink_outside_ocr_share" and name in coverage and sum(read):
-            coverage[name] = round((coverage[name] * read[0] + value * read[1]) / sum(read), 4)
-        elif name.startswith("chars_") and name != "chars_total" and isinstance(value, int):
-            coverage[name] = coverage.get(name, 0) + value
-        else:
-            coverage.setdefault(name, value)
-    states = {first.coverage.get("status"), more.get("status")}
-    coverage["status"] = states.pop() if len(states) == 1 else "partial"
-    record = replace(first, signals=signals, coverage=coverage, flags=[*first.flags, *(f for f in second.flags if f not in first.flags)])
-    record.ink_unread, record.letters_added = first.ink_unread or second.ink_unread, first.letters_added + second.letters_added
-    return record
 
 
 def _pieces_gate(doc: Document) -> tuple[float, float]:
@@ -4246,8 +4121,8 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
             or any(key in doc.pages[-1].signals for key in BOX_SIGNALS)):  # the other reading would lose them
         return
     # Short lists that stand beside each other in two columns of text look like a table read column by column. Where the page
-    # was just found to have such columns, or is one of them, they are no reason to read it another way.
-    in_columns = doc._reading_columns or "ocr_columns_no_table" in doc.pages[-1].flags
+    # was just found to have such columns, they are no reason to read it another way.
+    in_columns = "ocr_columns_no_table" in doc.pages[-1].flags
     misread = (_misread_tables(doc.blocks[first_block:], doc.unread[first_unread:])
                or not in_columns and columns_apart(doc.blocks[first_block:]))
     whole_page = signals.get("images") == 1 and signals.get("image_coverage", 0.0) >= PAGE_IMAGE  # _photo_in_pdf has judged it
@@ -4998,7 +4873,7 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
     record.signals["ocr_plain_reread"] = "rejected"
     progress.stage(doc, "ocr")
     try:
-        result = engine.recognize(image, dpi=PLAIN_REREAD_DPI, **_layout(doc))
+        result = engine.recognize(image, dpi=PLAIN_REREAD_DPI)
     except OcrUnavailable:
         return False
     sure = sum(_letters_digits(word.text) for line in result.lines for word in line.words if word.confidence >= PLAIN_REREAD_SURE)
@@ -5087,8 +4962,6 @@ def _automatic_sheet(doc, index, engine, image, scale, width, height, page_class
             inked = None if inked is None else orientation.turned(inked, quarter_turn)
             flags = flags + ["ocr_page_turned"]
             signals["ocr_page_turn_degrees"] = quarter_turn
-    if doc._reading_columns == "text" and not quarter_turn:
-        return False  # a list in it would take in the text around it as cells
     return not time_up(doc) and _numeric_sheet(
         doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
         quarter_turn, route_probed, inked=inked)
@@ -5578,7 +5451,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if probed:
         # The unmasked reading can choose the model and serve as fallback.
         try:
-            probe = engine.recognize(image, dpi=dpi, **_layout(doc))
+            probe = engine.recognize(image, dpi=dpi)
         except OcrUnavailable:
             # The current engine can still read isolated cells after a full-page failure.
             pass
@@ -5651,7 +5524,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                     if not bands:
                         continue
                     try:
-                        candidate = engine.recognize(bridged_image, dpi=dpi, **_layout(doc))
+                        candidate = engine.recognize(bridged_image, dpi=dpi)
                     except OcrUnavailable:
                         continue
                     if not has_prose_column(candidate.lines, trial.width):
@@ -5671,13 +5544,13 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             switched = routes.observe(doc, page_image, result, dpi, last_page=last_page)
             engine = engine_for(doc)
             if switched:
-                result = engine.recognize(page_image, dpi=dpi, **_layout(doc))
+                result = engine.recognize(page_image, dpi=dpi)
         if ((doc._ocr_settings or {}).get("retry_empty") and engine.psm == 3 and not result.words
                 and not (grids or rectified) and not time_up(doc)):
             # Tesseract's default threshold is one level for the whole page. On a photo it can fall between
             # the sheet and what surrounds it, and the sheet turns black. Sauvola's threshold is local.
             try:
-                again = engine.recognize(page_image, dpi=dpi, thresholding=SAUVOLA_THRESHOLDING, **_layout(doc))
+                again = engine.recognize(page_image, dpi=dpi, thresholding=SAUVOLA_THRESHOLDING)
             except OcrUnavailable:
                 again = None
             if again is not None and _confident(again):
@@ -5768,12 +5641,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if not OCR_TABLE_ROWS:
             return []
         with places.lines(lines):
-            found = table_rows(lines, scale, doc._rtl, layout=layout, boxes=[places.box(box) for box in boxes], flat=not doc._photo,
-                               column_lists=column_lists, rulings=row_rulings,
-                               source_box=places.source_box if places.slope else None)
-        if doc._reading_columns:  # a few items of a numbered list, whose other items are lines of text, are no table of their own
-            found = [table for table in found if not numbered_items(table)]
-        return found
+            return table_rows(lines, scale, doc._rtl, layout=layout, boxes=[places.box(box) for box in boxes], flat=not doc._photo,
+                              column_lists=column_lists, rulings=row_rulings,
+                              source_box=places.source_box if places.slope else None)
 
     first = len(doc.blocks)
     numbers = _ocr_number_engine(doc)
@@ -5916,7 +5786,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if (extend_recovery and doc._rtl and engine.psm == 3 and _ordinary_reading(doc) and not page_failed
             and not by_camera):
         recovered = ocrspots.recover(engine, lambda: _second_model(doc), gray, result, spot_tables, stop=lambda: time_up(doc), whole=taken, places=places,
-                                     typical=typical, in_column=bool(doc._reading_columns))
+                                     typical=typical)
         spots_read, spots_unread = len(recovered.added), recovered.unread
         letters_added = sum(_letters_digits(text) for text in recovered.added)
         if spots_read:
@@ -5978,13 +5848,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     small_lists = []
     if text_columns:
         flags = flags + ["ocr_columns_no_table"]
-    if (text_columns or doc._reading_columns) and doc._rtl and not (doc._photo or camera_jpeg or page_failed):
-        # A column being read on its own may hold a second short list below or beside one already found: the search
-        # goes on in what that table left. Elsewhere on the page a table there means the page isn't columns of text.
-        remaining = result.lines if text_columns else [line for line in result.lines if id(line) not in taken]
-        if remaining:
-            with places.lines(remaining):
-                small_lists = lists_in_columns(remaining, page_image.width, bool(doc._reading_columns))
+        if doc._rtl and not (doc._photo or camera_jpeg or page_failed):
+            with places.lines(result.lines):
+                small_lists = lists_in_columns(result.lines, page_image.width)
     if (page is None and settings.get("phone_geometry") and historical is None
             and not (page_failed or unruled or grids or rectified or time_up(doc))):
         from heocr.ocr.phone_geometry import read_lines as read_phone_lines
@@ -6118,8 +5984,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         protected = {key for left, right, _ in late_rows for key in (left, right)}
         if gutter_reread and seams:
             protected.update(id(line) for line in running if any(id(word) in seams for word in line.words))
-        running, split_count = split_boxes(page_image, running, scale, protected=protected,
-                                           whole_items=bool(doc._reading_columns))
+        running, split_count = split_boxes(page_image, running, scale, protected=protected)
         if split_count:
             flags = flags + ["ocr_ink_gap_split"]
             signals["ocr_ink_gap_split"] = split_count
@@ -6466,6 +6331,17 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if page_foot.order_blocks(doc.blocks, first):
             flags = flags + ["ocr_page_foot_last"]
     small_lists = [(table, given) for table in small_lists if (given := cells_from_text(doc.blocks, first, table, scale))]
+    # Use the same upright coordinates as the OCR. Never send a masked column back to a reader.
+    if (doc._rtl and settings.get("auto_numeric") and settings.get("scan_tables") and _ordinary_reading(doc)
+            and page_class in OCR_CLASSES and "few_text_marks" not in signals
+            and not (doc._photo or camera_jpeg or hybrid or page_failed or learned_grids or small_lists or panels or time_up(doc))):
+        from heocr.pdf import page_columns
+
+        rows = {id(block): table for block, table in zip(row_blocks, unruled, strict=True)} if unruled else {}
+        if page_columns.order(doc.blocks, first, image, scale, rows):
+            flags = flags + ["ocr_columns_apart"]
+            if rows and not any("unruled_table" in block.flags for block in doc.blocks[first:]):
+                flags = [flag for flag in flags if flag != "unruled_tables"]
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)
         _unrotate_records(doc, first_block, first_unread, index, deskew, center)
@@ -6483,7 +6359,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         if order_official_folio(doc.blocks, first, width, height):
             flags = flags + ["ocr_official_folio_order"]
-    if any([put_list(doc.blocks, first, table, given, bool(doc._reading_columns)) for table, given in small_lists]):  # last: the page is in order
+    if any([put_list(doc.blocks, first, table, given) for table, given in small_lists]):  # last: the page is in order
         flags = flags + ["unruled_tables", "ocr_lists_in_columns"]
     if learned_grids and not time_up(doc):
         # Let the plain page finish before appending cell readings. Interleaving
