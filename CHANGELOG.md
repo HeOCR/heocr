@@ -6,6 +6,28 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+## 0.4.29
+
+- **Dense scanned number tables keep more of their column names.** Where the names are printed in boxes, the boxes now help decide which words form one name and which columns it covers. More names printed on several lines come out in one cell, though some are still split; in tables with names in two languages, each language mostly keeps its own row. A header without such boxes is still put together from the gaps between its words, and so is one where the boxes would put the names of two columns into one cell.
+
+- **Lists of numbers in Hebrew scans: numbers that ran together are taken apart in more places.** In a list such as "11, 12", a missed space gave "12,11", and only a second reading that had the space could mend it. Where the joined numbers fall and can't be one amount, they are now taken apart without it. Amounts such as "12,345", lists printed without spaces and lists beside Latin words stay, and so does a line of numbers alone whose direction isn't clear. Some joined numbers remain. The change is logged as `ocr_falling_list_numbers`, and `--no-repairs` turns it off.
+
+- **Sideways lists in narrow columns.** Some lists printed sideways in a narrow column of a scan are now turned upright and read.
+
+- **Pauses on Hebrew scans.** On scans of Hebrew prose, an ellipsis that the line reader had shortened is kept more often.
+
+- **JSON output no longer stops with an error on some scanned number tables.** In 0.4.25 to 0.4.28, when the column names overlapped the table below them, the JSON of the whole document failed, though its text had been read. The names and figures keep their cells.
+
+- **Paragraphs above and below scanned number tables.** When the fitted columns cut through words on several lines of a separate paragraph, the reader can now return that paragraph and its heading as text. Prose beside a table can still end up in cells.
+
+- **Stops after percentage ranges.** On Hebrew scans, a closing stop read before a percentage range on its own line can move back to the end. The endpoints keep their order.
+
+- **Colons before bullets.** Hebrew scans can retain a colon that the line reader mistook for a full stop when the printed dots and the word reading agree.
+
+- **No usage events to Microsoft.** On a Mac or on Linux, with ONNX Runtime 1.29.0 or newer, HeOCR installed with `pip` could send technical usage events to Microsoft. We saw this on a Mac. On Linux we only found the same address in the library. No document content was found in those events. HeOCR now turns off this reporting before it loads ONNX Runtime. The desktop and phone apps use builds without that address.
+
+- **`heocr --help` is in groups.** The common options come first. No option changed.
+
 ## 0.4.28
 
 - **Dense scanned number tables keep more of their column names.** Where the names are printed in boxes and the header came out with two or more rows missing, the boxes now help decide which words form one name and which columns it covers. More names printed on several lines come out in one cell, though some are still split; in tables with names in two languages, each language keeps its own row. Other headers are left as they were, and so is one where the names of two columns would share a cell.
