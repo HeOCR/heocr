@@ -8,7 +8,6 @@ from PIL import Image, ImageDraw
 
 from heocr.contract import Block, Unread
 from heocr.ocr import handwriting_lines, line_router, writing_ink
-from heocr.ocr.line_crop import line_bands
 from tests.test_handwriting_lines import LineReading, StandIn, document, printed
 
 
@@ -109,14 +108,27 @@ class LetterPlacesTest(TestCase):
 
     def test_the_rows_of_a_ledger_are_found_not_its_rules(self):
         ledger = filled_ledger()
-        plain = writing_ink.without_rules(ledger)
-        rows = line_bands(plain)
+        rules = [(110 * i, 110 * i + 9) for i in range(4)]
+        rows = handwriting_lines._between_rules(ledger, rules)
         self.assertEqual(len(rows), 3)
         for i, (top, bottom) in enumerate(rows):
             self.assertLess(top, 110 * i + 40)
             self.assertGreater(bottom, 110 * i + 80)
             self.assertGreaterEqual(writing_ink.letter_places(ledger.crop((0, top, ledger.width, bottom))), 10)
         self.assertIsNone(writing_ink.without_rules(pen_strokes()))
+
+    def test_a_line_that_was_found_is_never_cut_in_two(self):
+        # a rule through the foot of one line; one line whose own band is known; rows whose bands were cut too close
+        line = pen_strokes().convert("L")
+        ImageDraw.Draw(line).line((0, 58, 900, 58), fill=20, width=5)
+        through = [(0, 4), (54, 63), (86, 90)]
+        self.assertEqual(handwriting_lines._between_rules(line, through), through)
+        with patch("heocr.ocr.line_crop.line_bands", return_value=[(0, 45), (45, 90)]):
+            self.assertEqual(handwriting_lines._between_rules(line, [(15, 75), (86, 90)]), [(15, 75), (86, 90)])
+        close = [(45, 65), (155, 175), (265, 285)]
+        for found, row in zip(close, handwriting_lines._between_rules(filled_ledger(), close)):
+            self.assertLess(row[0], found[0])
+            self.assertGreater(row[1], found[1])
 
     def test_the_router_can_refuse_and_its_absence_leaves_the_ink(self):
         for found, can in (((0.49, 0.0), False), ((0.5, 0.0), True), (None, True)):

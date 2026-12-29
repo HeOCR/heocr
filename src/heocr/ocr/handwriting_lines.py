@@ -70,6 +70,7 @@ LINE_SHAPED = 3.0  # width over height from which an image counts as line-shaped
 KEPT_LETTERS = 0.5  # a swap that only the wider checks (0.4.21) allow must keep this share of the print reading's letters
 SAME_LINE_OVERLAP = 0.3  # print "lines" of a line-shaped image whose vertical ranges overlap by this share of the shorter one are one line
 TOOL = "heocr-reader-handwriting v1.2"
+ROW_HEIGHT = 0.6  # the rows between two rules of one ledger: at least this share of the tallest
 AUTO_LINE_ASPECT = 6.0  # require a horizontally cropped image before checking its full ink band
 # What a new reading of the whole line answers. Every other warning of the print readers (a number in boxes, a tick box)
 # stands: the new reading does not say what was there.
@@ -251,15 +252,38 @@ def _print_line(doc, image):
     return reading, reader.version
 
 
+def _between_rules(image, bands):
+    """``bands``, or the rows of a ledger where its rules stood in the way. Dark rules can pass for lines of their own:
+    then the rows are what lies between them. They can also hide the paler ends of the rows: then a row found without
+    them is taken when it holds all of a band found with them, so no line is ever cut in two."""
+    from heocr.ocr.line_crop import line_bands
+
+    def writing(rows):
+        return [row for row in rows if row[1] > row[0]
+                and writing_ink.letter_places(image.crop((0, row[0], image.width, row[1]))) >= writing_ink.MIN_LETTERS]
+
+    found = writing(bands)
+    if not found:
+        gaps = [(upper[1], lower[0]) for upper, lower in zip(bands, bands[1:])]
+        tallest = max(bottom - top for top, bottom in gaps)
+        # rows are about as high as each other: a thin strip is the foot of a line that a rule runs through
+        rows = writing([(top, bottom) for top, bottom in gaps if bottom - top >= ROW_HEIGHT * tallest])
+        return rows if len(rows) >= 2 else bands
+    plain = writing_ink.without_rules(image)
+    rows = [] if plain is None else line_bands(plain)
+    if len(rows) >= 2 and all(any(top <= band[0] and band[1] <= bottom for top, bottom in rows) for band in found):
+        return rows
+    return bands
+
+
 def _read_bands(doc, page, index, image, scale, first_block, first_unread, reader) -> bool:
     """Read a frame of several lines in which the print readers found no text band by band, and keep the readings.
     Return False, leaving the document as it was, when the paper shows fewer than two lines or no band reads."""
     from heocr.ocr.line_crop import line_bands
 
     bands = line_bands(image)
-    plain = writing_ink.without_rules(image)
-    if plain is not None and len(rows := line_bands(plain)) >= 2:
-        bands = rows  # the rows of a ledger, not the rules between them
+    if len(bands) >= 2:
+        bands = _between_rules(image, bands)
     if len(bands) < 2:
         return False
     readings, missed = [], []
