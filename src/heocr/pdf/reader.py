@@ -6106,6 +6106,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                 flags = flags + ["ocr_detached_heh"]
                 signals["ocr_detached_heh"] = letters
         if review_admin_marks:
+            from heocr.ocr.bullet_colon import review as review_bullet_colon
             from heocr.ocr.contact_fields import review as review_contacts, review_separators
             from heocr.ocr.header_graphic import review as review_header_graphic
             from heocr.ocr.heading_letters import review as review_heading_letters
@@ -6116,6 +6117,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             from heocr.ocr.small_heading import review as review_small_heading
             from heocr.ocr.underlined_comma import review as review_commas
 
+            if changes := review_bullet_colon(gray, doc.blocks[first:], line_records.by_line):
+                flags = flags + ["ocr_bullet_colon"]
+                signals["ocr_bullet_colon"] = changes
             if contacts := review_contacts(doc.blocks[first:], line_records.by_line):
                 flags = flags + ["ocr_contact_fields"]
                 signals["ocr_contact_fields"] = contacts

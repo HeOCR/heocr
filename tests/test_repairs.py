@@ -118,6 +118,7 @@ class RuleListTest(unittest.TestCase):
                 repairs.PDF_CELL_DATE_ORDER,
                 repairs.OCR_BOUNDARY_PUNCTUATION,
                 repairs.OCR_ADMIN_MARKS,
+                repairs.OCR_BULLET_COLON,
                 repairs.OCR_UNDERLINED_COMMA,
                 repairs.OCR_CONTACT_FIELDS,
                 repairs.OCR_CONTACT_SEPARATORS,
