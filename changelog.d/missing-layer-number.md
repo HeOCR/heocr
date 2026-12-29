@@ -1,0 +1,1 @@
+- **Check for missing numbers after replacing a damaged PDF text layer.** When the old layer disagrees with the scan, HeOCR checks missing numbers against the print. If separate readings agree, `unread` reports `ocr_layer_number_unread`. The check leaves the chosen text alone and can miss numbers.

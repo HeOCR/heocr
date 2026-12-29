@@ -14,6 +14,7 @@ from heocr.ocr.tesseract import RENDER_DPI, OcrUnavailable
 GAP = 1.0  # heights of white a lone number has on both sides: a word space is about a third
 BREAK = 0.35  # heights of white between two of its own digits, at most
 MARGIN = 0.5  # heights of paper left around it when it is read again
+BOX_MARGIN = 0.15  # heights taken along around a box that is cut as it stands (``cut_box``)
 HEIGHT, SMALLER = 40, 30  # ... with its digits this many pixels high; and once more, when that gives something else
 LINE_PSM, WORD_PSM = 7, 8
 FREE_MARGIN = 0.3  # box heights looked at around a detector's box: what runs out of that is not the figure
@@ -104,6 +105,15 @@ def cut(gray, box, limits=(None, None)):
     edge = max(1, round(0.1 * (bottom - top)))
     tight = part.crop((max(0, a - edge), max(0, top - edge), min(part.width, b + edge), min(part.height, bottom + edge)))
     return _set(tight, bottom - top, paper)
+
+
+def cut_box(gray, box):
+    """What stands in ``box`` and a little around it, set as ``cut`` sets a figure: for a box that is known to end where the figure
+    does, with a bracket or the like close beside it. None when there is next to nothing in it."""
+    around = BOX_MARGIN * (box[3] - box[1])
+    part = gray.crop((max(0, int(box[0] - around)), max(0, int(box[1] - around)),
+                      min(gray.width, int(box[2] + around) + 1), min(gray.height, int(box[3] + around) + 1)))
+    return _set(part, part.height, _bound(part)[1]) if min(part.size) >= 4 else None
 
 
 def cut_free(gray, box, marks: bool = False):

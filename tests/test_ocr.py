@@ -527,6 +527,29 @@ class OcrRouteTest(unittest.TestCase):
                 self.assertEqual([page.route for page in doc.pages], [route])
                 self.assertIn("1,484", doc.text)
 
+    def test_only_confirmed_missing_copies_are_reported_after_ocr_wins(self) -> None:
+        for layer, read, printed, missing in (
+            ("1,484", "", 1, ["1,484"]), ("1,484", "1,488", 1, ["1,484"]), ("1,484", "27 1996", 1, ["1,484"]),
+            ("10 10", "10", 2, ["10"]), ("10 10", "10", 1, []), ("1,484", "", 0, []), ("1,484", "1484", 1, []),
+        ):
+            with self.subTest(layer=layer, read=read, printed=printed), mock.patch("heocr.pdf.reader.DAMAGED_AGREES", 1.1), \
+                    mock.patch("heocr.pdf.layer_numbers.confirmed", lambda numbers, *a, **kw: numbers[:printed]):
+                doc = self.read_damaged_layer([*HEBREW[:-1], HEBREW[-1] + " " + read], number=" " + layer, ocr_recover_lines=False)
+                self.assertEqual(doc.pages[0].route, "ocr")
+                self.assertEqual([v for v in doc.text.split() if v[0].isdigit()], read.split())
+                warnings = [item for item in doc.unread if item.reason == "ocr_layer_number_unread"]
+                self.assertEqual([item.detail.split()[-1] for item in warnings], missing)
+                self.assertTrue(all(item.bbox and item.page == 0 for item in warnings))
+
+    def test_no_warning_for_a_retained_layer_or_an_unchecked_number(self) -> None:
+        for threshold, route in ((0, "text_layer"), (1.1, "ocr")):
+            with self.subTest(route=route), mock.patch("heocr.pdf.reader.DAMAGED_AGREES", threshold), \
+                    mock.patch("heocr.pdf.layer_numbers.confirmed", return_value=None) as check:
+                doc = self.read_damaged_layer(HEBREW, number=" 1,484", ocr_recover_lines=False)
+                self.assertEqual(doc.pages[0].route, route)
+                self.assertEqual(check.called, route == "ocr")
+                self.assertNotIn("ocr_layer_number_unread", [item.reason for item in doc.unread])
+
     def test_without_ocr_a_layer_with_damaged_words_is_reported(self) -> None:
         doc = heocr.extract(make_pdf([self.sandwich(DAMAGED)]), ocr=False)
         self.assertIn("ocr_layer_damaged_kept", doc.pages[0].flags)

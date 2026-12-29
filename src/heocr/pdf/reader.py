@@ -956,10 +956,40 @@ def _replace_damaged_layer(doc: Document, index: int, page, width, height, signa
     figures_kept = not Counter(_NUMBER.findall(layer)) - Counter(_NUMBER.findall(read)) and digits_lost <= DAMAGED_DIGITS_LOST
     if (len(doc.pages) == first[2] + 1 and doc.pages[-1].route == "ocr" and 2 * damaged_words(read) <= damaged
             and _sure_letters(blocks) >= share * _letters_digits(layer) and (figures_kept or not agrees)):
+        if not agrees and not time_up(doc):
+            _warn_missing_numbers(doc, index, page, built, read, blocks)
         return True
     for items, count in zip(lists, first):
         del items[count:]
     return False
+
+
+def _warn_missing_numbers(doc: Document, index: int, page, built: PageLines, read: str, blocks) -> None:
+    """The OCR reading has already won. Report only omissions that the print supports."""
+    from pypdfium2 import PdfiumError
+
+    from heocr.pdf import layer_numbers
+
+    numbers = layer_numbers.missing(built.lines, read)
+    if not numbers or len(numbers) > layer_numbers.MOST:
+        return
+    engine = number_engine_for(doc)
+    if engine is None:
+        return
+    try:
+        image, scale = _render(page, frame_of(page))
+        other = engine_for(doc)
+        checked = layer_numbers.confirmed(numbers, image.convert("L"), scale, engine,
+                                          other if other is not engine else None, remaining=time_left(doc))
+    except (PdfiumError, OcrUnavailable, OSError, ValueError, MemoryError):
+        return  # A failed optional check must not discard the page already read.
+    if not checked:
+        return
+    lines = [line.bbox for block in blocks for line in block.lines or () if line.bbox]
+    for number in layer_numbers.lost(checked, read, lines):
+        doc.unread.append(Unread(scope="part_line", reason="ocr_layer_number_unread", page=index,
+                                 bbox=None if page.get_rotation() else number.box,
+                                 detail=f"Number found on the page but missing from the OCR reading: {number.text}"))
 
 
 def _check_ocr_layer(doc: Document, page, built: PageLines) -> LayerCheck | None:
