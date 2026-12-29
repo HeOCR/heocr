@@ -31,8 +31,10 @@ def remember(blocks: list[Block], rules: list[Rule], width: float, height: float
             continue
         for line in block.lines or ():
             x, y, right, bottom = line.bbox
-            if not (.075 * height < y < .65 * height and .1 * width < right - x < .84 * width
+            if not (.075 * height < y < .65 * height and .06 * width < right - x < .84 * width
                     and abs((x + right - width) / 2) <= _CENTRE * width):
+                continue
+            if not re.search("[א-ת]", line.text):
                 continue
             tolerance = _TOL * (bottom - y)
             start = bisect_left(positions, bottom - tolerance)
@@ -56,7 +58,9 @@ def _title(lines: list[Line], others: list[Line], width: float) -> bool:
         return False
     top, bottom = lines[0].bbox[1], lines[-1].bbox[3]
     h = lines[0].bbox[3] - top
-    if len(lines) == 2 and not -.25 * h < lines[1].bbox[1] - lines[0].bbox[3] < .45 * h:
+    if lines[0].bbox[2] - lines[0].bbox[0] < .1 * width:
+        return False
+    if len(lines) == 2 and not -.25 * h < lines[1].bbox[1] - lines[0].bbox[3] < .55 * h:
         return False
     # No neighbour on the same baseline. A line of prose must follow close by.
     follows = False
@@ -65,7 +69,7 @@ def _title(lines: list[Line], others: list[Line], width: float) -> bool:
         if y < bottom - .3 * h and end > top + .3 * h:
             return False
         # A close centred line above could be the beginning of this very title.
-        if -.3 * h <= top - end < .65 * h and abs((x + right - width) / 2) <= _CENTRE * width:
+        if -.3 * h <= top - end < h and abs((x + right - width) / 2) <= _CENTRE * width:
             return False
         if bottom <= y < bottom + 6 * h and right - x >= .35 * width and len(other.text.split()) >= 4:
             follows = True

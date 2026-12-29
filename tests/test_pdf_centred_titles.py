@@ -49,6 +49,15 @@ class CentredTitles(unittest.TestCase):
         doc = self.read(page(_TITLE, second))
         self.assertEqual([b.text for b in doc.blocks if b.kind == "heading"], [_TITLE + "\n" + second])
 
+    def test_short_final_word_stays_with_the_title(self):
+        second = "העירוני"
+        doc = self.read(page(_TITLE, second))
+        self.assertEqual([b.text for b in doc.blocks if b.kind == "heading"], [_TITLE + "\n" + second])
+
+    def test_centred_date_is_not_the_end_of_the_title(self):
+        doc = self.read(page(_TITLE, "12/12/2030"))
+        self.assertEqual([b.text for b in doc.blocks if b.kind == "heading"], [_TITLE])
+
     def test_ambiguous_lines_remain_body(self):
         for sheet in [page(_TITLE, short=50), page(_TITLE, shift=80), page(_TITLE, side=True),
                       page(_TITLE, body=False), page("שם המבקש וחתימה:"), page("חתימת המבקש"),
