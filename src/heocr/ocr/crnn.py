@@ -1407,7 +1407,24 @@ def signed_figures(reader, crops, texts, **options) -> dict[int, LineReading]:
 _SPEECH_EDGE = r"""[\s"'״׳“”„«»()\[\]]*"""
 _SPEECH = re.compile(rf"^{_SPEECH_EDGE}[-–—]{_SPEECH_EDGE}(?=[א-ת])")
 _WORD_STOP = re.compile(r"""([א-ת]+)(?:\s*|["'״׳”’»]+(?=[!?][\s.]*$))([!?])""")
-_PAUSE_RUN = re.compile(r"[.…]+")
+_DOTS = re.compile(r"[.…](?:[ \u00a0]?[.…])*")
+
+
+def _pauses(text: str) -> int:
+    """The pauses in a line: "…", or three or four dots, also set apart (". . ."). Longer rows of dots are leaders."""
+    return sum(re.sub(r"[ \u00a0]", "", run) in ("…", "….", ".…", "...", "....") for run in _DOTS.findall(text))
+
+
+def _keep_pauses(first: str, second: str) -> str:
+    """``second`` with the pause that ends ``first`` where it has a stop or nothing; ``first`` where any other pause is lost."""
+    if _pauses(first) <= _pauses(second):
+        return second
+    end = re.search(r"([ \u00a0]?[.…](?:[ \u00a0]?[.…])*)[\"״”»’']*\s*$", first)
+    if end and _pauses(end[1]):
+        kept = re.sub(r"\s*[.,:;·]*([\"״”»’']*)\s*$", lambda m: end[1] + m[1], second, count=1)
+        if _pauses(kept) == _pauses(first):
+            return kept
+    return first
 
 
 def _lost_in_scan(first: str, second: str) -> bool:
@@ -1429,12 +1446,7 @@ def _lost_in_scan(first: str, second: str) -> bool:
                 len(_letters(second)) <= len(_letters(first))
                 or any(marks.count(mark) > second.count(mark) and word in words for word, mark in stops)):
             return True
-    if "…" in first or "..." in first:
-        def pauses(text):
-            return sum(run in ("…", "...") for run in _PAUSE_RUN.findall(text))
-
-        return pauses(first) > pauses(second)
-    return False
+    return _pauses(first) > _pauses(second)
 
 
 def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numeric_review=None, lists_reader=None) -> int:
@@ -1623,8 +1635,7 @@ def _mark_page_lines(doc, plan, lines, image, boxes) -> int:
                 lost = figures(before) != figures(after) or _adds_points(before, after)
             else:
                 lost = _lost_in_scan(before, after)
-            if lost:
-                out[i] = before
+            out[i] = before if lost else _keep_pauses(before, after)
     if signal is not None:
         signal.update(lines=len(lines), **counts)
         doc._pointed_probe = signal

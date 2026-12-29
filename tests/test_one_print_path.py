@@ -202,7 +202,17 @@ class KeptPointsTest(unittest.TestCase):
             self.assertEqual(crnn._pointed_plan(doc, reader, None, [], lines, readings)[1], [1])
             self.assertIsNone(crnn._pointed_plan(doc, reader, None, [], lines[:1], readings[:1]))
 
-    def test_pointed_reader_can_settle_a_stop_but_cannot_swap_figures(self):
+    def test_a_pause_stays_a_pause(self):
+        for first, second, lost in (("אמר…", "אמר.", True), ("אמר . . .", "אמר", True), ("אמר ....", "אמר.", True), ("אמר...", "אמר…", False),
+                                    ("אמר ..", "אמר.", False), ("פרק א . . . . . . . . 7", "פרק א 7", False)):
+            with self.subTest(first=first):
+                self.assertEqual(crnn._lost_in_scan(first, second), lost)
+        for first, second, kept in (("שָם…", "שָׁם.", "שָׁם…"), ('שָם..."', 'שָׁם."', 'שָׁם..."'), ("שָם . . .", "שָׁם", "שָׁם . . ."),
+                                    ("שָם… אַךְ", "שָׁם אַךְ", "שָם… אַךְ"), ("שָם.", "שָׁם,", "שָׁם,")):
+            with self.subTest(first=first):
+                self.assertEqual(crnn._keep_pauses(first, second), kept)
+
+    def test_pointed_reader_can_correct_a_line_but_not_drop_its_pause_or_swap_figures(self):
         doc = _doc()
         doc._keep_points = True
         texts = ["שָם…", "שָם 34 56"]
@@ -211,7 +221,7 @@ class KeptPointsTest(unittest.TestCase):
         with patch.object(crnn, "marks_onto", return_value=(["שָם.", "שָם 56 34"], {})):
             crnn._mark_page_lines(doc, (None, [0, 1], None, None, None), [(block, line) for line in lines],
                                   _crop(0), [(0, 0, 20, 10)] * 2)
-        self.assertEqual(block.text, "שָם.\nשָם 34 56")
+        self.assertEqual(block.text, "שָם…\nשָם 34 56")
 
     def test_extra_points_do_not_undo_a_correction_to_a_word(self):
         doc = _doc()
