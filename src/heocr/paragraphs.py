@@ -22,7 +22,8 @@ line break where the page has one. So two lines are joined only when all of thes
   paragraph may start further in, and the lines of a list item further in than its marker;
 - they are of one size, and the second does not start a list item;
 - together the joined lines read as running text: they have a mark inside a line, and a sentence that ends (``_reads_on``).
-  A list item of a PDF's text layer, and lines that cannot end where they do, need no such marks (``_belongs``).
+  In a PDF text layer, list items, unfinished lines and a sentence set flush to both edges can also belong together
+  (``_belongs``).
 
 At the end of a column or a page, a paragraph goes on in the next one only when, besides this, its last line
 does not end a sentence and the next line is running text too, not a page's running head.
@@ -497,9 +498,33 @@ def _parts(lines: list[_Line], i: int, j: int) -> list[tuple[int, int]]:
 
 
 def _belongs(lines: list[_Line]) -> bool:
-    """Whether joined lines of a PDF's text layer are one paragraph though no mark in them says so (``_reads_on``): the first
-    one starts a list item, or each of them is left unfinished (``_unfinished``). Many items and short paragraphs hold no stop."""
-    return all(line.typed for line in lines) and bool(_MARKER.match(lines[0].text) or all(map(_unfinished, lines, lines[1:])))
+    """A list item, unfinished lines or a justified sentence can lack punctuation inside a line."""
+    return all(line.typed for line in lines) and bool(
+        _MARKER.match(lines[0].text) or all(map(_unfinished, lines, lines[1:])) or _justified_sentence(lines)
+    )
+
+
+def _justified_sentence(lines: list[_Line]) -> bool:
+    """Three or more full lines set flush to both edges, then a short line ending the sentence.
+
+    Only for PDF text layers. The boxes must agree much more closely than for ordinary wraps. The first
+    line may be indented. The usual checks for size, spacing and running text have already passed.
+    """
+    if len(lines) < 4 or any(line.run != lines[0].run for line in lines) or not lines[-1].text.rstrip(_MARKS + " ").endswith("."):
+        return False
+    body, last = lines[:-1], lines[-1]
+    edge = body[1]
+    tolerance = 0.15 * edge.size
+    if edge.end - last.end < 2 * edge.size or any(abs(line.start - edge.start) > tolerance for line in lines[1:]):
+        return False
+    if any(abs(line.end - edge.end) > tolerance or len(line.text.split()) < 5 or _finished(line.text)
+           or not line.solid and len(line.text) < LONG for line in body):
+        return False
+    if any(_MARKER.match(line.text) or _FIELD.match(line.text) or _NUMBERED.match(line.text)
+           or line.text.startswith(('"', '“', '״', '–', '—')) or not line.plain for line in lines):
+        return False
+    # Repeated openings suggest a refrain or a series of entries.
+    return len({_first_word(line.text) for line in lines}) == len(lines)
 
 
 def _reads_on(lines: list[_Line]) -> bool:
