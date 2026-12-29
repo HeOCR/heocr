@@ -1,0 +1,1 @@
+- **JSON output no longer stops when column names overlap a scanned number table.** HeOCR keeps the names and figures in their cells when it adds a header row above the table.

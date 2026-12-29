@@ -69,6 +69,63 @@ def _phrase(row) -> bool:
     return all(b[0] - a[2] <= PHRASE * height for a, b in zip(words, words[1:]))
 
 
+def without_edge_prose(table: TableRows) -> TableRows:
+    """Leave paragraphs above and below a fitted grid to the text reader.
+
+    A pair of numbers in a sentence can extend the fit beyond the table. Look at
+    whole OCR lines, before fitting headers or joining wrapped rows. A short
+    heading or final line can stand outside the paragraph, but never extend the
+    cut inward over a column name or the continuation of a row label.
+    """
+    if not table.cell_boxes or len(table.cell_boxes[0]) < 3 or table.spans or table.rowspans:
+        return table
+    rows = table.rows
+    places = sorted(table.cell_boxes[0])
+    width = places[-1][2] - places[0][0]
+    cuts = [box[0] for box in places[1:]]
+
+    def edge(indices, above):
+        count = take = 0
+        for distance, i in enumerate(indices, 1):
+            row = rows[i]
+            pieces = [piece for cell in row for piece in cell]
+            if not pieces or not _phrase(row):
+                break
+            line = pieces[0].line
+            if any(piece.line is not line for piece in pieces) or sum(len(p.words) for p in pieces) != len(line.words):
+                break
+            words = [w for w in line.words if any(c.isalnum() for c in w.text)]
+            names = sum(bool(_NAME.search(w.text)) for w in words)
+            if not names or 2 * names < len(words):
+                break
+            a, _, b, _ = line.bbox
+            if names < 6 or b - a < BROAD * width or sum(a < x < b for x in cuts) < 2:
+                continue
+            # A grid cut through a word contradicts the reading as separate labels.
+            if any(word.bbox[0] < x < word.bbox[2] for word in words for x in cuts):
+                count += 1
+                take = distance
+            # A line in between may happen to fit the cuts. It gives no evidence itself.
+        if count < 2 or take == len(rows):
+            return 0
+        # A side-by-side paragraph can share a baseline with real cells.
+        # Require white space between the last prose line and the grid.
+        near = rows[indices[take]]
+        boxes = [piece.bbox for cell in near for piece in cell]
+        if not boxes:
+            return 0
+        last = next(piece.line for cell in rows[indices[take - 1]] for piece in cell)
+        _, top, _, bottom = last.bbox
+        gap = min(box[1] for box in boxes) - bottom if above else top - max(box[3] for box in boxes)
+        return take if gap >= (bottom - top) / 2 else 0
+
+    first = edge(range(len(rows)), True)
+    end = len(rows) - edge(range(len(rows) - 1, -1, -1), False)
+    if (not first and end == len(rows)) or sum(_figures(row) for row in rows[first:end]) < FIGURE_ROWS:
+        return table
+    return _slice(table, range(first, end))
+
+
 def _title_line(row, places) -> bool:
     """Whether the row's form is a title's: one phrase, which runs over several columns or stands in the middle of the table."""
     boxes = [word.bbox for cell in row for piece in cell for word in piece.words if any(ch.isalnum() for ch in word.text)]
