@@ -1180,6 +1180,10 @@ def extract(
         from heocr.ocr.vlm import read_pages
 
         read_pages(doc, body, vlm)
+    if ocr and (kind.format == "pdf" or kind.format in IMAGE_FORMATS):
+        from heocr.ocr.printed_headings import mark as mark_printed_headings
+
+        mark_printed_headings(doc)
     if doc._hw_diagnostics is not None:
         from heocr.handwriting_notebook import report
 

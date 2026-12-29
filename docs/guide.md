@@ -483,6 +483,16 @@ them and tables of contents with dot leaders. The words, their order and the pla
 text stay as they are. `--no-pdf-wide-lists` (Python `pdf_wide_lists=False`) goes
 back to the older rule: numbered lists only, on a page where all the numbers count on.
 
+### Printed headings on scans
+
+On a scanned page or a PDF read by OCR because the letters are drawn as outlines,
+heocr can put a short Hebrew title in its own heading block. The line must open a
+block and stand out in both height and letter width above several aligned lines
+of smaller prose. The check uses the existing reading order, including where a
+title extends over a second column. It leaves broken titles and headings printed
+at body size for review. Markdown and Word show the heading. Plain text keeps
+the original reading and line breaks.
+
 ### Headings in a PDF
 
 Word, LibreOffice and other programs can write tags into a PDF that name its headings.
