@@ -461,8 +461,11 @@ def _above_footer(blocks, columns, height):
     end = 0
     for block in sorted(blocks, key=lambda b: b.bbox[1]):
         y = block.bbox[1]
-        if end and (1 - BAND) * height <= y < columns.bottom * height and y - end > TALLEST_LINE * height:
-            return replace(columns, bottom=(end + y) / (2 * height))
+        if end and (1 - BAND) * height <= y < columns.bottom * height:
+            # A note in small type may be set off by just one line of its own height.
+            line = block.lines[0].bbox if block.lines else block.bbox
+            if y - end > min(TALLEST_LINE * height, line[3] - line[1]):
+                return replace(columns, bottom=(end + y) / (2 * height))
         end = max(end, block.bbox[3])
     return columns
 

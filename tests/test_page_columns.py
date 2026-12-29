@@ -415,3 +415,13 @@ class OrderTest(unittest.TestCase):
         blocks = [left, head, right]
         self.assertFalse(self.order(blocks))
         self.assertEqual(blocks, [left, head, right])
+
+    def test_a_small_note_under_both_columns_precedes_the_folio(self):
+        right = Block("text", "ימין", bbox=[260, 110, 470, 626])
+        left = Block("text", "שמאל", bbox=[30, 110, 240, 626])
+        note = Block("text", "הערה", bbox=[300, 636, 470, 642], lines=[Line("הערה", [300, 636, 470, 642])])
+        folio = Block("text", "עמוד", bbox=[30, 666, 240, 675])
+        blocks = [right, left, note, folio]
+        with patch.object(page_columns, "find", return_value=page_columns.Columns(0.5, 0, 0, 0.94, (20, 20))):
+            self.assertFalse(self.order(blocks))
+        self.assertEqual(blocks, [right, left, note, folio])
