@@ -177,13 +177,19 @@ def with_lines_above(table: TableRows, others, rtl: bool) -> TableRows | None:
         return None
     top, low = min(w.bbox[1] for words, _ in taken for w in words), places[cut][0][1]
     order = range(n - 1, -1, -1) if rtl else range(n)
+
+    def header_boxes(y0, y1):
+        # A padded grid can start above the names. Keep its cells in place and
+        # stop the added row at its own top when there is no gap to fill.
+        return [[edges[k], y0, max(edges[k], edges[k + 1]), max(y0, y1)] for k in order]
+
     if _two_languages(names, h):  # such tables are made with a row for each printed line
         tops = [min(w.bbox[1] for w in words) for words, _ in reversed(taken)] + [places[0][0][1]]
         rows = [[_pieces([cells[k]] if cells[k] else [], sources) for k in order] for _, cells in reversed(taken)] + table.rows
-        boxes = [[[edges[k], a, edges[k + 1], b] for k in order] for a, b in zip(tops, tops[1:])] + places
+        boxes = [header_boxes(a, b) for a, b in zip(tops, tops[1:])] + places
     else:
         rows = [[_pieces(_lines(names[k], h), sources) for k in order], *table.rows[cut:]]
-        boxes = [[[edges[k], top, edges[k + 1], low] for k in order], *places[cut:]]
+        boxes = [header_boxes(top, low), *places[cut:]]
     placed = {id(w) for words, _ in taken for w in words}
     # A line that also holds a note beside the table is not the table's: the reader keeps the rest of it (``ocrrows.lines_left``).
     used = {id(line) for line in others if line.words and all(id(w) in placed for w in line.words)}
