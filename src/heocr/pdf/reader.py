@@ -3932,7 +3932,7 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
         again = bool(doc.options.get("check_numbers", "suspect"))
         samples = doc._route["pages"] if routes.pending(doc) else None
         sure, turn = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn,
-                                       confirm=again, drop=again, select_line_reader=select_line_reader)
+                                       confirm=again, drop=again, select_line_reader=select_line_reader, dark_scans=dark_scans)
         if sure is not None and (sure >= PIECES_SURE or time_up(doc)):
             _photo_unsure(doc, index, first_block, first_page)
             return
@@ -3958,13 +3958,8 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
             doc, index, page, width, height, page_class, signals, text, flags, rendered, turn, (first_block, first_unread, first_page)):
         late_rows = None  # they were for the first reading
     elif not by_camera and page_class in OCR_CLASSES:
-        ordinary = doc.pages[-1] if len(doc.pages) == first_page + 1 else None
         _read_misread_tables_by_pieces(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn,
-                                       (first_block, first_unread, first_page), select_line_reader=select_line_reader)
-        if dark_scans and dark_scans[-1].record is ordinary and doc.pages[-1] is not ordinary:
-            # The scan is the same. Only the winning reading may receive its labels.
-            dark_scans[-1].record = doc.pages[-1]
-            dark_scans[-1].ticks = []
+                                       (first_block, first_unread, first_page), select_line_reader=select_line_reader, dark_scans=dark_scans)
     if late_rows:
         from heocr.pdf.ocrfieldrows import join_selected_rows
 
@@ -4122,7 +4117,7 @@ def _left_unread(record: Page) -> bool:
 
 
 def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
-                                   rendered, turn, first: tuple[int, int, int], *, select_line_reader=None) -> None:
+                                   rendered, turn, first: tuple[int, int, int], *, select_line_reader=None, dark_scans=None) -> None:
     """A page whose table cells the ordinary reading flags as misread, or whose unruled table it read column by column, is read
     piece by piece too, and that reading replaces it unless the ordinary one has clearly more sure letters. A page that reads
     well is never touched. So is a PDF page the ordinary reading left unread, or short for its ink: print on a painted or
@@ -4151,7 +4146,7 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
         if rendered[1] * 72 < RENDER_DPI:
             flags = flags + ["render_dpi_reduced"]
     sure, _ = _ocr_photo_pieces(doc, index, width, height, page_class, signals, text, flags, rendered, turn, confirm=True,
-                                select_line_reader=select_line_reader)
+                                select_line_reader=select_line_reader, dark_scans=dark_scans)
     letters = _sure_letters(doc.blocks[first_block:]) if sure is not None else 0
     as_good = misread and letters * PIECES_ON_SCANS_AGAINST >= _sure_letters(ordinary[0])
     fuller = unread and letters >= max(PLAIN_REREAD_MIN, PLAIN_REREAD_TIMES * _sure_letters(ordinary[0]))
@@ -4346,7 +4341,7 @@ def _photo_count(doc: Document):
 
 
 def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, signals, text: PageText, flags, rendered, turn,
-                      *, confirm: bool = False, drop: bool = False, select_line_reader=None) -> tuple:
+                      *, confirm: bool = False, drop: bool = False, select_line_reader=None, dark_scans=None) -> tuple:
     """Read a photo piece by piece: the average confidence of its words, or None when it could not be read so, and the turn the
     page is to be read in from here on (``turn``, or the one found here). ``confirm``: look at every figure in its short lines
     again, and flag those in tables that are not borne out. ``drop``: a table cell of one or two digits that is not stays empty."""
@@ -4520,6 +4515,10 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                            **({"number_words_reread": number_words[0], "number_words_replaced": number_words[1]} if number_words else {}),
                            "status": "partial" if short else "ocr"}, flags,
                           ink_unread=ink_short and round(outside, 2) >= PLAIN_REREAD_INK))
+    if dark_scans is not None:
+        # Piece coordinates are back on the original sheet. Keep the temporary
+        # line reader with this candidate until the winning page is known.
+        dark_scans.append(_DarkScan(doc.pages[-1], rendered[0], scale, engine, photo_reader or doc._crnn, []))
     return sure, turn
 
 
@@ -5244,7 +5243,7 @@ def _read_dark_boxes(doc, first, first_unread, scan):
     ticks = scan.ticks if "ocr_checkboxes" in record.signals else []
     recovered, delta, kept, missed = darkboxes.recover(
         doc.blocks, first, record.index, turned, boxes, scan.scale, ticks, lambda: number_engine_for(doc) or scan.engine,
-        scan.reader, lambda: time_up(doc))
+        scan.reader, lambda: time_up(doc), original=plain)
     if recovered:
         record.signals["ocr_dark_boxes_read"] = recovered
         record.coverage["chars_ocr"] = record.coverage.get("chars_ocr", 0) + delta

@@ -103,6 +103,8 @@ class LocalRead(unittest.TestCase):
             self.blocks.append(Block("text", text=line.text, lines=[line], source="ocr", bbox=list(line.bbox)))
 
     def read(self, *values, reader=None, stop=False):
+        from PIL import Image
+
         from heocr.ocr import darkboxes
 
         texts = iter(values)
@@ -111,7 +113,11 @@ class LocalRead(unittest.TestCase):
             def recognize(self, image, dpi, psm):
                 return SimpleNamespace(lines=[SimpleNamespace(text=next(texts))])
 
-        return darkboxes.recover(self.blocks, 0, 0, self.image, self.boxes, SCALE, self.ticks, Engine, reader, lambda: stop)
+        original = Image.new("L", self.image.size, 255)
+        for pixels in self.boxes:
+            original.paste(self.image.crop(pixels).point(lambda v: 255 - v), pixels)
+        return darkboxes.recover(self.blocks, 0, 0, self.image, self.boxes, SCALE, self.ticks, Engine, reader, lambda: stop,
+                                 original=original)
 
     def test_different_numbers_replace_only_their_own_ticks(self):
         from heocr.ocr.tickboxes import TickBox
@@ -165,6 +171,77 @@ class LocalRead(unittest.TestCase):
         values = iter(texts)
         return SimpleNamespace(version="test", sha256="a" * 64, read_many=lambda crops: [
             SimpleNamespace(text=next(values), confidence=.98) for _ in crops])
+
+    def read_bar(self, image):
+        from heocr.contract import Document, Page
+        from heocr.pdf.reader import _DarkScan, _read_dark_boxes
+
+        doc = Document("0" * 64, 1, "png", "synthetic")
+        page = Page(0, 216, 168, "T5", "ocr", {}, {"chars_ocr": 0}, [])
+        doc.pages.append(page)
+        scan = _DarkScan(page, image, SCALE, None, self.reader(*(["כותרת"] * 20)), [])
+        _read_dark_boxes(doc, 0, 0, scan)
+        return doc
+
+    def test_a_word_crossing_a_shade_boundary_needs_the_whole_bar(self):
+        from PIL import ImageDraw
+
+        for direction in (-1, 1):
+            for smooth in (True, False):
+                with self.subTest(direction=direction, smooth=smooth):
+                    image = self.image.copy()
+                    pen = ImageDraw.Draw(image)
+                    for x in range(100, 800):
+                        level = 80 + direction * ((x - 450) // 10)
+                        pen.line((x, 200, x, 300), fill=level)
+                    if not smooth:
+                        # Different upper and lower margins make the far end uncertain.
+                        pen.rectangle((104, 202, 130, 209), fill=20)
+                    for x in range(290, 615, 29):
+                        pen.rectangle((x, 230, x + 17, 265), outline=255, width=4)
+                    doc = self.read_bar(image)
+                    page = doc.pages[0]
+                    self.assertTrue(page.signals.get("ocr_dark_boxes"))
+                    if smooth:
+                        self.assertEqual([b.text for b in doc.blocks], ["כותרת"])
+                        self.assertEqual(doc.blocks[0].bbox, [v / SCALE for v in (100, 200, 800, 301)])
+                        self.assertFalse(doc.unread)
+                    else:
+                        self.assertFalse(doc.blocks)
+                        self.assertNotIn("ocr_dark_boxes_read", page.signals)
+                        self.assertIn("ocr_dark_box_unread", page.flags)
+                        self.assertTrue(doc.unread)
+                        self.assertTrue(all(u.reason == "ocr_dark_box_unread" and u.bbox for u in doc.unread))
+
+    def test_a_rule_separates_cells_with_the_same_fill(self):
+        import numpy as np
+
+        from heocr.ocr.darkboxes import _uncertain_edge
+
+        gray = np.full((150, 700), 250, dtype=np.uint8)
+        gray[25:125, 50:650] = 95
+        box = [350, 25, 650, 125]
+        self.assertTrue(_uncertain_edge(gray, box, SCALE))
+        for level in (30, 200):
+            gray[25:125, 351:353] = level
+            self.assertFalse(_uncertain_edge(gray, box, SCALE))
+            gray[50:85, 351:353] = 255
+            gray[25:50, 351:353] = gray[85:125, 351:353] = 95
+            self.assertTrue(_uncertain_edge(gray, box, SCALE))
+
+    def test_a_flat_bar_must_leave_space_beyond_both_ends_of_the_word(self):
+        from PIL import ImageDraw
+
+        for start in (101, 195, 329):
+            with self.subTest(start=start):
+                image = self.image.copy()
+                pen = ImageDraw.Draw(image)
+                pen.rectangle((100, 200, 500, 300), fill=25)
+                for x in range(start, start + 151, 30):
+                    pen.rectangle((x, 230, x + 20, 265), outline=255, width=4)
+                doc = self.read_bar(image)
+                self.assertEqual([b.text for b in doc.blocks], ["כותרת"] if start == 195 else [])
+                self.assertEqual([u.reason for u in doc.unread], [] if start == 195 else ["ocr_dark_box_unread"])
 
     def test_unoccupied_heading_gets_its_own_location(self):
         box = self.heading()
@@ -355,6 +432,7 @@ class PageRead(unittest.TestCase):
                 doc.blocks.append(Block("text", line.text, lines=[line], bbox=box, page=index, source="ocr",
                                         ocr={"status": "unverified", "mean_confidence": 99}))
             doc.pages.append(Page(index, width, height, kind, "ocr", dict(signals), {"chars_ocr": 36}, ["ocr_photo_pieces"]))
+            kwargs["dark_scans"].append(reader._DarkScan(doc.pages[-1], *rendered, engine, None, []))
             return 99, None
 
         engine = Mock(lang="heb", psm=3, version="tesseract invented", route=None, failures=0)

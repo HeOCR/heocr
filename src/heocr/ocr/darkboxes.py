@@ -40,9 +40,15 @@ def turn(image, scale: float, paper: int):
     if not boxes:
         return image, []
     out = gray.copy()
+    turned = {}
     for box, fill in boxes:
-        _turn(out, gray, box, scale, fill, paper)
-    return Image.fromarray(out), [box for box, _ in boxes]
+        bar = _whole_bar(gray, box, scale, paper)
+        if bar is not None:
+            box, fill = bar
+        if tuple(box) not in turned:
+            _turn(out, gray, box, scale, fill, paper)
+            turned[tuple(box)] = box
+    return Image.fromarray(out), list(turned.values())
 
 
 def find(gray, scale: float, paper: int) -> list[tuple[list[int], float]]:
@@ -214,12 +220,47 @@ def _holds_letters(gray, box, scale: float, fill: float, paper: int) -> bool:
     return total > 0 and letters >= LETTER_SHARE * total
 
 
-def _turn(out, gray, box, scale: float, fill: float, paper: int) -> None:
+def _whole_bar(gray, box, scale, paper):
+    """Join bands of one smooth horizontal fade only between two clear paper edges.
+
+    Both long margins must trace the same fill across the whole bar. A
+    neighbouring cell, a break or a picture leaves the original crop suspect.
+    """
+    import numpy as np
+
+    x, y, r, b = box
+    h = b - y
+    inset = max(2, round(.7 * scale))
+    if h < 4 * inset or h > 40 * scale or r - x < h:
+        return None
+    top = np.median(gray[y + inset:y + 2 * inset], axis=0)
+    bottom = np.median(gray[b - 2 * inset:b - inset], axis=0)
+    light = (top > paper - FILL_BELOW / 2) & (bottom > paper - FILL_BELOW / 2)
+    left, right = np.flatnonzero(light[:x]), np.flatnonzero(light[r:])
+    if not left.size or not right.size:
+        return None
+    a, c = int(left[-1]) + 1, int(right[0]) + r
+    if c - a < 4 * h or x - a + c - r < inset * 2:
+        return None
+    top, bottom = top[a:c], bottom[a:c]
+    profile = (top + bottom) / 2
+    if (profile.max() >= paper - FILL_BELOW or abs(profile[0] - profile[-1]) < STEADY
+            or np.max(np.abs(top - bottom)) > STEADY
+            or np.max(np.abs(profile - np.linspace(profile[0], profile[-1], c - a))) > STEADY):
+        return None
+    return [a, y, c, b], profile.astype(np.float32)
+
+
+def _turn(out, gray, box, scale: float, fill, paper: int) -> None:
     """Paint the box as paper with its light marks as ink."""
     import numpy as np
 
     x0, y0, x1, y1 = box
     part = gray[y0:y1, x0:x1].astype(np.float32)
+    if isinstance(fill, np.ndarray):
+        # Remove the changing background before applying the usual ink test.
+        part = np.clip((part - fill) * (paper / (paper - fill)), 0, paper)
+        fill = 0.
     inside = _inside(part, (fill + paper) / 2)
     light = part[inside & (part > fill + LIGHTER)]
     text = float(np.percentile(light, 75)) if light.size else 255.0
@@ -437,7 +478,38 @@ def _letter_row(part, scale):
     return False
 
 
-def _label(blocks, first, page, box, pixels, image, scale, reader, seen):
+def _uncertain_edge(gray, pixels, scale):
+    """Check the untouched scan. Turning a crop erases strokes that run into its frame.
+
+    On a shaded bar the detector can stop between two letters where the fill
+    changes shade. A strip of the same fill beyond the cut is not a boundary.
+    """
+    import numpy as np
+
+    x, y, r, b = pixels
+    margin = max(2, round(1.25 * scale))
+    rim = max(2, round(.65 * scale))
+    for plane, start, end, top, bottom in ((gray, x, r, y, b), (gray.T, y, b, x, r)):
+        strip = plane[top:bottom]
+        for edge, step in ((start, 1), (end - 1, -1)):
+            if not 0 <= edge - step * margin < strip.shape[1]:
+                return True
+            inside = strip[:, edge + step * np.arange(min(2 * margin, end - start))]
+            outside = strip[:, edge - step * margin].astype(float)
+            fill = float(np.median(inside))
+            # A continuous rule, dark or light, separates same-coloured cells.
+            # Ignore the continuous strip of paper at a soft edge as well.
+            dark_rule = (inside < fill - 2 * STEADY).mean(axis=0) >= MIN_EDGE
+            light_rule = (inside > fill + 2 * STEADY).mean(axis=0) >= MIN_EDGE
+            if not (dark_rule | light_rule).any() and np.mean(np.abs(outside - fill) <= STEADY) >= .4:
+                return True
+            bright = inside[:, :rim] > fill + LIGHTER
+            if np.count_nonzero(bright[:, ~light_rule[:rim]].any(axis=1)) >= max(2, scale):
+                return True
+    return False
+
+
+def _label(blocks, first, page, box, pixels, image, scale, reader, seen, uncertain):
     """Recover an unoccupied label or a header. Never replace the text of a line crossing the box."""
     from PIL import Image
 
@@ -466,7 +538,7 @@ def _label(blocks, first, page, box, pixels, image, scale, reader, seen):
         text = choices[0] if len(choices) == 1 else None
     else:
         text = _heading(reader, part, scale, seen)
-    if not text or _size(text) < 3 or _already_read(here, [text]):
+    if uncertain or not text or _size(text) < 3 or _already_read(here, [text]):
         return None
     if cell:
         # Only the header may change, even when its fill extends into the next row.
@@ -500,10 +572,15 @@ def _label(blocks, first, page, box, pixels, image, scale, reader, seen):
     return delta
 
 
-def recover(blocks, first, page, image, boxes, scale, ticks, numbers, reader, stop):
+def recover(blocks, first, page, image, boxes, scale, ticks, numbers, reader, stop, *, original):
     """Read only the turned crops. Return successful boxes, character delta, remaining ticks and unplaced ink."""
+    import numpy as np
+
+    gray = np.asarray(original)
     pairs = [(pixels, [v / scale for v in pixels]) for pixels in boxes]
-    sections = _sections(blocks[first:], image, pairs[:MOST_READ], scale, ticks, numbers, stop)
+    uncertain = {tuple(pixels) for pixels in boxes[:MOST_READ] if _uncertain_edge(gray, pixels, scale)}
+    complete = [pair for pair in pairs[:MOST_READ] if tuple(pair[0]) not in uncertain]
+    sections = _sections(blocks[first:], image, complete, scale, ticks, numbers, stop)
     done, claimed = set(), set()
     delta = 0
     for box, tick, block, line, text in sections:
@@ -515,7 +592,7 @@ def recover(blocks, first, page, image, boxes, scale, ticks, numbers, reader, st
         if tick:
             ticks = [other for other in ticks if other is not tick]
     missed = []
-    for i, (pixels, box) in enumerate(pairs):
+    for pixels, box in pairs[:MOST_READ]:
         if tuple(box) in done or any(_overlap(t.bbox, pixels) for t in ticks):
             continue
         width, height = box[2] - box[0], box[3] - box[1]
@@ -523,13 +600,16 @@ def recover(blocks, first, page, image, boxes, scale, ticks, numbers, reader, st
                for b in blocks[first:] for row in b.cells or () for c in row):
             continue
         seen = []
-        if i < MOST_READ and reader and not stop() and (width >= 1.2 * height or height > 6 * width):
-            change = _label(blocks, first, page, box, pixels, image, scale, reader, seen)
+        clipped = tuple(pixels) in uncertain
+        if stop():
+            break
+        if reader and (width >= 1.2 * height or height > 6 * width):
+            change = _label(blocks, first, page, box, pixels, image, scale, reader, seen, clipped)
             if change is not None:
                 done.add(tuple(box))
                 delta += change
                 continue
-        if not seen or _already_read(blocks[first:], seen):
+        if (not seen and not clipped) or _already_read(blocks[first:], seen):
             continue
         if any(l.text and _overlap(l.bbox, box) for b in blocks[first:] for l in b.lines or ()) or any(
                 c and c.text and c.bbox and _overlap(c.bbox, box) for b in blocks[first:] for row in b.cells or () for c in row):

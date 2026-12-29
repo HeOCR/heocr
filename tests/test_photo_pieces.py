@@ -725,6 +725,39 @@ class ReaderTest(unittest.TestCase):
     LINES = [Piece((600, 250 + 60 * k), 900, 30, 0.0) for k in range(3)]
     TURNS = {"ocr_try_turns": None}  # the default; the tests that script each reading leave the page as it stands
 
+    def test_a_selected_photo_reading_keeps_its_reader_for_dark_labels(self):
+        from heocr.ocr import darkboxes
+
+        texts = ["ראשונה אחת", "שנייה שתיים", "שלישית שלוש"]
+        for kind in ("absent", "whole", "cut"):
+            with self.subTest(kind=kind):
+                image = shadow(Image.new("L", (1200, 1600), 250))
+                if kind != "absent":
+                    draw = ImageDraw.Draw(image)
+                    draw.rectangle((200, 550, 700, 630), fill=35)
+                    start = 201 if kind == "cut" else 300
+                    for x in range(start, start + 151, 30):
+                        draw.rectangle((x, 570, x + 17, 605), outline=255, width=4)
+                engine = Reader(texts)
+                engine.lang = "heocr_modern_measured"
+                engine.models = {engine.lang: "0"}
+                ours = mock.Mock(sha256="0" * 64, version="invented", convention_aware=False, alphabet=tuple("אבגד "))
+                ours.read_many.side_effect = lambda crops: [
+                    LineReading(t, (), None, .99) for t in (texts if len(crops) == 3 else ["כותרת"] * len(crops))]
+                with mock.patch("heocr.ocr.crnn.line_reader_for", return_value=ours):
+                    doc = self.extract(self.LINES, engine, image=image)
+                    if kind == "absent":
+                        with mock.patch.object(darkboxes, "turn", return_value=(image, [])):
+                            other = Reader(texts)
+                            other.lang, other.models = engine.lang, engine.models
+                            control = self.extract(self.LINES, other, image=image)
+                self.assertIn("ocr_photo_pieces", doc.pages[0].flags)
+                self.assertEqual("ocr_dark_boxes" in doc.pages[0].signals, kind != "absent")
+                self.assertEqual("כותרת" in doc.text, kind == "whole")
+                self.assertEqual("ocr_dark_box_unread" in doc.pages[0].flags, kind == "cut")
+                if kind == "absent":
+                    self.assertEqual(doc.to_dict(), control.to_dict())
+
     def test_the_pieces_become_the_page(self):
         engine = Reader(["ראשונה אחת", "שנייה שתיים", "שלישית שלוש"])
         doc = self.extract(self.LINES, engine)
