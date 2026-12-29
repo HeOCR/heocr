@@ -312,6 +312,14 @@ class RereadLinesTest(unittest.TestCase):
         with mock.patch("heocr.contract.time_up", return_value=False):
             self.assertEqual(texts(doc, Image.new("L", (100, 80), 255), lines), ["42 דבר", "12 דָבר", "32 דבר", "63 ספר"])
 
+    def test_cell_rejects_two_vowels_on_one_letter(self):
+        doc = self.doc()
+        doc._keep_points = True
+        doc._crnn.recognize.side_effect = ["ספר", "דבר"]
+        lines = [OcrLine("סֵַפר", [5, 5, 70, 17]), OcrLine("דָבר", [5, 22, 70, 34])]
+        with mock.patch("heocr.contract.time_up", return_value=False):
+            self.assertEqual(texts(doc, Image.new("L", (100, 40), 255), lines), ["ספר", "דָבר"])
+
     def test_each_line_is_cropped_with_a_margin_clamped_and_read(self) -> None:
         image = Image.new("L", (100, 60), 255)
         lines = [OcrLine("a", [-5.0, 2.2, 50.0, 20.1]), OcrLine("b", [10.0, 30.0, 140.0, 58.0])]

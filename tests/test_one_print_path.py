@@ -123,6 +123,14 @@ class PassTest(unittest.TestCase):
 
 
 class KeptPointsTest(unittest.TestCase):
+    def test_extra_points_must_belong_to_the_same_letters(self):
+        self.assertTrue(crnn._adds_points("בָּרָא", "בָרא"))
+        self.assertFalse(crnn._adds_points("בָּרא", "ברָא"))
+        self.assertFalse(crnn._adds_points("בַָרא", "בָרא"))
+        self.assertFalse(crnn._adds_points("בָרא ּשם", "בָרא שם"))
+        self.assertFalse(crnn._adds_points("ָברא", "ברא"))
+        self.assertFalse(crnn._adds_points("בָרא 4", "ברא 5"))
+
     def test_sentence_stops_on_scans(self):
         self.assertTrue(crnn._lost_in_scan("די!", "די."))
         self.assertTrue(crnn._lost_in_scan("מדוע? עוד", "מדוע. עוד"))
@@ -165,15 +173,16 @@ class KeptPointsTest(unittest.TestCase):
         self.assertEqual(block.text, "כָתבו")
 
     def test_a_scan_with_hidden_text_keeps_extra_points_on_the_same_text(self):
-        texts, read = ["זוֹ אבן", "זוֹ אבן", PLAIN], ["זו אבן", "זוֹ אֶבֶן", POINTED]
+        texts = ["זוֹ אבן", "זוֹ אבן", PLAIN, "סֵפֶר פתוח"]
+        read = ["זו אבן", "זוֹ אֶבֶן", POINTED, "ספר פָתוח"]
         for keep, first in ((True, texts[0]), (False, read[0])):
             lines = [Line(text, [10, 20 * i, 90, 20 * i + 12]) for i, text in enumerate(texts)]
-            block = Block("text", "\n".join(texts), page=0, bbox=[10, 0, 90, 60], lines=lines, source="ocr")
+            block = Block("text", "\n".join(texts), page=0, bbox=[10, 0, 90, 80], lines=lines, source="ocr")
             doc = _doc()
             doc._keep_points = keep
             with self.subTest(keep=keep), patch.object(crnn, "marks_onto", return_value=(list(read), {})):
-                crnn._mark_page_lines(doc, (None, [0, 1, 2], None, None, None), [(block, line) for line in lines],
-                                      Image.new("L", (100, 60), 255), [(0, 0, 10, 10)] * 3)
+                crnn._mark_page_lines(doc, (None, list(range(len(lines))), None, None, None), [(block, line) for line in lines],
+                                      Image.new("L", (100, 80), 255), [(0, 0, 10, 10)] * len(lines))
                 self.assertEqual([line.text for line in lines], [first, *read[1:]])
                 self.assertEqual(block.text, "\n".join([first, *read[1:]]))
 

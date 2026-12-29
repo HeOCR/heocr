@@ -1070,6 +1070,27 @@ def _clusters(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+def _adds_points(first: str, second: str) -> bool:
+    """Keep extra points only on the same letters, without replacing a mark the pointed reader saw."""
+    if len(first) <= len(second) or _POINT.match(first) or _POINT.match(second):
+        return False
+    if _POINT.sub("", first) != _POINT.sub("", second):
+        return False
+    from heocr.ocr.constrained_marks import LETTERS, MARKS, legal_marks
+
+    # A higher count can hide a vowel dropped on another word, a point on a
+    # space or two vowels on one letter. Check just the clusters that changed.
+    for (a, b), (c, d) in zip(_clusters(first), _clusters(second), strict=True):
+        if first[a:b] == second[c:d]:
+            continue
+        marks = [ch for ch in first[a:b] if ch in MARKS]
+        if first[a] not in LETTERS or Counter(_POINT.findall(second[c:d])) - Counter(marks):
+            return False
+        if len(legal_marks(first[a], ((mark, 1.0) for mark in marks))) != len(marks):
+            return False
+    return True
+
+
 def union_dagesh(text: str, modern: str | None) -> tuple[str, int]:
     """Arm CU: ``text`` with the modern line reader's own dagesh (its reading ``modern`` of the same line) on each Hebrew letter
     where the two readings' letters match (difflib over the Hebrew letters alone, as markhead's tools/union_dagesh.py), unless
@@ -1581,10 +1602,8 @@ def _mark_page_lines(doc, plan, lines, image, boxes) -> int:
         # carry several marks. Keep the pointed reader's corrections to words
         # and punctuation, but never let it substitute a different number.
         for i, (before, after) in enumerate(zip(texts, out, strict=True)):
-            marks = _POINT.findall(before)
-            if marks:
-                lost = (figures(before) != figures(after)
-                        or len(_POINT.findall(after)) < len(marks) and _strip_marks(before) == _strip_marks(after))
+            if _POINT.search(before):
+                lost = figures(before) != figures(after) or _adds_points(before, after)
             else:
                 lost = _lost_in_scan(before, after)
             if lost:
@@ -1778,8 +1797,7 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> 
                 # The cell reader already checked this text. Keep extra points only when
                 # every other character agrees, including the figures beside the word.
                 any(word.inserted for word in line.words) or _unwritable_for(reader, line.text)
-                or (doc._keep_points and len(_POINT.findall(line.text)) > len(_POINT.findall(reading.text))
-                    and _strip_marks(line.text) == _strip_marks(reading.text))
+                or (doc._keep_points and _adds_points(line.text, reading.text))
                 or comparison_lost(line.text, reading.text) or not reading.text.strip()):
             reading = None
         readings.append(LineReading(line.text, tuple((f, c / 100) for f, c in tesseract_figures((w.text, w.confidence) for w in line.words)))
