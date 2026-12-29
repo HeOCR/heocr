@@ -123,6 +123,16 @@ class PassTest(unittest.TestCase):
 
 
 class KeptPointsTest(unittest.TestCase):
+    def test_sentence_stops_on_scans(self):
+        self.assertTrue(crnn._lost_in_scan("די!", "די."))
+        self.assertTrue(crnn._lost_in_scan("מדוע? עוד", "מדוע. עוד"))
+        self.assertTrue(crnn._lost_in_scan("דַּי !", "די."))
+        self.assertFalse(crnn._lost_in_scan('״משל״! סוף', '״משל״ סוף'))
+        self.assertFalse(crnn._lost_in_scan("!) הערה", ") הערה"))
+        self.assertFalse(crnn._lost_in_scan("!) די!", ") די!"))
+        self.assertFalse(crnn._lost_in_scan("!", ""))
+        self.assertFalse(crnn._lost_in_scan("ש?ום", "שלום"))
+
     def test_kept_lines_give_the_pointed_reader_the_page_readers_confidence(self):
         doc = _doc()
         doc._keep_points = True
@@ -145,7 +155,16 @@ class KeptPointsTest(unittest.TestCase):
                                   _crop(0), [(0, 0, 20, 10)] * 2)
         self.assertEqual(block.text, "שָם.\nשָם 34 56")
 
-    def test_a_scan_with_hidden_text_loses_no_points_to_the_pointed_reader(self):
+    def test_extra_points_do_not_undo_a_correction_to_a_word(self):
+        doc = _doc()
+        doc._keep_points = True
+        line = Line("כָּתַב:", [0, 0, 20, 10])
+        block = Block("text", line.text, page=0, lines=[line], source="ocr")
+        with patch.object(crnn, "marks_onto", return_value=(["כָתבו"], {})):
+            crnn._mark_page_lines(doc, (None, [0], None, None, None), [(block, line)], _crop(0), [(0, 0, 20, 10)])
+        self.assertEqual(block.text, "כָתבו")
+
+    def test_a_scan_with_hidden_text_keeps_extra_points_on_the_same_text(self):
         texts, read = ["זוֹ אבן", "זוֹ אבן", PLAIN], ["זו אבן", "זוֹ אֶבֶן", POINTED]
         for keep, first in ((True, texts[0]), (False, read[0])):
             lines = [Line(text, [10, 20 * i, 90, 20 * i + 12]) for i, text in enumerate(texts)]

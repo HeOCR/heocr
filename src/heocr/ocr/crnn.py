@@ -1383,6 +1383,7 @@ def signed_figures(reader, crops, texts, **options) -> dict[int, LineReading]:
 
 _SPEECH_EDGE = r"""[\s"'״׳“”„«»()\[\]]*"""
 _SPEECH = re.compile(rf"^{_SPEECH_EDGE}[-–—]{_SPEECH_EDGE}(?=[א-ת])")
+_WORD_STOP = re.compile(r"[א-ת]\s*([!?])")
 _PAUSE_RUN = re.compile(r"[.…]+")
 
 
@@ -1396,6 +1397,12 @@ def _lost_in_scan(first: str, second: str) -> bool:
         return True
     if _SPEECH.match(first) and not _SPEECH.match(second):
         return True
+    # A stop after a word can turn into a period. Ignore isolated marks and
+    # marks after quotes (often note numbers), and allow a recovered letter.
+    if "!" in first or "?" in first:
+        stops = _WORD_STOP.findall(_strip_marks(first))
+        if any(stops.count(c) > second.count(c) for c in set(stops)) and len(_letters(second)) <= len(_letters(first)):
+            return True
     if "…" in first or "..." in first:
         def pauses(text):
             return sum(run in ("…", "...") for run in _PAUSE_RUN.findall(text))
@@ -1570,13 +1577,14 @@ def _mark_page_lines(doc, plan, lines, image, boxes) -> int:
                                  modern=[modern[i] for i in chosen] if mode == "union" else None,
                                  count=lambda total: counted(doc, total))
     if doc._keep_points:
-        # The pointed reader already judged the punctuation of Tesseract's pointed lines.
-        # Keep its decision there unless it has stripped points. On other lines the
-        # modern reading must still keep the figures and speech marks of the scan.
+        # Extra points are useful only on the same text. A mistaken letter can
+        # carry several marks. Keep the pointed reader's corrections to words
+        # and punctuation, but never let it substitute a different number.
         for i, (before, after) in enumerate(zip(texts, out, strict=True)):
             marks = _POINT.findall(before)
             if marks:
-                lost = len(_POINT.findall(after)) < len(marks) or figures(before) != figures(after)
+                lost = (figures(before) != figures(after)
+                        or len(_POINT.findall(after)) < len(marks) and _strip_marks(before) == _strip_marks(after))
             else:
                 lost = _lost_in_scan(before, after)
             if lost:
