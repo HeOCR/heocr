@@ -5150,7 +5150,8 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         table, thin = numeric_grid.without_thin_words(table, gray)
         read += _ocr_blocks(doc, index, engine, OcrResult([line for line in other if line.bbox[1] < top]), scale)
         other = [line for line in other if line.bbox[1] >= top]
-        parts = [(table, False)] if beside else numeric_edges.parts(table, gray)
+        # A retry for stacked rows is compared as a single sheet.
+        parts = [(table, False)] if beside or stacked is not None else numeric_edges.parts(table, gray)
         prior = len(doc.unread)
         blocks, chars = _ocr_row_tables(table_doc, index, engine, [part for part, _ in parts], scale,
                                         gray if table_doc is not doc else None,

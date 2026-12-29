@@ -72,6 +72,17 @@ def _gap(rows, y, h):
     return cut
 
 
+def _in_phrase(pieces, k):
+    """A number in a sentence, with words close on both sides, can cross a fitted column cut."""
+    if k == 0 or k + 1 == len(pieces):
+        return False
+    left, number, right = pieces[k - 1:k + 2]
+    x, y, r, b = number.bbox
+    return (left.line is number.line is right.line and any(c.isalpha() for c in left.text)
+            and any(c.isalpha() for c in right.text) and 0 <= x - left.bbox[2] < b - y
+            and 0 <= right.bbox[0] - r < b - y)
+
+
 def _outside(rows, *, title):
     """Never detach a line of figures along with the prose."""
     from heocr.pdf.numeric_stacks import _figures
@@ -83,10 +94,14 @@ def _outside(rows, *, title):
         if _figures(row) and not (title and _PERIOD.fullmatch(line)):
             return False
         # A subtotal can have just one figure. A year in a title or a note marker is different.
-        if any(re.fullmatch(r"[+−-]?[0-9][0-9,.]*%?", p.text)
-               and not re.fullmatch(r"(?:19|20)\d\d[.,]?", p.text)
-               and not (title and _TITLE.search(line))
-               and not (not title and re.fullmatch(r"\d{1,2}\.", p.text)) for p in pieces):
+        pieces.sort(key=lambda p: p.bbox[0])
+        for k, piece in enumerate(pieces):
+            if not re.fullmatch(r"[+−-]?[0-9][0-9,.]*%?", piece.text) or re.fullmatch(r"(?:19|20)\d\d[.,]?", piece.text):
+                continue
+            if title and _TITLE.search(line):
+                continue
+            if not title and (re.fullmatch(r"\d{1,2}\.", piece.text) or _NOTE.search(line) and _in_phrase(pieces, k)):
+                continue
             return False
         # Overlapping fragments have no reliable order outside their original cells.
         boxes = sorted(p.bbox for p in pieces)
@@ -185,6 +200,35 @@ def _script(text):
     return is_rtl(letters) if letters else None
 
 
+def _reading_order(rows, h, rtl):
+    """Read parallel translations down their respective columns, then resume at the next full line."""
+    i = 0
+    while i < len(rows):
+        row = rows[i]
+        i += 1
+        if len(row) == 2 and row[0].direction != row[1].direction and row[1].bbox[0] - row[0].bbox[2] > h:
+            gutter = (row[0].bbox[2] + row[1].bbox[0]) / 2
+            columns = [[row[0]], [row[1]]]
+            while i < len(rows) and len(rows[i]) <= 2:
+                sides = [int(line.bbox[0] > gutter) for line in rows[i]]
+                if len(set(sides)) != len(sides) or any(
+                    line.bbox[0] <= gutter <= line.bbox[2] or line.direction != row[side].direction
+                    or line.bbox[1] - columns[side][-1].bbox[3] > h
+                    for side, line in zip(sides, rows[i])
+                ):
+                    break
+                for side, line in zip(sides, rows[i]):
+                    columns[side].append(line)
+                i += 1
+            for column in reversed(columns) if rtl else columns:
+                yield from column
+        else:
+            # Nearby notes can both be Hebrew even when the table runs left to right.
+            directions = {line.direction for line in row}
+            backward = directions == {"rtl"} if len(directions) == 1 else rtl
+            yield from reversed(row) if backward else row
+
+
 def _lines(pieces, scale, rtl):
     """Same baseline and nearby fragments make one phrase, in its own script's direction."""
     def center(item):
@@ -197,6 +241,7 @@ def _lines(pieces, scale, rtl):
                 or center(item) - center(bands[-1][0]) > h):
             bands.append([])
         bands[-1].append(item)
+    rows = []
     for band in bands:
         phrases = []
         script = None
@@ -209,7 +254,8 @@ def _lines(pieces, scale, rtl):
             phrases[-1].append(item)
             if letters is not None:
                 script = letters
-        for phrase in reversed(phrases) if rtl else phrases:
+        row = []
+        for phrase in phrases:
             reverse = _script(" ".join(p[1] for p in phrase))
             if reverse is None:
                 reverse = rtl
@@ -217,8 +263,10 @@ def _lines(pieces, scale, rtl):
                 phrase.reverse()
             box = _box([p[0] for p in phrase])
             flags = list(dict.fromkeys(f for _, _, flags in phrase for f in flags))
-            yield Line(" ".join(p[1] for p in phrase), [v / scale for v in box],
-                       direction="rtl" if reverse else "ltr", flags=flags)
+            row.append(Line(" ".join(p[1] for p in phrase), [v / scale for v in box],
+                            direction="rtl" if reverse else "ltr", flags=flags))
+        rows.append(row)
+    yield from _reading_order(rows, h / scale, rtl)
 
 
 def as_text(part: TableRows, block: Block, scale: float, unread) -> Block:

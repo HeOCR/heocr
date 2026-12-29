@@ -125,3 +125,44 @@ class TableEdgeTest(unittest.TestCase):
         for text in (title, note):
             self.assertNotIn("scan_table_detected", text.flags)
             self.assertNotIn("scan_table", text.checks or {})
+
+    def test_notes_on_one_baseline_use_their_own_direction_even_when_the_table_runs_the_other_way(self):
+        from heocr.pdf.numeric_edges import _lines
+
+        pieces = [([10, 10, 110, 25], "(2) ללא דמי משלוח", []), ([215, 11, 340, 26], "(1) במחירים קבועים", [])]
+        self.assertEqual([line.text for line in _lines(pieces, 1, False)], ["(1) במחירים קבועים", "(2) ללא דמי משלוח"])
+        pieces = [([10, 10, 110, 25], "(1) Excluding fees", []), ([215, 11, 340, 26], "(2) Final", [])]
+        self.assertEqual([line.text for line in _lines(pieces, 1, True)], ["(1) Excluding fees", "(2) Final"])
+
+    def test_parallel_translations_read_down_each_side_before_a_shared_date(self):
+        from heocr.pdf.numeric_edges import _lines
+
+        pieces = [([10, 10, 110, 25], "Table 4", []), ([215, 11, 340, 26], "לוח 4", []),
+                  ([10, 31, 105, 46], "Annual totals", []), ([200, 32, 340, 47], "סיכום שנתי", []),
+                  ([145, 55, 205, 70], "(2000–2010)", [])]
+        self.assertEqual([line.text for line in _lines(pieces, 1, False)],
+                         ["Table 4", "Annual totals", "לוח 4", "סיכום שנתי", "(2000–2010)"])
+
+    def test_figure_inside_a_note_needs_close_words_on_both_sides(self):
+        from heocr.pdf.numeric_edges import _outside
+        from heocr.pdf.ocrrows import Piece
+
+        _, result = edge_sheet()
+        line = result.lines[-1]
+        words = [OcrWord(text, box, 94) for text, box in [
+            ("Note: parcels over", [10, 10, 115, 24]), ("5.5", [121, 10, 149, 24]), ("kg only", [155, 10, 195, 24])]]
+        row = [[Piece(line, [word])] for word in words]
+        self.assertTrue(_outside([row], title=False))
+        words[-1].bbox = [230, 10, 270, 24]
+        self.assertFalse(_outside([row], title=False))
+
+    def test_deskewed_title_inside_table_envelope_does_not_trigger_a_new_page_read(self):
+        from heocr.contract import Block, Line
+        from heocr.ocr.apart import columns_apart
+
+        # When turned back to page coordinates the two rectangles can overlap.
+        table = Block("table", bbox=[10, 90, 600, 440], flags=["unruled_table"])
+        title = Block("text", lines=[Line("Roads", [500, 96, 560, 104]), Line("1999", [310, 88, 350, 96])])
+        self.assertTrue(columns_apart([title, table]))
+        title.flags.append("outside_table_rule")
+        self.assertFalse(columns_apart([title, table]))
