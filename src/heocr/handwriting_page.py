@@ -412,7 +412,9 @@ class HeocrSegmenter:
     name = "heocr"
 
     def __init__(self, model, sha256: str):
-        import onnxruntime as ort
+        from heocr._onnx import runtime
+
+        ort = runtime()
 
         _check_pin(model, sha256)
         self.sha256 = sha256

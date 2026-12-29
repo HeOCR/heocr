@@ -20,8 +20,9 @@ AFTER = 2.0  # weight of "follows directly" beside "is read before"
 
 @lru_cache(maxsize=2)
 def _session(path: str):
-    import onnxruntime as ort
+    from heocr._onnx import runtime
 
+    ort = runtime()
     options = ort.SessionOptions()
     options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
     options.intra_op_num_threads = 1
@@ -355,7 +356,9 @@ def available() -> bool:
     """Whether the model file and onnxruntime are there."""
     try:
         import numpy  # noqa: F401
-        import onnxruntime  # noqa: F401
+        from heocr._onnx import runtime
+
+        runtime()
     except ImportError:
         return False
     return bool(PATH) and Path(PATH).is_file()
