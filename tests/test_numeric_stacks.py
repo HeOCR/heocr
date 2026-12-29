@@ -174,6 +174,25 @@ class ProseAtEdgeTest(unittest.TestCase):
                 self.assertEqual(len(part.cell_boxes), len(body))
                 self.assertEqual(len(part.lines), len(body) * len(HEAD))
 
+    def test_released_note_keeps_its_number_and_the_readers_disagreement(self):
+        from heocr.pdf.reader import _edge_numbers
+
+        table = grid(*years(2000), "(?) Prices include tax and a ticket for the boat.")
+        line = table.lines[-1]
+        marker = Piece(line, line.words[:1])
+        rest = Piece(line, line.words[1:])
+        table.rows[-1] = [[marker], [rest], [], []]
+        note = {"first": "", "second": "7", "second_model": "crnn"}
+        readings = {id(marker): ("(7)", note, ()), id(rest): ("Another wording", None, ())}
+        with patch("heocr.ocr.crnn.read_row_tables", return_value=readings) as read:
+            title, released = _edge_numbers(None, None, table, TableRows(table.rows[:-1], table.lines[:-1]), [ABOVE[0], line])
+        self.assertIs(title, ABOVE[0])
+        self.assertEqual(read.call_args.args[2][0].rows, [table.rows[-1]])
+        self.assertEqual(released.text, "(7) Prices include tax and a ticket for the boat.")
+        self.assertEqual(released.words[0].text, "(7)")
+        self.assertEqual(released.number_readings, [note])
+        self.assertEqual(line.words[0].text, "(?)")
+
     def test_tightly_spaced_labels_with_cuts_in_the_gaps_stay(self):
         # One OCR line, with enough space for a column cut after each group of words.
         labels = "Boats for the island Boats for the island Boats for the island"
