@@ -4,9 +4,9 @@ A line reader always looks for letters, so it can write some for an empty box, a
 a handwriting reading replaces what the print readers found (or did not find), the image itself is asked (``judge``):
 
 - ``NO``: nothing in it can be handwriting. It is a mere strip (``MIN_HEIGHT``), or no ink the size of a letter is left once
-  straight rules and the sides of boxes are taken out, or the line router finds next to no sign of handwriting
-  (``HARDLY``), in the image as it is and with a margin around it: a word cut close can look like print to it. The router
-  can be wrong about a hand it doesn't know, so none of this holds against a reader that is sure (``READ_WELL``).
+  straight rules and the sides of boxes are taken out. Even then a reading stays when the line router is ``CERTAIN`` of
+  handwriting, or finds it likely and the reader is sure (``READ_WELL``). The router alone never refuses: it can take a hand
+  it doesn't know for print.
 - ``YES``: the ink fills at least ``MIN_LETTERS`` letter places, or one when the router is ``SURE`` (a short word can run
   together), and the router finds handwriting at least as likely as not (``LIKELY``).
 - ``MAYBE``: everything between. Losing real writing is worse than keeping made-up letters, so such a reading is kept, and
@@ -21,8 +21,7 @@ from __future__ import annotations
 from heocr.ocr import line_router
 
 NO, MAYBE, YES = "no", "maybe", "yes"
-HARDLY = 0.05  # the router's handwriting score: next to no sign of handwriting
-LIKELY = 0.5  # ... at least as likely as not
+LIKELY = 0.5  # the router's handwriting score: handwriting is at least as likely as not
 SURE = 0.9  # ... sure enough that one letter place will do
 CERTAIN = 0.98  # ... so sure that writing too faint to measure may be there
 READ_WELL = 0.8  # the handwriting reader's confidence: letters made up for rules and boxes seldom reach it
@@ -154,10 +153,8 @@ def judge(image, confidence: float = 0.0) -> str:
     likely = found[0]
     if not places:
         return MAYBE if likely >= CERTAIN or likely >= LIKELY and confidence >= READ_WELL else NO
-    if likely < LIKELY:
+    if likely < LIKELY:  # a word cut close can look like print to the router
         likely = max(likely, line_router.scores(_with_margin(image))[0])
-    if likely < HARDLY and confidence < READ_WELL:
-        return NO
     return YES if likely >= (LIKELY if places >= MIN_LETTERS else SURE) else MAYBE
 
 
@@ -175,8 +172,8 @@ def _with_margin(image):
 
 
 def judge_rows(rows, confidences=()) -> list[str]:
-    """``judge`` for each row of one picture, with the reader's confidence in each where it is given. A row with room for letters that the router doubts or refuses is ``YES`` too when
-    most rows with such room are."""
+    """``judge`` for each row of one picture, with the reader's confidence in each where it is given. A row with room for
+    letters that the router doubts is ``YES`` too when most rows with such room are."""
     judged = [judge(row, sure) for row, sure in zip(rows, confidences or [0.0] * len(rows))]
     room = [found == YES or letter_places(row) >= MIN_LETTERS for found, row in zip(judged, rows)]
     most = 2 * judged.count(YES) > sum(room)

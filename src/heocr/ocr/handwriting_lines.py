@@ -49,7 +49,6 @@ The experimental Kraken route (``handwriting=HandwritingConfig(...)``) is separa
 from __future__ import annotations
 
 import re
-from statistics import mean
 
 from heocr.contract import Block, Line, Page, Unread, time_up
 from heocr.ocr import line_router, writing_ink
