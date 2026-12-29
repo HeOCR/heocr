@@ -12,10 +12,13 @@ mark painted over, has the letters it had before. Another line must support the 
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
 from difflib import SequenceMatcher
+from math import ceil
+from statistics import median
 from typing import NamedTuple
 from unicodedata import combining
 
@@ -115,39 +118,109 @@ def _bracket(rows, first, last) -> bool:
     return all(len(part) for part in ends) and min(ends[0].mean(), ends[2].mean()) - ends[1].mean() > BOWED * high
 
 
-def find(gray, line: OcrLine, raised=RAISED, over=OVER[0], ink=INK[0]) -> list[Mark]:
-    """The ink of ``line`` that stands like a raised number."""
+def _ink_parts(mask):
+    """Boxes of 8-connected ink in first-pixel order. Keep the runs for checking a possible bracket later."""
     import numpy as np
 
-    from heocr.ocr.pieces import _components
+    # An exclusive right end touches a left end at the same column on the next row, diagonally.
+    padded = np.zeros((len(mask), mask.shape[1] + 2), bool)
+    padded[:, 1:-1] = mask
+    edges = np.flatnonzero(padded[:, 1:] != padded[:, :-1])
+    stride = mask.shape[1] + 1
+    start, end = edges[::2], edges[1::2]
+    runs = np.arange(len(start))
+    # All neighbours above run i form a contiguous interval [lo[i], hi[i]).
+    lo = np.searchsorted(end, start - stride)
+    hi = np.searchsorted(start, end - stride, side="right")
+    parent = np.where(lo < hi, lo, runs)
+    # Where a stroke joins two or more runs above, those runs must also have the same root.
+    joins = hi - lo - 1
+    many = joins > 0
+    counts = joins[many]
+    # Concatenate range(lo[i], hi[i] - 1) for each junction, offsetting the common arange below.
+    links = np.repeat(lo[many] + counts - counts.cumsum(), counts)
+    links += np.arange(len(links))
+    while True:
+        while not np.array_equal(parent, shorter := parent[parent]):
+            parent = shorter
+        a, b = parent[links], parent[links + 1]
+        if np.array_equal(a, b):
+            break
+        np.minimum.at(parent, np.maximum(a, b), np.minimum(a, b))
 
+    roots = np.flatnonzero(parent == runs)
+    rows, first = np.divmod(start, stride)
+    last = first + (end - start) - 1
+    left, bottom, right = first.copy(), rows.copy(), last.copy()
+    np.minimum.at(left, parent, first)
+    np.maximum.at(bottom, parent, rows)
+    np.maximum.at(right, parent, last)
+    boxes = list(zip(left[roots].tolist(), rows[roots].tolist(), (right[roots] + 1).tolist(), (bottom[roots] + 1).tolist()))
+
+    def bowed(box):
+        for i, part in enumerate(boxes):
+            if part == box:
+                take = parent == roots[i]
+                if _bracket(rows[take], first[take], last[take]):
+                    return True
+        return False
+
+    return boxes, bowed
+
+
+def _levels(image):
+    """The same interpolated percentiles as for the pixels, from a single grayscale histogram."""
+    import numpy as np
+
+    counts = np.cumsum(image.histogram())
+
+    def level(q):
+        at = (image.width * image.height - 1) * q
+        lo, hi = counts.searchsorted([int(at), int(at) + 1], side="right")
+        fraction = at - int(at)
+        return lo + (hi - lo) * fraction if fraction < 0.5 else hi - (hi - lo) * (1 - fraction)
+
+    return level(0.9), level(0.02)
+
+
+def find(gray, line: OcrLine, raised=RAISED, over=OVER[0], ink=INK[0]) -> list[Mark]:
+    """The ink of ``line`` that stands like a raised number."""
+    strip = _strip(gray, line, over)
+    return _find(gray, strip, raised, ink) if strip else []
+
+
+def _strip(gray, line, over):
     known = [word for word in line.words if len(_LETTER.findall(word.text)) >= 2]
     if not known:
-        return []
-    top, foot = (float(np.median([word.bbox[k] for word in known])) for k in (1, 3))
+        return None
+    top, foot = (float(median(word.bbox[k] for word in known)) for k in (1, 3))
     high = foot - top
     if not LETTER_PIXELS[0] <= high <= LETTER_PIXELS[1]:
-        return []
+        return None
     x0 = max(0, int(min(word.bbox[0] for word in line.words) - (AWAY + EDGE) * high))
     x1 = min(gray.width, int(max(word.bbox[2] for word in line.words) + (AWAY + EDGE) * high))
     y0, y1 = max(0, int(top - over * high)), min(gray.height, int(foot + 0.35 * high))
     if x1 - x0 < 8 or y1 - y0 < 8:
-        return []
-    pixels = np.asarray(gray.crop((x0, y0, x1, y1)))
-    paper, dark = np.percentile(pixels, 90), np.percentile(pixels, 2)
+        return None
+    window = gray.crop((x0, y0, x1, y1))
+    paper, dark = _levels(window)
     if paper - dark < 50:
-        return []
-    parts, bowed = [], set()
-    for rows, first, last in _components(pixels < paper - ink * (paper - dark)):
-        parts.append((int(first.min()), int(rows.min()), int(last.max()) + 1, int(rows.max()) + 1))
-        if _bracket(rows, first, last):
-            bowed.add(parts[-1])
+        return None
+    return window, x0, y0, top, high, paper, dark
+
+
+def _find(gray, strip, raised, ink):
+    import numpy as np
+
+    window, x0, y0, top, high, paper, dark = strip
+    x1 = x0 + window.width
+    parts, bowed = _ink_parts(np.asarray(window) < ceil(paper - ink * (paper - dark)))
     specks = [part for part in parts if part[3] - part[1] >= 2 and part[2] - part[0] >= 2]  # the dot of a small question mark is no more
     parts = [part for part in parts if part[3] - part[1] >= 3]
     signs = [part for part in parts if 0.4 * high < part[3] - part[1] < 1.25 * high and (part[1] + part[3]) / 2 > top - y0]  # not the line above
     if len(signs) < 4:
         return []
-    size = float(np.median([part[3] - part[1] for part in signs]))
+    size = float(median(part[3] - part[1] for part in signs))
     groups: list[list[tuple]] = []
     for part in sorted(part for part in parts if 0.3 * size <= part[3] - part[1] <= size and 0.06 * size <= part[2] - part[0] <= 0.75 * size):
         last = groups[-1][-1] if groups else None
@@ -155,17 +228,28 @@ def find(gray, line: OcrLine, raised=RAISED, over=OVER[0], ink=INK[0]) -> list[M
             groups[-1].append(part)
         else:
             groups.append([part])
+    # The local median foot cannot be below the lowest sign, nor the letter shorter than the shortest sign.
+    bottom = max(part[3] for part in signs)
+    shortest = max(8, min(part[3] - part[1] for part in signs))
+    # Only the nearest signs on either side can enter the local baseline. Preserve ties in scan order.
+    on_left = sorted((-part[2], i) for i, part in enumerate(signs))
+    on_right = sorted((part[0], i) for i, part in enumerate(signs))
     out = []
     for group in groups:
-        a, b, c, d = min(p[0] for p in group), min(p[1] for p in group), max(p[2] for p in group), max(p[3] for p in group)
-        if len(group) > DIGITS or b == 0 and y0 > 0:
+        if len(group) > DIGITS:
+            continue
+        a, b, c, d = group[0]
+        for _, upper, right, lower in group[1:]:
+            b, c, d = min(b, upper), max(c, right), max(d, lower)
+        if b == 0 and y0 > 0 or bottom - d < raised[0] * shortest or (bottom - d) * HIGH[1] < raised[0] * (d - b):
             continue
         away = lambda part: max(a - part[2], part[0] - c)
-        near = sorted((part for part in signs if part not in group and away(part) >= 0), key=away)[:BESIDE]
-        near = [part for part in near if away(part) < REACH * size]
+        li, ri = bisect_left(on_left, (-a,)), bisect_left(on_right, (c,))
+        beside = [(x + a, i) for x, i in on_left[li:li + BESIDE]] + [(x - c, i) for x, i in on_right[ri:ri + BESIDE]]
+        near = [signs[i] for distance, i in sorted(beside)[:BESIDE] if distance < REACH * size]
         if len(near) < 2:
             continue
-        head, base = (float(np.median([part[k] for part in near])) for k in (1, 3))
+        head, base = (float(median(part[k] for part in near)) for k in (1, 3))
         letter = base - head
         if (letter < 8 or head - b < ABOVE * letter or not raised[0] * letter <= base - d <= raised[1] * letter
                 or not HIGH[0] * letter <= d - b <= HIGH[1] * letter):
@@ -190,7 +274,7 @@ def find(gray, line: OcrLine, raised=RAISED, over=OVER[0], ink=INK[0]) -> list[M
         after = max((part for part in rest if part[2] <= a + 1), key=lambda part: part[2], default=None)
         before = min((part for part in rest if part[0] >= c - 1), key=lambda part: part[0], default=None)
         bracket = None
-        if after in bowed and left < CLOSE and after[1] < head + 0.25 * letter and after[3] > base - 0.15 * letter:
+        if after and left < CLOSE and after[1] < head + 0.25 * letter and after[3] > base - 0.15 * letter and bowed(after):
             bracket = (x0 + after[0], y0 + after[1], x0 + after[2], y0 + after[3])
         quoted = before is not None and right < JOINED and before[3] < base - 0.3 * letter
         out.append(Mark((x0 + a, y0 + b, x0 + c, y0 + d), len(group), letter, left, right, int(paper), "", bracket, quoted))
@@ -342,11 +426,16 @@ def _settled(marks: list[Mark]) -> Mark | None:
     return best if all(best.text.startswith(mark.text) or best.text.endswith(mark.text) for mark in read) else None
 
 
+def _beside_number(word, mark):
+    """The word before a bracketed number shares its ink and continues to the right."""
+    return (_over(word, mark) or _overlap(word.bbox, mark.bracket)) and word.bbox[2] - mark.box[2] > 0.6 * mark.size
+
+
 def _put_closed(line: OcrLine, mark: Mark, text: str) -> bool:
     """Put a number and its closing bracket in a line that runs from right to left: "10)" after the word before it, or as the line's
     first word. ``text`` is that word read again without the number. Letters are never changed."""
     ink = [word for word in line.words if _over(word, mark) or _overlap(word.bbox, mark.bracket)]
-    beside = [word for word in ink if word.bbox[2] - mark.box[2] > 0.6 * mark.size]  # it goes on to the right: the word before
+    beside = [word for word in ink if _beside_number(word, mark)]
     after = [word for word in ink if word not in beside and mark.bracket[0] - word.bbox[0] > 0.6 * mark.size]
     own = [word for word in ink if word not in beside and word not in after]
     if len(beside) > 1 or len(after) > 1 or any(not _OWN.match(_CLOSED.match(word.text).group(1)) for word in own):
@@ -443,14 +532,33 @@ def _conflicts(text: str, number: str) -> bool:
     return bool(existing) and not (number.startswith(existing) or number.endswith(existing))
 
 
-def _supported(lines, marks, height):
-    """Look for the note below its reference or a run of raised references, never a run of list labels."""
-    openings, references = [], []
+def _printed_openings(lines, height):
     for line in lines:
         if line.bbox[1] < height / 2 or not _LETTER.search(line.text):
             continue
         if match := re.match(r"^\s*[(\[]?([1-9]\d{0,2})[.)\]]\s+", line.text):
-            openings.append((line.bbox[1], match[1], line.bbox[3] - line.bbox[1]))
+            yield line.bbox[1], match[1], line.bbox[3] - line.bbox[1]
+
+
+def _can_match(lines, single, height):
+    """Without a lower label or a second reference on a separate row, no reading can pass _supported."""
+    openings = list(_printed_openings(lines, height))
+    first, last = {}, {}
+    for line, mark in single:
+        if _opens(line, mark):
+            openings.append((line.bbox[1], "", 0))
+        else:
+            bracket = bool(mark.bracket)
+            first[bracket] = min(first.get(bracket, line.bbox[3]), line.bbox[3])
+            last[bracket] = max(last.get(bracket, line.bbox[1]), line.bbox[1])
+            if first[bracket] < last[bracket]:
+                return True
+    return any(foot < top for foot in first.values() for top, _, _ in openings)
+
+
+def _supported(lines, marks, height):
+    """Look for the note below its reference or a run of raised references, never a run of list labels."""
+    openings, references = list(_printed_openings(lines, height)), []
     candidates = []
     for item in marks:
         line, mark, _, _ = item
@@ -485,13 +593,20 @@ def _read(gray, lines, numbers, engine, stop) -> list[tuple[OcrLine, Mark]]:
     from heocr.ocr.lone import read_crops
 
     found: list[tuple[OcrLine, Mark]] = []
+    if len(lines) < 2:
+        return []
     for line in lines:
         if stop():
             return []
-        found += [(line, mark) for mark in [*find(gray, line), *_lifted(gray, line, lines)]]
+        strip = _strip(gray, line, OVER[0])
+        if strip:
+            found.extend((line, mark) for mark in _find(gray, strip, RAISED, INK[0]))
+        found.extend((line, mark) for mark in _lifted(gray, line, lines))
         # The softer bound finds more that is no number, so there the bracket has to be seen.
-        for mark in find(gray, line, ink=INK[1]):
-            if mark.bracket and _hebrew(line):
+        if not strip or not _hebrew(line):
+            continue
+        for mark in _find(gray, strip, RAISED, INK[1]):
+            if mark.bracket:
                 mark.soft = True
                 found.append((line, mark))
     seen, single = set(), []
@@ -500,10 +615,10 @@ def _read(gray, lines, numbers, engine, stop) -> list[tuple[OcrLine, Mark]]:
         if key not in seen and _belongs(line, mark, lines):
             seen.add(key)
             single.append((line, mark))
-    if not single:
+    if not single or not _can_match(lines, single, gray.height):
         return []
     crops = [_crop(gray, mark, height) for _, mark in single for height in HEIGHTS]
-    readings = read_crops(numbers, crops, psm=7)
+    readings = read_crops(numbers, crops, psm=7, batch_size=len(crops))
     for k, (_, mark) in enumerate(single):
         own = readings[k * len(HEIGHTS):(k + 1) * len(HEIGHTS)]
         mark.text = _agreed(mark, own)
@@ -520,8 +635,17 @@ def _read(gray, lines, numbers, engine, stop) -> list[tuple[OcrLine, Mark]]:
             if word is not None:
                 marks.append((line, best, word, side))
     marks = list(_supported(lines, marks, gray.height))
-    words = [(k, image) for k, (_, mark, word, _) in enumerate(marks) if (image := _without(gray, word.bbox, mark)) is not None]
-    again = dict(zip((k for k, _ in words), read_crops(engine, [image for _, image in words], psm=7), strict=True)) if words else {}
+    words = []
+    for k, (line, mark, word, _) in enumerate(marks):
+        # A detached bracketed label leaves the original words intact. Only an overlapping word can need a second reading.
+        if mark.bracket and _hebrew(line) and not any(_beside_number(w, mark) for w in line.words):
+            continue
+        if (image := _without(gray, word.bbox, mark)) is not None:
+            words.append((k, image))
+    again = {}
+    if words:
+        readings = read_crops(engine, [image for _, image in words], psm=7, batch_size=len(words))
+        again = dict(zip((k for k, _ in words), readings, strict=True))
     return [(line, mark) for k, (line, mark, word, side) in enumerate(marks)
             if (_put_closed(line, mark, again.get(k, ("", 0.0))[0]) if mark.bracket and _hebrew(line)
                 else _put(line, mark, word, side, again.get(k, ("", 0.0))[0]))]

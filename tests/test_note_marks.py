@@ -64,6 +64,58 @@ def below(image, line, other, lower):
     return result, [line, lower]
 
 
+class CandidateTest(unittest.TestCase):
+    def test_diagonals_splits_and_joins_preserve_run_order_and_brackets(self):
+        import numpy as np
+
+        from heocr.ocr.pieces import _components
+
+        rng = np.random.default_rng(510)
+        for density in (0, 0.05, 0.2, 0.45, 0.8, 1):
+            mask = rng.random((48, 92)) < density
+            expected, brackets = [], set()
+            for rows, first, last in _components(mask):
+                box = (first.min(), rows.min(), last.max() + 1, rows.max() + 1)
+                expected.append(box)
+                if note_marks._bracket(rows, first, last):
+                    brackets.add(box)
+            parts, bowed = note_marks._ink_parts(mask)
+            self.assertEqual(parts, expected)
+            self.assertEqual({box for box in parts if bowed(box)}, brackets)
+
+    def test_histogram_keeps_interpolated_thresholds(self):
+        import numpy as np
+
+        for width in (8, 15, 22, 79):
+            pixels = np.arange(9 * width, dtype=np.uint8).reshape((9, width))
+            self.assertEqual(note_marks._levels(Image.fromarray(pixels)), tuple(np.percentile(pixels, [90, 2])))
+
+    def test_no_other_reference_or_lower_label_needs_no_crop(self):
+        image, line = page([FIRST, SECOND], [("5", 372, 96)])
+        self.assertTrue(note_marks.find(image, line))
+        numbers = Scripted("5")
+        lower = OcrLine("מילה", [400, 205, 850, 235])
+        with mock.patch.object(note_marks, "_crop", side_effect=AssertionError):
+            self.assertFalse(note_marks.look(image, [line, lower], numbers, Scripted("נפתח", lang="heb")))
+        self.assertEqual(numbers.asked, 0)
+
+    def test_a_page_of_candidates_uses_one_digit_batch(self):
+        image = Image.new("L", (1000, 260 * 24), 236)
+        lines = []
+        for offset in range(0, image.height, 260):
+            strip, line = page([FIRST, SECOND], [("3", 383, 96)])
+            image.paste(strip, (0, offset))
+            for item in [line, *line.words]:
+                item.bbox[1] += offset
+                item.bbox[3] += offset
+            lines.append(line)
+        numbers = Scripted("3")
+        with mock.patch.object(numbers, "recognize_batch", wraps=numbers.recognize_batch) as batch:
+            note_marks.look(image, lines, numbers, Scripted("נפתח", lang="heb"))
+        self.assertGreater(numbers.asked, 64)
+        batch.assert_called_once()
+
+
 class PageTest(unittest.TestCase):
     def test_a_lone_raised_letter_even_if_read_surely_as_a_digit_is_left_alone(self):
         for text in ("J", "J'", "5"):
