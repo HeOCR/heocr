@@ -18,7 +18,7 @@ from PIL import Image
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order, logical_with_plain_quotes
 from heocr.ocr.convention import CONVENTIONS, CantillationRouter, infer_convention
-from heocr.ocr.settle import SURE, digits_gone, latin_line, maqaf_as_seen, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
+from heocr.ocr.settle import SURE, digits_gone, latin_line, maqaf_as_seen, mostly_latin, pointed_words, quotes_as_seen, round_letters, scan_punctuation, settle, signed, values
 from heocr.ocr.strokes import high_hyphens
 from heocr.progress import counted
 
@@ -1414,6 +1414,7 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
     with_sign = signed_figures(reader, [image.crop(box) for box in flat], [line.text for block, _ in work for line in block.lines],
                                **{key: value for key, value in options.items() if key == "word_confidence"})
     position = 0
+    pauses = []
     for block, boxes in work:
         readings = everything[position:position + len(boxes)]
         own_sign = [None if line._inserted else with_sign.get(position + k) for k, line in enumerate(block.lines)]
@@ -1482,6 +1483,8 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
 
                     line._scan_digits = corroborated(line._scan_digits, reading.text, reading.figures)
                     line._scan_verified = True
+                if line.text.startswith(("-", "–", "—")) or "…" in line.text or "..." in line.text:
+                    pauses.append((block, line, line.text, box))
                 line.text = reading.text
                 if reading.words is not None:  # the scores belong to the model's own text; words a repair changed lose theirs
                     line.words, line._word_source = reading.words, reading.scored
@@ -1511,6 +1514,9 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
         difference += punctuation.apply(max(1, round(scale * 72)))
     if marks is not None:  # last, on the lines as they now read: the marks go onto those letters
         difference += _mark_page_lines(doc, marks, [(block, line) for block, _ in work for line in block.lines], image, flat)
+    if pauses:  # the pointed reader can also have replaced the line
+        difference += _set_line_texts((block, line, scan_punctuation(line.text, first, image, box))
+                                      for block, line, first, box in pauses)
     return difference
 
 

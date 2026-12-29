@@ -244,12 +244,11 @@ def _title(words, edges, h, both):
     return [(0, 1, phrases[0]), *between, (n - 1, n, phrases[-1])]
 
 
-def recover(table: TableRows, gray, rtl: bool, others=(), least: int = 0) -> TableRows | None:
-    """The table with the header its printed boxes give, or None. Fine rulings can have gaps: a second look makes them wider.
-    ``least``: the rows it must have, the lines of a wrapped name counted one by one."""
+def recover(table: TableRows, gray, rtl: bool, others=()) -> TableRows | None:
+    """The table with the header its printed boxes give, or None. Fine rulings can have gaps: a second look makes them wider."""
     for wider in (1, 2):
         if (found := _recover(table, gray, rtl, others, wider)) is not None:
-            return found[0] if len(found[0].rows) + found[1] >= least else None
+            return found
     return None
 
 
@@ -260,8 +259,7 @@ def _first_figures(rows):
     return cut + next((k for k, count in enumerate(sure) if count >= max(sure) / 2), 0)
 
 
-def _recover(table, gray, rtl, others, wider) -> tuple[TableRows, int] | None:
-    """The table, and how many rows fewer it has because lines of wrapped names were joined."""
+def _recover(table, gray, rtl, others, wider) -> TableRows | None:
     places = table.cell_boxes
     n = len(places[0])
     bounds = sorted(places[0])
@@ -323,6 +321,12 @@ def _recover(table, gray, rtl, others, wider) -> tuple[TableRows, int] | None:
     for box in kept:
         kept += [x for x in boxes if x not in kept and abs(x.bottom - box.top) <= NEAR * h and x.first < box.end and box.first < x.end]
     boxes = kept
+    # Bands above them over every column, the rows' names too, hold the table's title: what stands outside the table stays there.
+    inside = {id(w) for row in above for w in row}
+    for box in sorted((box for box in boxes if (box.first, box.end) == (0, n) and box.bottom < foot - NEAR * h), key=lambda box: box.top):
+        ws = [w for w in texts if box.left < _x(w) < box.right and box.top < _y(w) < box.bottom]
+        if ws and not any(id(w) in inside for w in ws) and not any(x.top < box.top for x in boxes if x is not box):
+            boxes.remove(box)
     named = {box.first for box in boxes if box.end - box.first == 1 and abs(box.bottom - foot) <= NEAR * h}
     if len(named & counted) < max(3, COLUMNS * len(counted)):
         return None
@@ -425,14 +429,11 @@ def _recover(table, gray, rtl, others, wider) -> tuple[TableRows, int] | None:
         put([(a, b, 1, _lines(ws, h), None) for a, b, ws in _title(row, edges, h, both)],
             min(w.bbox[1] for w in row), max(w.bbox[3] for w in row))
     printed = []
-    fewer = 0
     if _two_languages([box.words for _, _, box in starts], h):
         printed = _printed_lines([box for _, _, box in starts], h)
         if printed is None:
             return None  # the lines of the two languages would run together
-        fewer = len(printed)
         printed = _joined(printed, h)
-        fewer -= len(printed)
     middles = [(a + b) / 2 for (_, a, _), (b, _, _) in zip(printed, printed[1:])]
     edge = [min(head, printed[0][0] - h / 2), *middles, max(foot, printed[-1][1] + h / 2)] if printed else []
     for (_, _, cells), top, bottom in zip(printed, edge, edge[1:]):
@@ -447,4 +448,4 @@ def _recover(table, gray, rtl, others, wider) -> tuple[TableRows, int] | None:
         put(items, min(w.bbox[1] for w in words), max(w.bbox[3] for w in words))
     rows.extend(table.rows[keep:])
     boxes_out.extend(places[keep:])
-    return replace(table, rows=rows, cell_boxes=boxes_out, spans=spans, rowspans=rowspans, lines=[*table.lines, *came, *between]), fewer
+    return replace(table, rows=rows, cell_boxes=boxes_out, spans=spans, rowspans=rowspans, lines=[*table.lines, *came, *between])
