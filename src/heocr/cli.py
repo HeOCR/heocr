@@ -153,7 +153,8 @@ def _parser() -> argparse.ArgumentParser:
         metavar="NAME",
         help="install a SHA-256-verified model in the local cache (the default recognizer and the photo detector are already in the release wheel). "
         "The kind's name works too for a model of old, literary or pointed print "
-        "(old-print, modern-literature, pointed). Use auto to install all four measured models, the photo detector and the line readers.",
+        "(old-print, modern-literature, pointed). Use fullypointed for the optional reader and its prerequisites. "
+        "Use auto for the four measured models, the photo detector and the standard line readers.",
     )
     reading.add_argument("--reading-order", choices=("network", "rules"), default="network",
                         help="how the lines of a page read by OCR are put in order: by the bundled order network (default) or by heocr's rules")
@@ -188,8 +189,12 @@ def _parser() -> argparse.ArgumentParser:
                         help="put a detached folio after its imprint on supported scanned Hebrew gazettes (default)")
     official.add_argument("--no-ocr-official-order", dest="ocr_official_order", action="store_false",
                         help="keep detached gazette folios where OCR placed them")
-    reading.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
-                        help="read pointed print with the default model too: no pointed sample, no switch, no suggestion")
+    pointed = reading.add_mutually_exclusive_group()
+    pointed.add_argument("--ocr-pointed", choices=("fullypointed",), default=True,
+                         help="For scans of pages that are pointed throughout. On partly pointed pages it can leave marks out. "
+                              "For those, and for phone photos, keep the default reader.")
+    pointed.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
+                         help="read pointed print with the default model too: no pointed sample, no switch, no suggestion")
     reading.add_argument("--text-form", choices=("as_read", "nfc", "unicode"), default="as_read",
                         help="how the output text is spelled: as_read (default) keeps it exactly as read; nfc applies "
                              "Unicode NFC and writes Hebrew presentation forms and Yiddish ligatures as plain letters and "
@@ -392,12 +397,15 @@ def _main(argv: list[str] | None = None) -> int:
         if args.ocr_hybrid_dry_run:
             parser.error("--ocr-hybrid-dry-run cannot download a model")
         from heocr.models import (
-            ModelError, deprecated_model_alias, download, files_for, other_files, public_model_id,
+            FULLYPOINTED_LINE_READER, ModelError, deprecated_model_alias, download, files_for, other_files, public_model_id,
         )
 
         if notice := deprecated_model_alias(args.download_model):
             print(f"heocr: {notice}", file=sys.stderr)
-        names = (*candidates().values(), *other_files()) if args.download_model == "auto" else files_for(args.download_model)
+        if args.download_model == "auto":
+            names = (*candidates().values(), *(name for name in other_files() if name != FULLYPOINTED_LINE_READER.name))
+        else:
+            names = files_for(args.download_model)
         try:
             for name in names:
                 path = download(name)
@@ -708,6 +716,9 @@ def _main(argv: list[str] | None = None) -> int:
                   f"{', '.join(map(str, pages))}; they are left unread, not read with print OCR (see unread in the JSON record).",
                   file=sys.stderr)
             status = 1
+        if "fullypointed_line_reader_unavailable" in doc.flags:
+            print("heocr: the fully pointed reader is unavailable. Using the usual fallback. "
+                  "Run heocr --download-model fullypointed once.", file=sys.stderr)
         if "pointed_line_reader_unavailable" in doc.flags:
             print("heocr: pointed print is read better with its own line reader, which is not installed, so the print line reader "
                   "read it. Run heocr --download-model pointed once (18.3 MB).", file=sys.stderr)
