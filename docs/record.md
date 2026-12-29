@@ -426,6 +426,7 @@ Reasons are an open list. Those in use:
 | `table_cell_unconfirmed` | A scanned table cell whose two readings disagree, neither confident, or whose figure the readings disagree on (`table_cell_figures_differ`); the readings are in the cell |
 | `table_cell_sign_unconfirmed` | A scanned table cell of one figure whose readings disagree on its plus or minus, where the mark's shape does not tell; the detail names the readings |
 | `checkbox_state_unsure` | A printed tick box found with `ocr_tick_boxes` whose state is not clear: the text has no sign for it |
+| `handwriting_line_unsure` | A line whose text comes from the handwriting reader although its image may hold no handwriting: the text is kept and may be made up |
 | `digit_boxes_unsure` | A number written one digit to a box, found with `ocr_digit_boxes`, whose readings do not agree: the text has only what OCR made of the boxes |
 | `table_cell_garbled` | A scanned table cell OCR read as letters and marks no cell holds (a final letter inside a word, ₪ against a letter, digits fused with letters) |
 | `table_cell_not_a_number` | A scanned table cell read with no digit in a column whose other cells mostly hold numbers |

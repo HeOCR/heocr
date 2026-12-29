@@ -73,7 +73,7 @@ class LineReading:
 
 class ReconsiderTest(TestCase):
     def setUp(self):  # these pictures are blank stand-ins for a line: test_writing_ink.py tests what an image can hold
-        guard = patch.object(handwriting_lines.writing_ink, "can_be_handwriting", return_value=True)
+        guard = patch.object(handwriting_lines.writing_ink, "judge", return_value=handwriting_lines.writing_ink.YES)
         guard.start()
         self.addCleanup(guard.stop)
 
