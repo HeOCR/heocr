@@ -155,6 +155,14 @@ class RowsTest(TestCase):
         with patch.object(line_router, "scores", return_value=(1.0, 0.0)):
             self.assertEqual(writing_ink.rows_can_be_handwriting([pen_strokes(), ruled_lines(), pen_strokes()]), [True, False, True])
 
+    def test_rows_found_well_keep_their_edges(self):
+        image, found = filled_ledger(), [(20, 100), (130, 210), (240, 320)]
+        near, wide = [(14, 104), (124, 214), (234, 324)], [(6, 114), (116, 224), (226, 334)]
+        for rows, router, taken in ((near, (1.0, 0.0), found), (wide, (1.0, 0.0), wide), (near, (0.0, 1.0), near)):
+            with self.subTest(rows=rows, router=router), patch("heocr.ocr.line_crop.line_bands", return_value=rows), \
+                    patch.object(line_router, "scores", return_value=router):
+                self.assertEqual(handwriting_lines._between_rules(image, found), taken)
+
 
 class GuardTest(TestCase):
     def reconsider(self, doc, image, reader=None, print_line=None, router=(1.0, 0.0)):

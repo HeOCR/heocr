@@ -71,6 +71,7 @@ KEPT_LETTERS = 0.5  # a swap that only the wider checks (0.4.21) allow must keep
 SAME_LINE_OVERLAP = 0.3  # print "lines" of a line-shaped image whose vertical ranges overlap by this share of the shorter one are one line
 TOOL = "heocr-reader-handwriting v1.2"
 ROW_HEIGHT = 0.6  # the rows between two rules of one ledger: at least this share of the tallest
+TIGHT_ROW = 4 / 3  # a row this many times as high once the rules are painted over had been cut too tight
 AUTO_LINE_ASPECT = 6.0  # require a horizontally cropped image before checking its full ink band
 # What a new reading of the whole line answers. Every other warning of the print readers (a number in boxes, a tick box)
 # stands: the new reading does not say what was there.
@@ -255,7 +256,8 @@ def _print_line(doc, image):
 def _between_rules(image, bands):
     """``bands``, or the rows of a ledger where its rules stood in the way. Dark rules can pass for lines of their own:
     then the rows are what lies between them. They can also hide the paler ends of the rows: then a row found without
-    them is taken when it holds all of a band found with them, so no line is ever cut in two."""
+    them is taken when it holds all of a band found with them, so no line is ever cut in two. Rows that were all found
+    well stay as they are."""
     from heocr.ocr.line_crop import line_bands
 
     def writing(rows):
@@ -271,9 +273,14 @@ def _between_rules(image, bands):
         return rows if len(rows) >= 2 else bands
     plain = writing_ink.without_rules(image)
     rows = [] if plain is None else line_bands(plain)
-    if len(rows) >= 2 and all(any(top <= band[0] and band[1] <= bottom for top, bottom in rows) for band in found):
-        return rows
-    return bands
+    around = [next(((top, bottom) for top, bottom in rows if top <= band[0] and band[1] <= bottom), None) for band in found]
+    if len(rows) < 2 or None in around:
+        return bands
+    tight = any(row[1] - row[0] >= TIGHT_ROW * (band[1] - band[0]) for band, row in zip(found, around))
+    if not tight and len(rows) <= len(bands) and all(writing_ink.rows_can_be_handwriting(
+            [image.crop((0, top, image.width, bottom)) for top, bottom in bands])):
+        return bands  # every row was found well: other edges would only read some letters differently
+    return rows
 
 
 def _read_bands(doc, page, index, image, scale, first_block, first_unread, reader) -> bool:
