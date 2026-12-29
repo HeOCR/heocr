@@ -527,6 +527,17 @@ class OcrRouteTest(unittest.TestCase):
                 self.assertEqual([page.route for page in doc.pages], [route])
                 self.assertIn("1,484", doc.text)
 
+    def test_without_ocr_a_layer_with_damaged_words_is_reported(self) -> None:
+        doc = heocr.extract(make_pdf([self.sandwich(DAMAGED)]), ocr=False)
+        self.assertIn("ocr_layer_damaged_kept", doc.pages[0].flags)
+        self.assertEqual([(item.reason, item.page) for item in doc.unread], [("ocr_layer_damaged", 0)])
+        self.assertIn("3", doc.unread[0].detail)
+
+    def test_one_damaged_word_leaves_the_layer_alone(self) -> None:
+        doc = heocr.extract(make_pdf([self.sandwich([DAMAGED[0], *HEBREW[1:]])]), ocr=False)
+        self.assertNotIn("ocr_layer_damaged_words", doc.pages[0].signals)
+        self.assertEqual(doc.unread, [])
+
     def test_only_confirmed_missing_copies_are_reported_after_ocr_wins(self) -> None:
         for layer, read, printed, missing in (
             ("1,484", "", 1, ["1,484"]), ("1,484", "1,488", 1, ["1,484"]), ("1,484", "27 1996", 1, ["1,484"]),
@@ -549,17 +560,6 @@ class OcrRouteTest(unittest.TestCase):
                 self.assertEqual(doc.pages[0].route, route)
                 self.assertEqual(check.called, route == "ocr")
                 self.assertNotIn("ocr_layer_number_unread", [item.reason for item in doc.unread])
-
-    def test_without_ocr_a_layer_with_damaged_words_is_reported(self) -> None:
-        doc = heocr.extract(make_pdf([self.sandwich(DAMAGED)]), ocr=False)
-        self.assertIn("ocr_layer_damaged_kept", doc.pages[0].flags)
-        self.assertEqual([(item.reason, item.page) for item in doc.unread], [("ocr_layer_damaged", 0)])
-        self.assertIn("3", doc.unread[0].detail)
-
-    def test_one_damaged_word_leaves_the_layer_alone(self) -> None:
-        doc = heocr.extract(make_pdf([self.sandwich([DAMAGED[0], *HEBREW[1:]])]), ocr=False)
-        self.assertNotIn("ocr_layer_damaged_words", doc.pages[0].signals)
-        self.assertEqual(doc.unread, [])
 
     def test_words_that_print_writes_with_signs_are_not_damaged(self) -> None:
         from heocr.pdf.classify import damaged_words
