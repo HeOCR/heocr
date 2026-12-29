@@ -1,0 +1,1 @@
+- **Keep two lines in a wide scanned table cell.** When a stroke at the side joins the lines in the wider crop, the reader checks the gap inside the cell and reads both lines together. It keeps the extra room for letters near the border.

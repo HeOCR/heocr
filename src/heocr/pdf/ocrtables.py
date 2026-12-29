@@ -583,26 +583,47 @@ def faint_cell_image(crop):
     return ImageOps.autocontrast(crop.convert("L"), cutoff=1)
 
 
-def cell_lines(crop) -> int:
-    """Bands of ink rows in a cell image: its number of text lines, roughly."""
+def _ink_heights(crop) -> list[int]:
+    """Number of inked rows in each band, separated by runs of white rows."""
     gray = crop.convert("L")
     binary = gray.point(lambda v: 0 if v < INK_LEVEL else 255)
     w, h = binary.size
     data = binary.tobytes()
-    bands = 0
+    bands = []
     white = LINE_GAP_PX
     for y in range(h):
         if b"\x00" in data[y * w : (y + 1) * w]:
             if white >= LINE_GAP_PX:
-                bands += 1
+                bands.append(0)
+            bands[-1] += 1
             white = 0
         else:
             white += 1
     return bands
 
 
+def cell_lines(crop) -> int:
+    """Bands of ink rows in a cell image: its number of text lines, roughly."""
+    return len(_ink_heights(crop))
+
+
 def cell_psm(crop) -> int:
     return LINE_PSM if cell_lines(crop) <= 1 else CELL_PSM
+
+
+def edge_joins_lines(image, box, scale: float, crop) -> bool:
+    """Did following a stroke out to the side of a wide cell join two lines into one band?
+
+    Count lines inside the rulings but keep the whole crop for recognition. Require
+    two bands with at least 1.5 points of ink apiece to exclude dots and thin rules.
+    """
+    if crop.width < 3 * crop.height:
+        return False
+    window = cell_window(image, box, scale)
+    if window is None or crop.width <= window[2] - window[0]:
+        return False
+    heights = _ink_heights(image.crop(window))
+    return len(heights) == 2 and min(heights) >= max(4, round(1.5 * scale))
 
 
 def isolated_cell_text(crop, factor: float):

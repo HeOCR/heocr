@@ -82,8 +82,8 @@ from heocr.pdf.ocrpixel import ink_rows, recover_pixel_lines, uncovered_lines, w
 from heocr.pdf.ocrsparse import recover_scan_lines
 from heocr.pdf.ocrlatin import reread_latin_edges, reread_latin_runs
 from heocr.pdf.ocrtables import (
-    CELL_PSM, CELL_TEXT_PAGE_EDGE, LINE_PSM, cell_crop, cell_has_faint_ink, cell_has_ink, cell_psm, cell_window, faint_cell_image,
-    image_rulings, isolated_cell_text, isolated_cell_text_geometry, tables_in,
+    CELL_PSM, CELL_TEXT_PAGE_EDGE, LINE_PSM, cell_crop, cell_has_faint_ink, cell_has_ink, cell_psm, cell_window,
+    edge_joins_lines, faint_cell_image, image_rulings, isolated_cell_text, isolated_cell_text_geometry, tables_in,
 )
 from heocr.pdf.perspective import rectify_grid
 from heocr.pdf.proposed import PROPOSED, image_spans, merge_proposals
@@ -6057,6 +6057,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         _place_tables(doc, first, t_blocks)
         read += in_cells
         flags = flags + ["ocr_tables"]
+        edge_lines = sum("ocr_cell_edge_lines" in cell.flags for table in t_blocks for row in table.cells for cell in row)
+        if edge_lines:
+            flags = flags + ["ocr_cell_edge_lines"]
+            signals["ocr_cell_edge_lines"] = edge_lines
         if any("table_cells_ink_unread" in t.flags for t in t_blocks):
             flags = flags + ["table_cells_ink_unread"]
     if historical is None and settings.get("line_v6") is not None:
@@ -6561,6 +6565,14 @@ def _cell_to_read(image, box, scale: float, ticks) -> tuple:
     return faint_cell_image(crop), True, in_cell
 
 
+def _ruled_cell_mode(image, box, scale, crop, transformed: bool) -> tuple[int, bool]:
+    """Use the same line boundaries for batch and individual reads of a ruled cell."""
+    mode = cell_psm(crop)
+    if mode == LINE_PSM and not transformed and edge_joins_lines(image, box, scale, crop):
+        return CELL_PSM, True
+    return mode, False
+
+
 def _cells_ahead(engine, numbers, image, scale: float, grids, text_scale, ticks) -> None:
     """Read ahead the cells ``_ocr_tables`` will read, and the second readings of their numbers, so that they share a few
     processes. It decides nothing: a crop it leaves out is read when its cell is, and one too many is dropped."""
@@ -6570,11 +6582,12 @@ def _cells_ahead(engine, numbers, image, scale: float, grids, text_scale, ticks)
     cells = []
     for grid in grids:
         for cell in (cell for row in grid.rows for cell in row if not cell["placeholder"]):
-            crop = _cell_to_read(image, cell["box"], scale, ticks)[0]
+            crop, faint, in_cell = _cell_to_read(image, cell["box"], scale, ticks)
             if crop is not None:
                 if text_scale is not None:
                     crop = isolated_cell_text(crop, text_scale)
-                cells.append((crop, cell_psm(crop)))
+                mode, _ = _ruled_cell_mode(image, cell["box"], scale, crop, text_scale is not None or faint or bool(in_cell))
+                cells.append((crop, mode))
     engine.read_ahead((crop, dpi, psm) for crop, psm in cells)
     texts = [(crop, psm, "\n".join(line.text for line in made.lines if line.text.strip()))
              for crop, psm in cells if (made := engine.made_ahead(crop, dpi, psm)) is not None]
@@ -6662,12 +6675,14 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                         geometry = origin, pixel_scale
                     else:
                         crop = isolated_cell_text(crop, text_scale)
-                psm = cell_psm(crop)
+                psm, edge_lines = _ruled_cell_mode(
+                    image, cell["box"], scale, crop, text_scale is not None or faint or bool(in_cell),
+                )
                 result = None
                 try:
                     result = engine.recognize(crop, dpi=dpi, psm=psm)
                     text = "\n".join(line.text for line in result.lines if line.text.strip())
-                    cell_flags = []
+                    cell_flags = ["ocr_cell_edge_lines"] if edge_lines else []
                 except OcrUnavailable:
                     text, cell_flags = "", ["ocr_failed"]
                 if result is not None and not text and psm == LINE_PSM and native_crop is None and not time_up(doc):
