@@ -140,6 +140,67 @@ class TablesBelowTest(unittest.TestCase):
                 self.assertEqual([id(t) for t in tables_below(table, [])], [id(table)])
 
 
+class ProseAtEdgeTest(unittest.TestCase):
+    first = "The boats went out on the lake in groups of 12 people."
+    second = "The last boats came back to the harbour before dark."
+
+    def layout(self, rows, rtl=False, overlap=False):
+        from heocr.pdf.reader import _sheet_tables
+
+        table = grid(*rows, rtl=rtl)
+        # The fit splits a sentence at column cuts, even through a continuous phrase.
+        for row in table.rows:
+            if sum(map(bool, row)) == 1:
+                piece = next(cell.pop() for cell in row if cell)
+                for cell, words in zip(row[1:], [piece.words[:4], piece.words[4:8], piece.words[8:]]):
+                    if words:
+                        cell.append(Piece(piece.line, words))
+        if overlap:
+            table.lines[1].bbox[3] = table.lines[2].bbox[1] + 1
+        doc = Mock(_ocr_settings={"numeric_headers": False})
+        result = OcrResult(table.lines)
+        _, _, parts, _, _, other = _sheet_tables(doc, result, None, table, rtl, None)
+        self.assertEqual(len(parts), 1)
+        return parts[0], [line.text for line in other]
+
+    def test_heading_and_repeated_paragraph_leave_the_grid_in_order(self):
+        paragraph = [self.first, self.second]
+        body = [HEAD, *years(2000, 8)]
+        for rtl in (True, False):
+            with self.subTest(rtl=rtl):
+                part, other = self.layout([TITLE, *paragraph, *body, *paragraph], rtl)
+                self.assertEqual(other, [TITLE, *paragraph, *paragraph])
+                self.assertEqual(texts(part), [row[::-1] if rtl else row for row in body])
+                self.assertEqual(len(part.cell_boxes), len(body))
+                self.assertEqual(len(part.lines), len(body) * len(HEAD))
+
+    def test_tightly_spaced_labels_with_cuts_in_the_gaps_stay(self):
+        # One OCR line, with enough space for a column cut after each group of words.
+        labels = "Boats for the island Boats for the island Boats for the island"
+        line = printed(labels, 200, 60)
+        for cut in X[2:]:
+            self.assertFalse(any(word.bbox[0] < cut < word.bbox[2] for word in line.words))
+        rows = [labels, labels, *years(2000)]
+        part, other = self.layout(rows)
+        self.assertEqual(other, [])
+        self.assertEqual(len(part.rows), len(rows))
+
+    def test_prose_beside_the_first_row_is_not_a_separate_band(self):
+        rows = [self.first, self.second, *years(2000)]
+        part, other = self.layout(rows, overlap=True)
+        self.assertEqual(other, [])
+        self.assertEqual(len(part.rows), len(rows))
+
+    def test_one_long_label_separate_columns_and_internal_notes_stay(self):
+        names = ["At the start", "Boats for hire", "Seats per boat", "Available now"]
+        for rows in ([self.first, HEAD, *years(2000)], [names, names, *years(2000)],
+                     [*years(2000), self.first, self.second, *years(2004)]):
+            with self.subTest(rows=rows):
+                part, other = self.layout(rows)
+                self.assertEqual(other, [])
+                self.assertEqual(len(part.rows), len(rows))
+
+
 class PageTest(unittest.TestCase):
     def read(self, fitted):
         """Two tables of eight years on one page. ``fitted``: with the grid the table model gives, or without the model."""

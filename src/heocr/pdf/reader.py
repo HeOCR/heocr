@@ -4975,9 +4975,11 @@ def _sheet_tables(doc, result, gray, table, rtl, stacked):
     if stacked is not None and rtl != (stacked == "rtl"):
         table = replace(table, rows=[row[::-1] for row in table.rows], cell_boxes=[row[::-1] for row in table.cell_boxes])
         rtl = not rtl
-    table = numeric_wraps.join(table) or table
     held = {id(line) for line in table.lines}
     loose = [line for line in result.lines if id(line) not in held]
+    # Keep released prose out of the loose lines offered to header recovery.
+    table = numeric_stacks.without_edge_prose(table)
+    table = numeric_wraps.join(table) or table
     lists = numeric_grid.two_lists(table) if stacked is None else [table]  # there one table takes the place of one
     beside = len(lists) > 1
     if not beside:
