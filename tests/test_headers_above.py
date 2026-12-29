@@ -1,10 +1,13 @@
 """Column names left above a dense scanned number table, on invented sheets. No OCR executable or weights."""
+from types import SimpleNamespace
 import unittest
 
+from heocr.contract import Block, Document, Page
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from heocr.pdf.headers_above import with_lines_above
 from heocr.pdf.numeric_headers import _in_order
 from heocr.pdf.ocrrows import Piece, TableRows, lines_left
+from heocr.pdf.reader import _ocr_row_tables
 
 EDGES = [0, 120, 220, 320, 420, 520]  # a column of row names, then four of figures
 
@@ -51,6 +54,36 @@ class HeadersAboveTest(unittest.TestCase):
                              [["", "בתים", "דירות", "שכירות", "מחיר"], ["", "Homes", "Flats", "Rent", "Price"]])
             self.assertEqual(out.rows[2:], table.rows)
             self.assertTrue(all(b < d for row in out.cell_boxes for _, b, _, d in row))
+
+    def test_overlapping_names_keep_the_document_serializable(self):
+        english = ([(170, "Homes"), (270, "Flats"), (370, "Rent"), (470, "Price")], 160)
+        hebrew = ([(170, "בתים"), (270, "דירות"), (370, "שכירות"), (470, "מחיר")], 140)
+        for header in ([english], [hebrew, english]):
+            for rtl in (False, True):
+                with self.subTest(languages=len(header), rtl=rtl):
+                    table, others = sheet(header, rtl=rtl)
+                    # The first figures start at 170. Their grid starts just above the last names,
+                    # whose ink extends four pixels into the figures.
+                    for box in table.cell_boxes[0]:
+                        box[1] = 158
+                    body_boxes = [[box.copy() for box in row] for row in table.cell_boxes]
+                    out = with_lines_above(table, others, rtl)
+                    doc = Document("0" * 64, 0, "pdf", "invented scan", pages=[Page(0, 520, 400, "T5", "ocr")])
+                    doc._rtl = rtl
+                    engine = SimpleNamespace(lang="heb", psm=3, version="scripted")
+                    blocks, _ = _ocr_row_tables(doc, 0, engine, [out], 1)
+                    doc.blocks = [Block("text", text="Inventory", source="text_layer", page=0), *blocks]
+                    block = doc.to_dict()["blocks"][1]
+                    self.assertEqual(block["bbox"], [0, min(158, header[0][1]), 520, 342])
+                    cells = block["cells"]
+                    self.assertEqual(len(cells), len(header) + len(table.rows))
+                    for row, (items, _) in zip(cells, header):
+                        self.assertEqual([c["text"] for c in row][::-1 if rtl else 1], ["", *(name for _, name in items)])
+                    self.assertEqual(out.rows[len(header):], table.rows)
+                    self.assertEqual(out.cell_boxes[len(header):], body_boxes)
+                    for row, (_, top) in zip(out.cell_boxes, header):
+                        expected = [[a, top, b, 160] for a, b in zip(EDGES, EDGES[1:])]
+                        self.assertEqual(row, expected[::-1] if rtl else expected)
 
     def test_wrapped_names_above_a_table_come_in(self):
         # Each name is centred at its own height, so lines of neighbours stand half a line apart.
