@@ -364,10 +364,10 @@ OCR_SIGN_ORDER = Rule(
 
 OCR_PERCENTAGE_RANGE_STOP = Rule(
     rule_id="ocr_percentage_range_stop",
-    reason="A wrapped percentage range can carry the closing period at its start.",
+    reason="A standalone percentage range can carry the closing period at its start.",
     example=(".35%-42%", "35%-42%."),
     formats=("ocr",),
-    evidence="A separate low dot sits at the left edge of a range introduced by the previous Hebrew line.",
+    evidence="A low dot closes a range below a Hebrew introduction or an aligned, punctuated range.",
 )
 
 OCR_RANGE_ORDER = Rule(

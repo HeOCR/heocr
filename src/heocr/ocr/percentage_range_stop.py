@@ -1,4 +1,4 @@
-"""Restore a sentence stop placed before a wrapped percentage range."""
+"""Restore a sentence stop placed before a standalone percentage range."""
 
 from collections import Counter
 import re
@@ -32,11 +32,14 @@ def _closing_dot(gray, row):
             and top >= .7 * h and end >= .9 * h)
 
 
-def _wrapped(previous, line):
+def _range_context(previous, line):
     # A dot before a number may be decimal punctuation. Require a range
-    # introduced in Hebrew above, continuing at the same right margin.
-    if (not previous or previous.direction != "rtl" or not re.search(
-            r"[א-ת]\s+(?:[בל]?טווח(?: של)?|[בל]?שיעור של|בין)$", previous.text)):
+    # introduction or a punctuated peer at the same right margin.
+    if not previous or previous.direction != "rtl":
+        return False
+    introduction = re.search(r"[א-ת]\s+(?:[בל]?טווח(?: של)?|[בל]?שיעור של|בין)$", previous.text)
+    peer = re.fullmatch(r"בין [1-9][0-9]%[-–][1-9][0-9]%\.", previous.text)
+    if not (introduction or peer):
         return False
     _, y, right, bottom = line.bbox
     h = bottom - y
@@ -56,7 +59,7 @@ def review(gray, blocks, sources):
         for line in block.lines:
             before, previous = previous, line
             if (line.direction != "rtl" or line._inserted or line._scan_verified or line.words or line.number_boxes
-                    or not _RANGE.fullmatch(line.text) or not _wrapped(before, line)):
+                    or not _RANGE.fullmatch(line.text) or not _range_context(before, line)):
                 continue
             row = sources.get(id(line))
             if row and _closing_dot(gray, row):

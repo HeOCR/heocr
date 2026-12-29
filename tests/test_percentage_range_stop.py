@@ -38,7 +38,7 @@ class PercentageRangeStopTest(unittest.TestCase):
         from heocr.contract import Block, Line
         from heocr.ocr.percentage_range_stop import review
 
-        for case in ("plain", "descending", "no dot", "tight", "unrelated", "separate column", "annotated",
+        for case in ("plain", "descending", "peer", "unrelated number", "no dot", "tight", "unrelated", "separate column", "annotated",
                      "decimal", "fraction", "inline", "already final", "no stop", "verified"):
             with self.subTest(case=case):
                 image, (lead, row) = sample()
@@ -54,6 +54,10 @@ class PercentageRangeStopTest(unittest.TestCase):
                 if case == "tight":
                     x, y = row.bbox[:2]
                     image.paste(25, (x + 7, y, x + 12, y + 28))
+                if case == "peer":
+                    previous.text = "בין 21%-34%."
+                if case == "unrelated number":
+                    previous.text = "נרשמו 34%."
                 if case == "unrelated":
                     previous.text = "תמה הפגישה."
                 if case == "separate column":
@@ -64,7 +68,7 @@ class PercentageRangeStopTest(unittest.TestCase):
                     line._scan_verified = True
                 blocks = [Block("text", item.text, lines=[item], ocr={"engine": "crnn"})
                           for item in (previous, line)]
-                changed = case in ("plain", "descending")
+                changed = case in ("plain", "descending", "peer")
                 sources = {id(line): row}
                 self.assertEqual(review(image, blocks, sources), int(changed))
                 self.assertEqual(line.text, reading[1:] + "." if changed else reading)
