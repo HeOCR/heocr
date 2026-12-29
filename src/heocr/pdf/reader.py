@@ -1989,6 +1989,10 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     # pages. It orders pages read by OCR only.
     table_flags += [f for f in found_flags if f not in table_flags]
     t_blocks = all_tables
+    short_tables = sum("table_short_number_rows" in block.flags for block in t_blocks)
+    if short_tables:
+        table_flags.append("table_short_number_rows")
+        signals["table_short_number_rows"] = short_tables
     read = in_lines + in_tables
     if rotated_blocks:
         # Rotated text (a vertical margin note) follows the page's body, read in its own frame.
