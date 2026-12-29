@@ -6285,6 +6285,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         if page_foot.order_blocks(doc.blocks, first):
             flags = flags + ["ocr_page_foot_last"]
+    if page_class == "T5" and doc._rtl and not (doc._photo or camera_jpeg or page_failed or quarter_turn or time_up(doc)):
+        from heocr.ocr.bold_openings import collect as collect_bold_openings
+
+        collect_bold_openings(gray, doc.blocks[first:], scale)
     small_lists = [(table, given) for table in small_lists if (given := cells_from_text(doc.blocks, first, table, scale))]
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)

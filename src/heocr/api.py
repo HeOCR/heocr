@@ -1172,6 +1172,10 @@ def extract(
 
         doc.options["join_tables"] = True
         mark(doc, body if kind.format == "pdf" else None)
+    if ocr and (kind.format == "pdf" or kind.format in IMAGE_FORMATS):
+        from heocr.ocr.bold_openings import mark as mark_bold_openings
+
+        mark_bold_openings(doc)
     if crnn_word_confidence:
         for block in doc.blocks:
             for line in block.lines or []:
