@@ -183,8 +183,10 @@ class PointingPrior:
 
     def __init__(self, model, expected_sha256):
         try:
-            import onnxruntime as ort
+            from heocr._onnx import runtime
             from tokenizers import Tokenizer
+
+            ort = runtime()
         except ImportError as exc:
             raise ValueError("the local pointing prior requires heocr[nakdan]") from exc
         data = Path(model).read_bytes()

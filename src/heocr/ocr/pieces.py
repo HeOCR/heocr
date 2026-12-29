@@ -147,7 +147,9 @@ class Detector:
     def __init__(self, path: Path, sha256: str, threads: int = THREADS):
         try:
             import numpy  # noqa: F401
-            import onnxruntime
+            from heocr._onnx import runtime
+
+            onnxruntime = runtime()
         except ImportError as exc:
             raise Unavailable(f"the photo reader needs {exc.name}") from None
         data = Path(path).read_bytes()

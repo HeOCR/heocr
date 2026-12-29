@@ -12,7 +12,9 @@ if __name__=='__main__':
     def inp(q):
         ea,eb=(q['ea'],q['eb']) if N.TX is not None else N.codes(q['text']); return [q['box'].astype(np.float32),np.array([q['H']],np.float32),np.asarray(q['line']).astype(np.int64),q['tf'].astype(np.float32),ea.astype(np.int64),eb.astype(np.int64)]
     x=[torch.from_numpy(a) for a in inp(Q[0])]; nm=['box','H','line','tf','ea','eb']; out=sys.argv[2]; torch.onnx.export(one,tuple(x),out,input_names=nm,output_names=['before','after'],dynamic_axes={**{k:{0:'n'} for k in nm if k!='H'},'before':{0:'n',1:'n'},'after':{0:'n',1:'n'}},opset_version=17,dynamo=False)
-    import onnxruntime as ort; from onnxruntime.quantization import quantize_dynamic,QuantType; q8=out.replace('.onnx','-int8.onnx'); quantize_dynamic(out,q8,weight_type=QuantType.QInt8,op_types_to_quantize=['MatMul','Gemm'])
+    from heocr._onnx import runtime
+    ort = runtime()
+    from onnxruntime.quantization import quantize_dynamic,QuantType; q8=out.replace('.onnx','-int8.onnx'); quantize_dynamic(out,q8,weight_type=QuantType.QInt8,op_types_to_quantize=['MatMul','Gemm'])
     P=N.predict(net,Q,1)
     for f in (out,q8):
         o=ort.SessionOptions(); o.intra_op_num_threads=1; s=ort.InferenceSession(f,o,providers=['CPUExecutionProvider']); have={i.name for i in s.get_inputs()}; t=time.time(); d=0; same=0
