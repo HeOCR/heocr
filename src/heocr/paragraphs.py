@@ -29,6 +29,8 @@ does not end a sentence and the next line is running text too, not a page's runn
 
 Every other line is shown as it was read. An empty line sets a paragraph apart from what is around it. Where all paragraphs of
 a column open with one first-line indent (``_indented_columns``), their lines stand together also when they are not joined.
+In two matching columns, repeated full wraps and shorter endings can identify prose without an internal mark
+(``_article_breaks``).
 
 When a line ends with a hyphen, the next line follows it with no space. The hyphen is dropped
 only in the clear cases: a soft hyphen, and a hyphen-minus when the word without it is written
@@ -443,6 +445,67 @@ def _indented_columns(lines: list[_Line]) -> dict[int, set[int]]:
     return out
 
 
+def _article_breaks(lines: list[_Line], columns: dict[int, set[int]], out: list[str]) -> None:
+    """Use matching columns to distinguish wrapped prose from a stanza or a numbered entry."""
+    pages: dict[int | None, dict[int, list[int]]] = {}
+    for i, line in enumerate(lines):
+        pages.setdefault(line.page, {}).setdefault(line.run, []).append(i)
+    for runs in pages.values():
+        if len(runs) != 2:
+            continue
+        a, b = runs.values()
+        if min(len(a), len(b)) < 3 or a[-1] + 1 != b[0]:
+            continue
+        # Separate bands, side by side on the same page, with similar line lengths.
+        left, right = sorted((a, b), key=lambda run: lines[run[0]].start)
+        if max(lines[i].end for i in left) > min(lines[i].start for i in right):
+            continue
+        first, second = lines[a[0]], lines[b[0]]
+        if (abs(first.top - second.top) > max(first.size, second.size)
+                or not _same_size(first, second) or max(first.width, second.width) > SAME_SIZE * min(first.width, second.width)):
+            continue
+
+        if all(_numbered_heading(lines, run) for run in (a, b)):
+            out[a[0]] = out[b[0]] = out[a[-1]] = "break"
+        elif all(key in columns and _article_column(lines, run, columns[key]) for key, run in runs.items()):
+            for key, run in runs.items():
+                openings = columns[key]
+                for i in run[:-1]:
+                    out[i] = "break" if i + 1 in openings else "join"
+            out[a[-1]] = "break"
+
+
+def _numbered_heading(lines: list[_Line], run: list[int]) -> bool:
+    """A number over aligned body lines in smaller type. A hanging indent suggests a list instead."""
+    a, b, c = (lines[i] for i in run[:3])
+    return (a.typed and _MARKER.match(a.text) is not None and _NUMBERED.match(a.text) is not None
+            and b.prose and c.prose and _same_size(b, c) and not _unfinished(a, b)
+            and abs(a.start - b.start) <= ALIKE * b.size and abs(b.start - c.start) <= ALIKE * b.size
+            and a.size >= WIDER * max(b.size, c.size)
+            and a.width / a.letters >= WIDER * min(b.width / b.letters, c.width / c.letters))
+
+
+def _article_column(lines: list[_Line], run: list[int], openings: set[int]) -> bool:
+    """Repeated indents alone could be verse. Require dense wraps and shorter closing lines as well."""
+    starts = sorted(openings)
+    width = max(lines[i].width for i in run)
+    stops = [*starts[1:], run[-1] + 1]
+    if len({lines[i - 1].text for i in stops}) != len(stops):
+        return False  # a repeated refrain
+    full = wraps = 0
+    for start, stop in zip(starts, stops):
+        if stop - start < 3 or not lines[start].solid:
+            return False
+        for i in range(start, stop - 1):
+            a, b = lines[i], lines[i + 1]
+            if (len(a.text) < SHORTEST or len(a.text.split()) < 4 or (not a.solid and a.width < .75 * width)
+                    or not _same_size(a, b) or b.middle - a.middle > GAP * a.pitch):
+                return False
+            wraps += 1
+            full += a.solid
+    return full >= FULL_SHARE * wraps and any(lines[i - 1].width < .8 * width for i in stops)
+
+
 def _relations(lines: list[_Line], columns: dict[int, set[int]] | None = None) -> list[str]:
     """For each pair of neighbouring lines: "join" (one paragraph), "keep" (the next line follows on its
     own line), or "break" (an empty line between them). ``columns``: what ``_indented_columns`` found."""
@@ -476,6 +539,7 @@ def _relations(lines: list[_Line], columns: dict[int, set[int]] | None = None) -
         if (far or joined and not (listed and marker)) and not _goes_on(lines, i):
             out[i] = "break"
         listed = marker
+    _article_breaks(lines, columns, out)
     return out
 
 

@@ -1,0 +1,1 @@
+- **Two-column articles.** Copy dense, regularly indented prose without the printed line wraps. Matching numbered headings in larger type stay separate from the text below them in native PDFs.
