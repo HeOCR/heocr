@@ -9,7 +9,7 @@ from heocr.contract import Document
 from heocr.ocr.tesseract import OcrLine, OcrResult
 from heocr.pdf.ocrtables import tables_in
 from heocr.pdf.reader import _ocr_tables
-from tests.synth.short_dividers import sheet
+from tests.synth.short_dividers import faint_tracks, sheet
 
 
 def recognize(image, scale):
@@ -74,3 +74,16 @@ class ShortDividersTest(unittest.TestCase):
         block, _, _ = recognize(image, scale)
         self.assertEqual([cell.colspan for cell in block.cells[4]], [3])
         self.assertIn("table_cell_dividers_uncertain", block.cells[4][0].flags)
+
+    def test_faint_body_loses_the_column_tracks_as_well(self):
+        image, scale = faint_tracks(205)
+        block, _, _ = recognize(image, scale)
+        self.assertEqual([len(row) for row in block.cells[4:6]], [3, 3])
+        self.assertEqual(sum("merged_above" in c.flags for c in block.cells[5]), 2)
+
+    def test_unresolved_hidden_row_names_the_overlying_boxes(self):
+        block, _, unread = recognize(*faint_tracks(255))
+        self.assertEqual(len(block.cells[4]), 2)
+        for cell in block.cells[4]:
+            self.assertIn("table_cell_dividers_uncertain", cell.flags)
+            self.assertTrue(any(u.reason == "table_cell_dividers_uncertain" and u.bbox == cell.bbox for u in unread))

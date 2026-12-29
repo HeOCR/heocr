@@ -80,7 +80,7 @@ def _split(image, scale, xs, ys):
     return rectangles
 
 
-def recover(table: Table, image, scale: float) -> Table:
+def _divide(table: Table, image, scale: float) -> Table:
     """Replace a span and its placeholders together, before any cell is cropped."""
     if not getattr(table, "ys", None) or len(table.ys) != len(table.rows) + 1:
         return table
@@ -116,3 +116,46 @@ def recover(table: Table, image, scale: float) -> Table:
     for row in rows:
         row.sort(key=lambda item: item["col"])
     return replace(table, rows=rows, flags=[*table.flags, *sorted(flags)])
+
+def _hidden_rows(table):
+    # A detected horizontal boundary with no new cell anywhere on it.
+    return {i for i, row in enumerate(table.rows) if row and all(c["placeholder"] for c in row)}
+
+
+def recover(table: Table, image, scale: float) -> Table:
+    """Check again for faint column tracks only if a whole row is still hidden."""
+    from heocr.pdf.ocrtables import _tables_at
+
+    divided = _divide(table, image, scale)
+    if not getattr(divided, "ys", None) or not (hidden := _hidden_rows(divided)):
+        return divided
+    spans = [(r, i) for r, row in enumerate(divided.rows) for i, cell in enumerate(row)
+             if not cell["placeholder"] and not cell.get("redacted")
+             and SHORT_ROW_PT <= cell["box"][3] - cell["box"][1] < MIN_RULE_PT
+             and any(r < boundary < r + cell["rowspan"] for boundary in hidden)]
+    if not spans:
+        return divided
+
+    def retained(old, new):
+        # Thresholding can move the centre of a thick rule by a pixel.
+        return all(any(abs(a - b) * scale <= 1 for b in new) for a in old)
+
+    # A short partial crossbar survived but even the long column rules
+    # may have fallen below the page threshold. Require the same frame
+    # and every original track. Never replace a redaction or an open grid.
+    if not table.flags and not any(c.get("redacted") for row in table.rows for c in row):
+        for other in _tables_at(image, scale, paper_level(image) - FAINT_RULE_DELTA):
+            if (other.flags or other.bbox != table.bbox or len(other.xs) <= len(table.xs)
+                    or not retained(table.xs, other.xs) or not retained(table.ys, other.ys)):
+                continue
+            candidate = _divide(other, image, scale)
+            if RECOVERED in candidate.flags and UNCERTAIN not in candidate.flags and not _hidden_rows(candidate):
+                return candidate
+
+    # There is still a line across part of this span. The crop cannot
+    # establish which columns it separates, even when OCR reports text.
+    rows = [list(row) for row in divided.rows]
+    for r, i in spans:
+        rows[r][i] = {**rows[r][i], UNCERTAIN: True}
+    flags = list(dict.fromkeys([*divided.flags, UNCERTAIN]))
+    return replace(divided, rows=rows, flags=flags)

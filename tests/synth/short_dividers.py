@@ -22,3 +22,14 @@ def sheet(columns=3, rows=2, shade=40, gap=0, span=False):
     for y in range(start + 36, bottom, 36):
         pen.line((xs[0], y, xs[-2] if span else xs[-1], y), 25, 2)
     return image, scale
+
+
+def faint_tracks(shade):
+    """A short partial crossbar survives even when a long column line disappears."""
+    image, scale = sheet(3, 2, span=True)
+    pen = ImageDraw.Draw(image)
+    pen.rectangle((354, 92, 355, 289), shade)
+    pen.line((30, 190, 516, 190), 25, 2)
+    pen.rectangle((32, 366, 191, 367), 255)
+    pen.line((192, 90, 192, 402), 25, 2)
+    return image, scale
