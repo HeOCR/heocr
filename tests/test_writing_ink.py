@@ -133,8 +133,20 @@ class GuardTest(TestCase):
                 doc.unread[:] = [Unread(scope="part_line", reason="digit_boxes_unsure", page=0)]
                 self.reconsider(doc, pen_strokes(), print_line=(LineReading("ספר טוב", 0.6), "stand-in"))
                 self.assertEqual([(block.kind, block.text) for block in doc.blocks], [(kind, text)])
-                self.assertEqual([entry.reason for entry in doc.unread], ["digit_boxes_unsure"])
+                self.assertEqual([entry.reason for entry in doc.unread], ["digit_boxes_unsure", "ocr_line_unread"])
+                self.assertEqual(page.coverage["status"], "partial")
                 self.assertEqual(page.signals["handwriting_lines"]["veto"], "form")
+
+    def test_a_refused_reading_leaves_a_warning_only_where_there_is_ink_for_letters(self):
+        for draw, router, warned in ((pen_strokes, (0.3, 0.0), ["ocr_line_unread"]), (specks, (1.0, 0.0), [])):
+            with self.subTest(picture=draw.__name__):
+                doc = document()
+                page = printed(doc, "שלו", line_crop=False)
+                doc.unread.clear()
+                self.reconsider(doc, draw(), router=router)
+                self.assertEqual(page.signals["handwriting_lines"]["veto"], "no_writing")
+                self.assertEqual([block.text for block in doc.blocks], ["שלו"])
+                self.assertEqual([entry.reason for entry in doc.unread], warned)
 
     def test_writing_in_an_empty_grid_is_still_read(self):
         # a ledger or a form filled in by hand: print finds the grid and nothing in it

@@ -171,6 +171,18 @@ def _form(page: Page, blocks) -> bool:
         block.kind == "table" and block.text and block.text.strip() for block in blocks)
 
 
+def _tell_unread(doc, page: Page, first_unread: int) -> None:
+    """Report the line as unread: it has ink for letters, the handwriting reading of it was refused, and the print
+    reading that stays holds less. A warning that already says so is enough."""
+    if any(entry.page == page.index and entry.reason in ANSWERED for entry in doc.unread[first_unread:]):
+        return
+    doc.unread.append(Unread(scope="line", reason="ocr_line_unread", page=page.index, bbox=[0.0, 0.0, page.width, page.height],
+                             detail="The line may hold handwriting that was not read surely"))
+    if "ocr_line_unread" not in page.flags:
+        page.flags.append("ocr_line_unread")
+    page.coverage.update(ocr_line_unread=page.coverage.get("ocr_line_unread", 0) + 1, status="partial")
+
+
 def _one_line(doc, page: Page, text: str, lines: int, image, print_only: bool = False) -> dict | None:
     """Why this frame is one line to read again with the handwriting reader, or None when it is not one line.
     ``print_only``: the line router finds the image plainly print, so the wider checks of ``LOOSE_LINE`` do not apply."""
@@ -389,6 +401,8 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     if chosen and (form or not writing_ink.can_be_handwriting(image)):
         chosen = False  # a line reader finds letters in boxes, rules and specks too: the image must speak for writing
         why["veto"] = "form" if form else "no_writing"
+        if letters > print_letters and writing_ink.letter_places(image) >= writing_ink.MIN_LETTERS:
+            _tell_unread(doc, page, first_unread)
     page.signals["handwriting_lines"] = {**why, "words": words, "print_words": print_words, "letters": letters,
                                          "print_letters": print_letters, "confidence": round(confidence, 4),
                                          "chosen": chosen}
