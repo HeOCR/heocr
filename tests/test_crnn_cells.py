@@ -525,6 +525,7 @@ class CellReadingTest(unittest.TestCase):
                 reader = constructor.return_value
                 many_from_one(reader)
                 reader.recognize.return_value = None  # it saw nothing it could read
+                reader.settles_words = False  # This stub cannot reread the other cells for decimal points.
                 reader.version = "onnxruntime test"
                 reader.sha256 = "0" * 64
                 doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE, crnn_model="local.onnx", crnn_sha256="0" * 64)
