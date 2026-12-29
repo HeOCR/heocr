@@ -48,14 +48,72 @@ def scan(words=(), **page):
 class DirectionTest(unittest.TestCase):
     def direction(self, body, reads_rtl=True):
         with pdfium.PdfDocument(body) as pdf:
-            return reader.document_is_rtl(pdf, None, reads_rtl)
+            return reader.document_is_rtl(pdf, confirm_hebrew=(lambda page: True) if reads_rtl else None)
 
     def test_letters_an_engine_made_of_hebrew_print_count_as_hebrew(self):
         self.assertIs(self.direction(scan(garbage())), True)
         self.assertIs(self.direction(scan(garbage()), reads_rtl=False), False)
 
+    def test_noise_alone_cannot_override_the_layer(self):
+        with pdfium.PdfDocument(scan(garbage())) as pdf:
+            self.assertIs(reader.document_is_rtl(pdf), False)
+            self.assertIs(reader.document_is_rtl(pdf, confirm_hebrew=lambda page: False), False)
+
     def test_a_language_in_latin_letters_stays_left_to_right(self):
         self.assertIs(self.direction(scan(ENGLISH)), False)
+
+    def test_lists_without_running_text_keep_their_script(self):
+        for labels, names, addresses, codes in (
+            ("Stock Price Balance", "Robin Stone Alex Lake", "Oak Road Pine Street", "Box Rack Shelf"),
+            ("Bestand Preis Saldo", "Klara Berg Lars Bach", "Alter Weg Neuer Platz", "Fach Regal Halle"),
+        ):
+            for content in (labels, names, addresses, codes):
+                for words in (content.split(), [word for i in range(9) for word in (content + f" {i + 101}").split()]):
+                    with self.subTest(content=content, length=len(words)):
+                        self.assertIs(self.direction(scan(words)), False)
+            identifiers = [f"{code}-aBxQp{i:03d}" for i in range(10) for code in codes.split()]
+            with self.subTest(identifiers=codes):
+                self.assertIs(self.direction(scan(identifiers)), False)
+
+    def test_ruled_number_tables_with_row_labels(self):
+        for headings in (("District", "Sales", "Costs"), ("Bezirk", "Umsatz", "Kosten")):
+            image = Image.new("L", (595, 842), 255)
+            draw = ImageDraw.Draw(image)
+            lines = []
+            for i in range(24):
+                values = (headings[0] + f" {i}", str(700 + i), str(100 + i)) if i else headings
+                y = 60 + i * 28
+                for x, value in zip((60, 220, 380), values):
+                    draw.rectangle((x, y, x + 160, y + 28), outline=0)
+                    draw.text((x + 5, y + 6), value, fill=0)
+                    lines.append(TextLine(value, x + 5, 842 - y - 16, rtl=False))
+            page = PdfPage(lines=lines, invisible=True, rasters=[(0, 0, 595, 842, image)])
+            with self.subTest(headings=headings):
+                self.assertIs(self.direction(make_pdf([page])), False)
+
+    def test_only_confident_hebrew_print_can_override_mixed_case_text(self):
+        doc = mock.Mock(_deadline=None)
+        with pdfium.PdfDocument(scan(garbage())) as pdf, mock.patch.object(reader, "engine_for") as engine:
+            recognize = engine.return_value.recognize
+
+            def direction():
+                return reader.document_is_rtl(pdf, confirm_hebrew=lambda p: reader._printed_hebrew(doc, p))
+
+            pointed = "שָׁלוֹם, בֹּקֶר טוֹב לְכֻלָּם!".split()
+            for text, confidence, expected in ((ENGLISH, 96, False), (HEBREW, 15, False), (HEBREW[:2], 95, False),
+                                               (HEBREW[:1] * 10, 95, False), (pointed, 95, True)):
+                words = [reader.OcrWord(word, [0, 0, 1, 1], confidence) for word in text]
+                recognize.return_value = reader.OcrResult([reader.OcrLine(" ".join(text), [0, 0, 1, 1], words=words)])
+                with self.subTest(text=text[:2], confidence=confidence):
+                    self.assertIs(direction(), expected)
+            recognize.side_effect = reader.OcrUnavailable("no reading")
+            self.assertIs(direction(), False)
+            engine.return_value = None
+            self.assertIs(direction(), False)
+            self.assertEqual(recognize.call_count, 6)
+
+    def test_numbers_alone_have_no_script(self):
+        self.assertIsNone(self.direction(scan([str(i) for i in range(100, 145)])))
 
     def test_too_few_words_say_nothing(self):
         self.assertIs(self.direction(scan(garbage(10))), False)
@@ -63,12 +121,6 @@ class DirectionTest(unittest.TestCase):
     def test_only_hidden_text_behind_a_whole_page_picture_is_judged(self):
         self.assertIs(self.direction(scan(garbage(), invisible=False)), False)
         self.assertIs(self.direction(make_pdf([PdfPage(lines=rows(garbage()), invisible=True)])), False)
-
-    def test_the_language_it_is_read_in_decides(self):
-        for lang, rtl in ((None, True), ("eng", False)):
-            options = {"ocr_lang": lang} if lang else {}
-            with self.subTest(lang=lang):
-                self.assertIs(heocr.extract(scan(garbage()), tesseract=FAKE, **options)._rtl, rtl)
 
 
 class SamePictureTest(unittest.TestCase):
@@ -79,6 +131,12 @@ class SamePictureTest(unittest.TestCase):
         env = mock.patch.dict(os.environ, {"FAKE_TESSDATA": models.name})
         env.start()
         self.addCleanup(env.stop)
+
+    def test_the_language_it_is_read_in_decides(self):
+        for lang, rtl in ((None, True), ("eng", False)):
+            options = {"ocr_lang": lang} if lang else {}
+            with self.subTest(lang=lang):
+                self.assertIs(heocr.extract(scan(garbage()), tesseract=FAKE, **options)._rtl, rtl)
 
     def read(self, body, **options):
         """The document, and the class each of its pages was read as."""

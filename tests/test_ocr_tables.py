@@ -18,7 +18,7 @@ from unittest import mock
 
 import heocr
 from tests.synth.ink import word
-from tests.synth.pdf import PdfPage, make_pdf
+from tests.synth.pdf import PdfPage, TextLine, make_pdf
 from tests.test_plain_reread import without_plain_reread
 
 FAKE = [sys.executable, str(Path(__file__).parent / "synth" / "fake_tesseract.py")]
@@ -88,6 +88,28 @@ class OcrTableTest(unittest.TestCase):
     def calls(self, psm: str) -> int:
         lines = self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
         return sum(1 for line in lines if "--psm" in (a := json.loads(line)) and a[a.index("--psm") + 1] in psm.split("|"))
+
+    def test_hidden_latin_table_keeps_every_cell_in_left_to_right_order(self):
+        for copies, rows in (
+            (1, [["Product type", "Winter total sales", "Spring total sales"],
+                 ["White oak timber", "North branch 124", "East branch 275"],
+                 ["Red maple timber", "South branch 309", "West branch 486"]]),
+            (2, [["WAREN GRUPPE", "WINTER UMSATZ EURO", "FRUEHLING UMSATZ EURO"],
+                 ["WEISSER FEINER SAND", "LAGER NORD 125", "LAGER OST 310"],
+                 ["GRAUER GROBER KIES", "LAGER WEST 240", "LAGER SUED 875"]]),
+        ):
+            with self.subTest(header=rows[0]):
+                cells = {str(LEVELS[r][c]): value for r, row in enumerate(rows) for c, value in enumerate(row)}
+                (Path(self.tmp.name) / "cells.json").write_text(json.dumps(cells), encoding="utf-8")
+                lines = [TextLine(value, XS[c] + 10, 842 - YS[r] - 24, size=9, rtl=False)
+                         for r, row in enumerate(rows) for c, value in enumerate(row)]
+                page = PdfPage(lines=lines, invisible=True, rasters=[(0, 0, 595, 842, scan(LEVELS))])
+                doc = heocr.extract(make_pdf([page] * copies), tesseract=FAKE)
+                tables = [b for b in doc.blocks if b.kind == "table"]
+                self.assertEqual(len(tables), copies)
+                for table in tables:
+                    self.assertEqual(table.direction, "ltr")
+                    self.assertEqual([[cell.text for cell in row] for row in table.cells], rows)
 
     def test_table_in_a_scan_is_read_cell_by_cell(self) -> None:
         doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE)

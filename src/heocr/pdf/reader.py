@@ -674,15 +674,15 @@ def _text_of(pdf, index: int):
         return None
 
 
-def document_is_rtl(pdf, limit: int | None = None, reads_rtl: bool = False) -> bool | None:
+def document_is_rtl(pdf, limit: int | None = None, confirm_hebrew=None) -> bool | None:
     """The document's direction, from its script: RTL when Hebrew is at least ``RTL_DOCUMENT_SHARE`` of its letters.
 
     Tables take the document's direction, not their own (the volunteer's ``clean.py`` rule 8:
     an English table in a Hebrew document is still RTL). None when the text layer has no
     letters at all (a scan): the caller then goes by the OCR language.
 
-    ``reads_rtl``: the document is read as Hebrew or the like. The Latin letters behind a scan then count as Hebrew when they
-    are no language (``_layer_of_another_script``): an engine without Hebrew made them of Hebrew print.
+    A suspect Latin layer counts as Hebrew only when an independent reading of the picture
+    confirms Hebrew print. Without that evidence, keep the layer's own script.
     """
     import pypdfium2.raw as raw
 
@@ -699,7 +699,8 @@ def document_is_rtl(pdf, limit: int | None = None, reads_rtl: bool = False) -> b
                     here[True] += 1
                 elif 0x41 <= code <= 0x5A or 0x61 <= code <= 0x7A:
                     here[False] += 1
-            if reads_rtl and here[True] < RTL_DOCUMENT_SHARE * here[False] and _layer_of_another_script(page, textpage):
+            if (confirm_hebrew is not None and here[True] < RTL_DOCUMENT_SHARE * here[False]
+                    and _suspect_latin_layer(page, textpage) and confirm_hebrew(page)):
                 here = {True: sum(here.values()), False: 0}
             hebrew += here[True]
             latin += here[False]
@@ -711,15 +712,16 @@ def document_is_rtl(pdf, limit: int | None = None, reads_rtl: bool = False) -> b
     return hebrew > 0 and hebrew >= RTL_DOCUMENT_SHARE * (hebrew + latin)
 
 
-# The words that running text in Latin letters is full of, in the languages of most scans: 5% to 30% of its words of three
-# letters or more, and on most pages under 2% of what an engine without Hebrew makes of Hebrew print (83 books, archive.org, 12-26).
+# Common words can spare a scan a second look. Their absence says little about tables or lists.
 COMMON_LATIN_WORDS = frozenset("""
     the and that for with was this from are which not have his but had they were been their you all
     der die und das den von ist mit nicht dem auf ein eine sich auch als des les une est que dans pour qui par sur pas
     los las del por con para una como che per non sono alla della nel het van een niet dat zijn met voor och att det som
     est quod qui sunt cum nie jest dla przez jako egy hogy nem volt csak mint meg vagy azt din pentru sunt bir ile
 """.split())
-COMMON_WORDS_SHARE, COMMON_WORDS_LEAST = 0.02, 20  # under this share of a page's words, of at least so many, it is no language
+COMMON_WORDS_SHARE, COMMON_WORDS_LEAST = 0.02, 20
+MIXED_CASE_SHARE = 0.20  # distinct words with a capital after lowercase, relative to all words
+PRINTED_HEBREW_MIN, PRINTED_HEBREW_SHARE = 4, 0.75  # distinct confident words, and share of all alphabetic words
 _LATIN_WORD = re.compile(r"[A-Za-z]{3,}")
 
 
@@ -736,12 +738,33 @@ def _scan_with_hidden_text(page, textpage) -> bool:
     return any((x1 - x0) * (y1 - y0) >= PAGE_IMAGE * width * height for x0, y0, x1, y1 in boxes)
 
 
-def _layer_of_another_script(page, textpage) -> bool:
-    """Whether the page is a scan whose hidden text is no language written in Latin letters."""
-    words = [word.lower() for word in _LATIN_WORD.findall(textpage.get_text_range())]
-    if len(words) < COMMON_WORDS_LEAST or sum(word in COMMON_LATIN_WORDS for word in words) >= COMMON_WORDS_SHARE * len(words):
+def _suspect_latin_layer(page, textpage) -> bool:
+    """Look at the picture only for sustained noise, such as capitals embedded in many different words."""
+    words = _LATIN_WORD.findall(textpage.get_text_range())
+    if len(words) < COMMON_WORDS_LEAST or sum(word.lower() in COMMON_LATIN_WORDS for word in words) >= COMMON_WORDS_SHARE * len(words):
         return False
-    return _scan_with_hidden_text(page, textpage)
+    irregular = {word for word in words if re.search(r"[a-z][A-Z]", word)}
+    return len(irregular) >= MIXED_CASE_SHARE * len(words) and _scan_with_hidden_text(page, textpage)
+
+
+def _printed_hebrew(doc: Document, page) -> bool:
+    """A Latin layer can be codes or names. Require several distinct, confidently read Hebrew
+    words to account for most of the words in the picture before changing the document direction.
+    """
+    from pypdfium2 import PdfiumError
+
+    if time_up(doc) or (engine := engine_for(doc)) is None:
+        return False
+    try:
+        scale = _render_scale(page, 180 / 72)
+        image = page.render(scale=scale).to_pil()
+        reading = engine.recognize(image, dpi=round(scale * 72), psm=3)
+    except (OcrUnavailable, PdfiumError, MemoryError):
+        return False
+    # Punctuation and vowel marks do not change a word's script.
+    words = [("".join(c for c in w.text if c.isalpha()), w.confidence) for line in reading.lines for w in line.words]
+    clear = [word for word, confidence in words if confidence >= LAYER_STRONG_MIN_CONFIDENCE and _HEBREW_WORD.fullmatch(word)]
+    return len(set(clear)) >= PRINTED_HEBREW_MIN and len(clear) >= PRINTED_HEBREW_SHARE * sum(bool(word) for word, _ in words)
 
 
 RTL_LANGUAGES = frozenset({"heb", "yid", "ara", "fas", "urd", "syr"})
@@ -1311,7 +1334,7 @@ def _read_pdf(body: bytes, doc: Document) -> None:
         corrected = correct_sizes(pdf, pages)
         suggest_pointed = (doc._ocr_settings or {}).pop("detect_pointed", False)
         reads_rtl = _language_is_rtl(doc)
-        verdict = document_is_rtl(pdf, pages, reads_rtl)
+        verdict = document_is_rtl(pdf, pages, (lambda page: _printed_hebrew(doc, page)) if reads_rtl else None)
         doc._rtl = reads_rtl if verdict is None else verdict
         eth_fonts = eth_fonts_of(pdf, pages) if doc.options.get("repairs", True) else frozenset()
         doc._shifted_fonts = shifted_fonts_of(pdf, pages) if doc.options.get("repairs", True) else {}
