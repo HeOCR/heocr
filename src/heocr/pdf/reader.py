@@ -6282,7 +6282,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     lines_unread = lines_unread + separated.unread
     contact_unread = 0
     if (page_class == "T5" and doc._rtl and doc.options.get("repairs", True) and engine.lang == "heocr_modern_measured"
-            and not (doc._photo or camera_jpeg or doc._hybrid or page_failed or historical or quarter_turn)
+            and (page is not None or not doc._photo)
+            and not (camera_jpeg or doc._hybrid or page_failed or historical or quarter_turn)
             and hasattr(engine, "recognize_batch") and any("@" in row.text for row in untabled.lines)):
         from heocr.ocr.contact_links import review as review_contact_links
 

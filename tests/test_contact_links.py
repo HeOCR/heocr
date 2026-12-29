@@ -11,15 +11,24 @@ from tests.synth.contact_links import ADDRESS, MAIL, PHONE, TEL, strip, vote
 
 class ContactLinksTest(unittest.TestCase):
     def test_default_reader_restores_the_gap_once(self):
+        self.extract_strip(False)
+
+    def test_image_only_pdf_with_a_photographic_background(self):
+        self.extract_strip(True)
+
+    def extract_strip(self, pdf):
         image, row = strip()
         data = io.BytesIO()
-        image.save(data, "PNG", dpi=(300, 300))
+        image.save(data, "PDF" if pdf else "PNG", dpi=(300, 300))
         engine = Mock(lang="heocr_modern_measured", route=None, version="fixture", psm=3)
         engine.recognize.return_value = OcrResult([row])
         engine.recognize_batch.return_value = [vote(), vote(split=True)]
         with (patch("heocr.pdf.reader.engine_for", return_value=engine),
               patch("heocr.ocr.crnn.line_reader_for", return_value=None),
-              patch("heocr.pdf.reader._taken_by_camera", return_value=False),
+              patch("heocr.pdf.reader._taken_by_camera", return_value=pdf),
+              patch("heocr.pdf.reader._reads_photos", return_value=pdf),
+              patch("heocr.pdf.reader._photo_in_pdf", return_value=(image, 300 / 72)),
+              patch("heocr.pdf.reader._ruled_straight", return_value=False),
               patch("heocr.pdf.reader.short_for_ink", return_value=(False, 0))):
             result = heocr.extract(data.getvalue(), check_numbers=False, ocr_try_turns=False,
                                    ocr_recover_lines=False, ocr_scan_tables=False)
