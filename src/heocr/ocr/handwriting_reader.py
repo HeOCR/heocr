@@ -410,7 +410,9 @@ class HandwritingLineReader:
                  logical: Callable[[str], str] | None = None,
                  model_sha256: str | None = None, alphabet_sha256: str | None = None,
                  priors_sha256: str | None = None):
-        import onnxruntime as ort
+        from heocr._onnx import runtime
+
+        ort = runtime()
 
         if logical is None:
             from heocr.ocr.bidi import logical_left_to_right, logical_with_order

@@ -102,7 +102,9 @@ class Flattener:
     def __init__(self, path: Path, sha256: str, threads: int = THREADS):
         import os
 
-        import onnxruntime
+        from heocr._onnx import runtime
+
+        onnxruntime = runtime()
 
         data = Path(path).read_bytes()
         if hashlib.sha256(data).hexdigest() != sha256:

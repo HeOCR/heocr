@@ -483,7 +483,9 @@ class CrnnReader:
             raise ValueError("CRNN model SHA-256 mismatch")
         try:
             import numpy as np
-            import onnxruntime as ort
+            from heocr._onnx import runtime
+
+            ort = runtime()
         except ImportError as exc:
             raise ValueError("CRNN needs the optional heocr[crnn] dependencies") from exc
 
