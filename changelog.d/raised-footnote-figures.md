@@ -1,0 +1,1 @@
+- **HeOCR keeps a raised footnote number separate from the figure beside it.** When the print is unclear, HeOCR flags the reading for review.
