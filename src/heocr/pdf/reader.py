@@ -4279,6 +4279,8 @@ def _read_misread_tables_by_pieces(doc: Document, index: int, page, width, heigh
     letters = _sure_letters(doc.blocks[first_block:]) if sure is not None else 0
     as_good = misread and letters * PIECES_ON_SCANS_AGAINST >= _sure_letters(ordinary[0])
     fuller = unread and letters >= max(PLAIN_REREAD_MIN, PLAIN_REREAD_TIMES * _sure_letters(ordinary[0]))
+    if hidden_scan and fuller:  # faint or pointed print seldom counts as sure: the pieces must also read clearly more of it in all
+        fuller = _all_letters(doc.blocks[first_block:]) >= PIECES_ON_SCANS_AGAINST * _all_letters(ordinary[0])
     if (sure is not None and sure >= PIECES_MIN_CONFIDENCE and (as_good or fuller)
             and rows_apart(doc.blocks[first_block:]) <= rows_apart(ordinary[0])
             and not _joins_tables(doc.blocks[first_block:], ordinary[0])
@@ -4453,6 +4455,12 @@ def _on_end(blocks) -> float:
     lines = [line for block in blocks for line in block.lines or () if line.bbox]
     total = sum(_letters_digits(line.text) for line in lines)
     return sum(_letters_digits(line.text) for line in lines if line.bbox[3] - line.bbox[1] > line.bbox[2] - line.bbox[0]) / total if total else 0.0
+
+
+def _all_letters(blocks) -> int:
+    """The letters and digits of the blocks, however surely they were read."""
+    return sum(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row))
+               for block in blocks)
 
 
 def _letters_by_sureness(blocks) -> float:

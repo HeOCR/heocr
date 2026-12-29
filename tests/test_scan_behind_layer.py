@@ -12,7 +12,7 @@ import pypdfium2 as pdfium
 from PIL import Image, ImageDraw
 
 import heocr
-from heocr.contract import Block, Page
+from heocr.contract import Block, Document, Page
 from heocr.pdf import reader
 from tests.synth.pdf import PdfPage, TextLine, make_pdf
 from tests.test_ocr import FAKE
@@ -179,6 +179,26 @@ class SamePictureTest(unittest.TestCase):
                 doc = heocr.extract(make_pdf([PdfPage(lines=rows(list(words)), rasters=two, invisible=True)]), tesseract=FAKE)
                 self.assertIn("ocr_short_for_ink", doc.pages[0].flags)
                 self.assertTrue(pieces.called)
+
+    def test_pieces_of_a_scan_with_a_layer_must_read_clearly_more(self):
+        """Pointed print averages just under a sure word: a few letters more are no reason to take the pieces."""
+        def pieces(longer):
+            def read(doc, index, width, height, page_class, signals, *rest, **options):
+                doc.blocks.append(Block(kind="text", text="א" * longer, page=index, bbox=[0, 0, 9, 9], source="ocr",
+                                        ocr={"mean_confidence": 75.0}))
+                doc.pages.append(Page(index, width, height, page_class, "ocr", signals, {}, ["ocr_photo_pieces"]))
+                return 75.0, None
+            return read
+
+        for layer, longer, taken in ((1.0, 110, False), (1.0, 130, True), (0.0, 110, True)):
+            signals = {"invisible_share": layer, "images": 2, "image_coverage": 1.0}
+            doc = Document("0" * 64, 0, "pdf", "header")
+            doc.blocks.append(Block(kind="text", text="א" * 100, page=0, bbox=[0, 0, 9, 9], source="ocr", ocr={"mean_confidence": 63.0}))
+            doc.pages.append(Page(0, 595, 842, "T5", "ocr", signals, {}, ["ocr_short_for_ink"]))
+            with self.subTest(layer=layer, longer=longer), mock.patch.object(reader, "_reads_photos", return_value=True), \
+                    mock.patch.object(reader, "_ocr_photo_pieces", side_effect=pieces(longer)):
+                reader._read_misread_tables_by_pieces(doc, 0, object(), 595, 842, "T5", signals, None, [], (None, 4.0), None, (0, 0, 0))
+                self.assertEqual(len(doc.blocks[0].text) == longer, taken)
 
     def test_a_page_left_with_little_text_is_read_the_other_way_too(self):
         """Its other reading replaces it only with clearly more sure letters."""
