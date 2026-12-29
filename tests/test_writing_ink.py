@@ -4,7 +4,8 @@ import random
 from unittest import TestCase
 from unittest.mock import patch
 
-from PIL import Image, ImageDraw
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter
 
 from heocr.contract import Block, Unread
 from heocr.ocr import handwriting_lines, line_router, writing_ink
@@ -102,9 +103,11 @@ class LetterPlacesTest(TestCase):
         self.assertGreaterEqual(writing_ink.letter_places(joined), 10)
 
     def test_writing_on_a_grey_field_beside_white_paper_counts(self):
-        image = Image.new("L", (1100, 150), 255)
-        image.paste(pen_strokes().convert("L").point(lambda level: min(level, 150)), (100, 30))
-        self.assertGreaterEqual(writing_ink.letter_places(image), 10)
+        for height in (150, 260):
+            with self.subTest(height=height):
+                image = Image.new("L", (1100, height), 255)
+                image.paste(pen_strokes().convert("L").point(lambda level: min(level, 150)), (100, 30))
+                self.assertGreaterEqual(writing_ink.letter_places(image), 10)
 
     def test_the_rows_of_a_ledger_are_found_not_its_rules(self):
         ledger = filled_ledger()
@@ -130,11 +133,27 @@ class LetterPlacesTest(TestCase):
             self.assertLess(row[0], found[0])
             self.assertGreater(row[1], found[1])
 
+    def test_the_brightest_pixels_are_those_of_pillows_filter(self):
+        noise = Image.effect_noise((90, 37), 60)
+        for size in (5, 13, 41):
+            with self.subTest(size=size):
+                self.assertEqual(writing_ink._brightest(np.asarray(noise), size).tolist(),
+                                 np.asarray(noise.filter(ImageFilter.MaxFilter(size))).tolist())
+
     def test_the_router_can_refuse_and_its_absence_leaves_the_ink(self):
         for found, can in (((0.49, 0.0), False), ((0.5, 0.0), True), (None, True)):
             with self.subTest(found=found), patch.object(line_router, "scores", return_value=found):
                 self.assertEqual(writing_ink.can_be_handwriting(pen_strokes()), can)
                 self.assertFalse(writing_ink.can_be_handwriting(empty_boxes()))
+
+
+class RowsTest(TestCase):
+    def test_a_doubted_row_is_judged_with_the_others(self):
+        for scores, can in (((1.0, 0.1, 0.9), [True] * 3), ((1.0, 0.1), [True, False]), ((0.9, 0.1, 0.1), [True, False, False])):
+            with self.subTest(scores=scores), patch.object(line_router, "scores", side_effect=[(score, 0.0) for score in scores]):
+                self.assertEqual(writing_ink.rows_can_be_handwriting([pen_strokes() for _ in scores]), can)
+        with patch.object(line_router, "scores", return_value=(1.0, 0.0)):
+            self.assertEqual(writing_ink.rows_can_be_handwriting([pen_strokes(), ruled_lines(), pen_strokes()]), [True, False, True])
 
 
 class GuardTest(TestCase):

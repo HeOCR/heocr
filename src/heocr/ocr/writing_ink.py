@@ -22,8 +22,26 @@ _INK = 0.75  # a pixel under this share of the paper's brightness around it is i
 _RULE = 0.9  # a level run of ink this many times the height long is a rule, not a stroke
 _ROW_RULE = 0.4  # ... and in an image of several rows, one over this share of the width
 _SIDE = 0.75  # an upright run over this share of the height is the side of a box or a bar
-_FULL = 0.25  # writing covers less of an image than this share
 _TALL, _WIDE = 0.12, 0.06  # smaller pieces of ink, as shares of the height, are specks and dots
+
+
+def _brightest(grey, size: int):
+    """The brightest pixel in the ``size`` x ``size`` square around each (what Pillow's MaxFilter gives, many times faster
+    for a large square)."""
+    import numpy as np
+
+    reach = size // 2
+    for axis in (0, 1):
+        pad = [(0, 0), (0, 0)]
+        pad[axis] = (reach, reach)
+        wide = np.moveaxis(np.pad(grey, pad, mode="edge"), axis, 0)
+        have = 1
+        while have < size:
+            step = min(have, size - have)
+            wide = np.maximum(wide[:-step], wide[step:])
+            have += step
+        grey = np.moveaxis(wide, 0, axis)
+    return grey
 
 
 def _without_runs(ink, longest: int):
@@ -70,21 +88,31 @@ def letter_places(image) -> int:
     sample = image.convert("L")
     sample.thumbnail(_SAMPLE, Image.Resampling.BOX)
     height = sample.height
-    for share in (4, 12):
+    most = 0
+    for share in (4, 12):  # the closer look at the paper finds writing on a grey field or in a shadow beside brighter paper
         around = max(5, (height // share) | 1)
-        paper = sample.filter(ImageFilter.MaxFilter(around)).filter(ImageFilter.GaussianBlur(around))
+        paper = Image.fromarray(_brightest(np.asarray(sample), around)).filter(ImageFilter.GaussianBlur(around))
         ink = np.asarray(sample, float) < _INK * np.maximum(1, np.asarray(paper, float))
-        if ink.mean() <= _FULL:
-            break  # else a grey field or a shadow counted as ink beside brighter paper: look at the paper more closely
-    ink = _without_runs(ink, max(20, int(_RULE * height)))
-    ink = _without_runs(ink.T, max(12, int(_SIDE * height))).T
-    if not ink.any():
-        return 0
-    sizes = [(box[1] - box[0], box[3] - box[2]) for box in _components(ink)]
-    return sum(max(1, width // tall) for tall, width in sizes if tall >= _TALL * height and width >= _WIDE * height)
+        ink = _without_runs(ink, max(20, int(_RULE * height)))
+        ink = _without_runs(ink.T, max(12, int(_SIDE * height))).T
+        if ink.any():
+            sizes = [(box[1] - box[0], box[3] - box[2]) for box in _components(ink)]
+            most = max(most, sum(max(1, width // tall) for tall, width in sizes
+                                 if tall >= _TALL * height and width >= _WIDE * height))
+    return most
 
 
 def can_be_handwriting(image) -> bool:
     """False when the image speaks against a handwriting reading. Without the router's file the ink alone decides."""
     found = line_router.scores(image)
     return (found is None or found[0] >= LIKELY) and letter_places(image) >= MIN_LETTERS
+
+
+def rows_can_be_handwriting(rows) -> list[bool]:
+    """``can_be_handwriting`` for each row of one picture. A row the router doubts still counts when it finds handwriting in
+    most rows that have room for letters."""
+    room = [letter_places(row) >= MIN_LETTERS for row in rows]
+    found = [line_router.scores(row) if has else None for row, has in zip(rows, room)]
+    sure = [score is None or score[0] >= LIKELY for score in found]
+    most = 2 * sum(1 for has, yes in zip(room, sure) if has and yes) > sum(room)
+    return [has and (yes or most) for has, yes in zip(room, sure)]

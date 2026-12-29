@@ -286,9 +286,11 @@ def _read_bands(doc, page, index, image, scale, first_block, first_unread, reade
         bands = _between_rules(image, bands)
     if len(bands) < 2:
         return False
+    crops = [image.crop((0, top, image.width, bottom)) for top, bottom in bands]
+    # the router can waver on one row of a handwritten picture: such a row is judged with the others
+    written_rows = writing_ink.rows_can_be_handwriting(crops)
     readings, missed = [], []
-    for top, bottom in bands:
-        band = image.crop((0, top, image.width, bottom))
+    for (top, bottom), band, can_be in zip(bands, crops, written_rows):
         printed = _print_line(doc, band)
         written, confidence = "", 0.0
         if reader is not None:
@@ -296,7 +298,7 @@ def _read_bands(doc, page, index, image, scale, first_block, first_unread, reade
                 written, confidence = reader.read(band)
             except Exception:
                 written, confidence = "", 0.0
-        if _measure(written)[1] and not writing_ink.can_be_handwriting(band):
+        if _measure(written)[1] and not can_be:
             written, confidence = "", 0.0  # letters made up for a rule, a box or specks
         if printed is not None and (printed[0].confidence >= confidence or _measure(written)[1] == 0):
             readings.append((printed[0].text, printed[0].confidence, printed[1], "heocr-line-reader", "print_line_reader", top, bottom))
