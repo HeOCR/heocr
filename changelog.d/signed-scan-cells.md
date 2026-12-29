@@ -1,0 +1,1 @@
+- **A warning beside a doubtful amount.** In a scanned row of signed decimals, HeOCR can now flag a cell where the printed plus or minus is missing or different in the reading. The text stays as read so you can check it against the scan.
