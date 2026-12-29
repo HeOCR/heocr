@@ -1,0 +1,251 @@
+"""Separate titles and notes caught in the tracks of a scanned number table.
+
+Work on the deskewed ink, before projecting the same pieces into output cells.
+A long rule alone could underline column names. Look for several dividers
+that start or stop there, and positive evidence of a title or note outside.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+import re
+from statistics import median
+
+from heocr.contract import Block, Line
+from heocr.pdf.lines import is_rtl
+from heocr.pdf.ocrrows import TableRows
+
+_TITLE = re.compile(r"\b(?:table|לוח|טבלה)\s*[.:\-]?\s*(?:\d|[a-zא-ת]+[./״\"\'’-])", re.I)
+_PERIOD = re.compile(r"\(\s*(?:19|20)\d\d(?:/\d\d)?(?:\s*[,–—-]\s*\d{4}(?:/\d\d)?)+\s*\)")
+_UNITS = re.compile(r"\b(?:at current prices|absolute numbers|in (?:thousands|millions)|במחירים שוטפים|מספרים מוחלטים)\b", re.I)
+_MEASURE = re.compile(r"(?:averages?|percentages?|אחוזים|ממוצעים)", re.I)
+_NOTE = re.compile(r"(?:^|\s)(?:\(\d{1,2}\)|(?:notes?|source|מקור(?: הנתונים)?|הערות?)\s*:)", re.I)
+
+
+def _edges(table, image, h):
+    """Wide rules and the side on which the vertical strokes continue."""
+    import numpy as np
+    from heocr.pdf.numeric_headers import _rules
+
+    x, top, right, bottom = map(round, table.bbox)
+    gray = np.asarray(image)
+    ink = gray[:, max(0, x):right] < 180
+    pad = max(2, round(.16 * h))
+    for y, strength in _rules(gray, h, (x, right), int(top - 4 * h), int(bottom + 4 * h)):
+        if strength < .22 or y < pad or y + pad >= len(ink):
+            continue
+        radius = round(.25 * h)
+        if ink[max(0, y - radius):y + radius + 1].any(axis=0).mean() < .78:
+            continue
+
+        def dividers(step):
+            indices = y + step * np.arange(pad, round(2 * h))
+            if indices.min() < 0 or indices.max() >= len(ink):
+                return None
+            strokes = np.flatnonzero(ink[indices].mean(axis=0) > .8)
+            # A scanner bed or binding may run down the edge of the entire page.
+            return strokes[(strokes + x > h) & (strokes + x < image.width - h)]
+
+        above, below = dividers(-1), dividers(1)
+        side = None
+        if above is not None and below is not None:
+            for inner, outer, name in ((below, above, "top"), (above, below, "bottom")):
+                if len(inner) and inner[-1] - inner[0] > .2 * ink.shape[1] and not len(outer):
+                    side = name
+        yield y, side
+
+
+def _gap(rows, y, h):
+    """A cut between whole rows, allowing a little ink from the ruling on an OCR box."""
+    cut = 0
+    below = False
+    for i, row in enumerate(rows):
+        boxes = [p.bbox for cell in row for p in cell]
+        if not boxes:
+            continue
+        if max(b[3] for b in boxes) <= y + .15 * h and not below:
+            cut = i + 1
+        elif min(b[1] for b in boxes) >= y - .15 * h:
+            below = True
+        else:
+            return None
+    return cut
+
+
+def _outside(rows, *, title):
+    """Never detach a line of figures along with the prose."""
+    from heocr.pdf.numeric_stacks import _figures
+
+    text = []
+    for row in rows:
+        pieces = [p for cell in row for p in cell]
+        line = " ".join(p.text for p in pieces)
+        if _figures(row) and not (title and _PERIOD.fullmatch(line)):
+            return False
+        # A subtotal can have just one figure. A year in a title or a note marker is different.
+        if any(re.fullmatch(r"[+−-]?[0-9][0-9,.]*%?", p.text)
+               and not re.fullmatch(r"(?:19|20)\d\d[.,]?", p.text)
+               and not (title and _TITLE.search(line))
+               and not (not title and re.fullmatch(r"\d{1,2}\.", p.text)) for p in pieces):
+            return False
+        # Overlapping fragments have no reliable order outside their original cells.
+        boxes = sorted(p.bbox for p in pieces)
+        for (x, y, r, b), (u, v, w, z) in zip(boxes, boxes[1:]):
+            if r - u > .4 * min(r - x, w - u) and min(b, z) - max(y, v) > .4 * min(b - y, z - v):
+                return False
+        text.append(line)
+    words = " ".join(text)
+    if title:
+        return bool(_TITLE.search(words) or _PERIOD.search(words) or _UNITS.search(words) or _MEASURE.fullmatch(words.strip()))
+    return bool(text and _NOTE.search(text[0]) and sum(c.isalpha() for c in words) >= 6)
+
+
+def _sections(table, image, h):
+    from heocr.pdf.numeric_stacks import _figures
+
+    rows = table.rows
+    rules = list(_edges(table, image, h))
+    if not rules:
+        return []
+    outside = []
+    for i, (y, side) in enumerate(rules):
+        if side is None:
+            continue
+        cut = _gap(rows, y, h)
+        if cut is None or not 0 < cut < len(rows):
+            continue
+        if side == "top":
+            if i and rules[i - 1][1] != "bottom":
+                continue
+            start = _gap(rows, rules[i - 1][0], h) if i else 0
+            if start is not None and _outside(rows[start:cut], title=True):
+                outside.append((start, cut))
+        elif i == len(rules) - 1 and _outside(rows[cut:], title=False):
+            outside.append((cut, len(rows)))
+    start = 0
+    sections = []
+    for a, b in outside + [(len(rows), len(rows))]:
+        if a == start and a not in (0, len(rows)):
+            return []
+        if a > start:
+            if sum(map(_figures, rows[start:a])) < 2:
+                return []
+            sections.append((start, a, False))
+        if a < b:
+            sections.append((a, b, True))
+        start = b
+    return sections
+
+
+def parts(table: TableRows, image) -> list[tuple[TableRows, bool]]:
+    """Consecutive parts and whether each is text. Share every cell and piece with the original reading."""
+    whole = [(table, False)]
+    heights = [p.bbox[3] - p.bbox[1] for row in table.rows for cell in row for p in cell]
+    if not heights or not table.cell_boxes or table.header_rows or table.closed or table.leading_form_words:
+        return whole
+    h = median(heights)
+    sections = _sections(table, image, h) if h >= 6 else []
+    if len(sections) < 2:
+        return whole
+    owners = {}
+    parts = []
+    for start, end, outside in sections:
+        if any(r < end < r + span for (r, _), span in table.rowspans.items()):
+            return whole
+        rows = table.rows[start:end]
+        for row in rows:
+            for cell in row:
+                for piece in cell:
+                    if owners.setdefault(id(piece.line), start) != start:
+                        return whole
+
+        def spans(values):
+            return {(r - start, c): v for (r, c), v in values.items() if start <= r < end}
+
+        part = replace(table, rows=rows, lines=[], cell_boxes=table.cell_boxes[start:end],
+                       spans=spans(table.spans), rowspans=spans(table.rowspans), duplicates=0)
+        parts.append((part, outside))
+    by_start = {start: part for (start, _, _), (part, _) in zip(sections, parts)}
+    body = next((part for part, outside in parts if not outside), None)
+    if body is None:
+        return whole
+    body.duplicates = table.duplicates
+    for line in table.lines:
+        by_start.get(owners.get(id(line)), body).lines.append(line)
+    return parts
+
+
+def _box(boxes):
+    return [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
+
+
+def _script(text):
+    # Ignore direction marks a number or English word may have inherited from its OCR line.
+    letters = " ".join(ch for ch in text if ch.isalpha())
+    return is_rtl(letters) if letters else None
+
+
+def _lines(pieces, scale, rtl):
+    """Same baseline and nearby fragments make one phrase, in its own script's direction."""
+    def center(item):
+        return (item[0][1] + item[0][3]) / 2
+
+    bands = []
+    h = median(box[3] - box[1] for box, _, _ in pieces)
+    for item in sorted(pieces, key=center):
+        if (not bands or center(item) - center(bands[-1][-1]) > .5 * h
+                or center(item) - center(bands[-1][0]) > h):
+            bands.append([])
+        bands[-1].append(item)
+    for band in bands:
+        phrases = []
+        script = None
+        for item in sorted(band, key=lambda p: p[0][0]):
+            letters = _script(item[1])
+            if (not phrases or item[0][0] - phrases[-1][-1][0][2] > 3 * h
+                    or letters is not None and script is not None and letters != script):
+                phrases.append([])
+                script = None
+            phrases[-1].append(item)
+            if letters is not None:
+                script = letters
+        for phrase in reversed(phrases) if rtl else phrases:
+            reverse = _script(" ".join(p[1] for p in phrase))
+            if reverse is None:
+                reverse = rtl
+            if reverse:
+                phrase.reverse()
+            box = _box([p[0] for p in phrase])
+            flags = list(dict.fromkeys(f for _, _, flags in phrase for f in flags))
+            yield Line(" ".join(p[1] for p in phrase), [v / scale for v in box],
+                       direction="rtl" if reverse else "ltr", flags=flags)
+
+
+def as_text(part: TableRows, block: Block, scale: float, unread) -> Block:
+    """Keep the settled readings and their warnings. Only the cell addresses cease to apply."""
+    pieces = []
+    for row, cells in zip(part.rows, block.cells):
+        for held, cell in zip(row, cells):
+            for piece, text in zip(held, cell.text.split("\n", len(held) - 1)):
+                pieces.append((piece.bbox, text, cell.flags))
+    lines = list(_lines(pieces, scale, block.direction == "rtl"))
+    block.kind = "text"
+    if all(line.direction == lines[0].direction for line in lines):
+        block.direction = lines[0].direction
+    block.lines = lines
+    block.text = "\n".join(line.text for line in lines)
+    block.bbox = _box([line.bbox for line in lines])
+    block.cells = None
+    table_flags = {"unruled_table", "table_horizontal_rules", "scan_table_detected"}
+    block.flags = [f for f in block.flags if f not in table_flags] + ["outside_table_rule"]
+    block.flags.extend(dict.fromkeys(f for line in lines for f in line.flags if f not in block.flags))
+    if block.checks:
+        block.checks.pop("scan_table", None)
+        block.checks = block.checks or None
+    for entry in (block.checks or {}).get("number_readings", []):
+        entry.pop("row", None)
+        entry.pop("column", None)
+    for item in unread:
+        if item.bbox and block.bbox[1] <= (item.bbox[1] + item.bbox[3]) / 2 <= block.bbox[3] and item.detail:
+            item.detail = re.sub(r"^row \d+, column \d+: ", "", item.detail)
+    return block

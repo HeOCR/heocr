@@ -5065,7 +5065,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     direction of a table that another reading of the page found, with several rows of print in one of its rows: the page
     holds a table then, whose names may be long, and its columns run the way they did there. ``inked`` is the page in its
     colours, to take stamps out of: their rings and strokes can hide figures, or make text look like a sheet."""
-    from heocr.pdf import numeric_grid, numeric_stacks, numeric_wraps
+    from heocr.pdf import numeric_edges, numeric_grid, numeric_stacks, numeric_wraps
 
     dpi = round(scale * 72)
     stamps, under = [], (doc._ocr_settings or {}).get("under_stamps")
@@ -5150,18 +5150,28 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         table, thin = numeric_grid.without_thin_words(table, gray)
         read += _ocr_blocks(doc, index, engine, OcrResult([line for line in other if line.bbox[1] < top]), scale)
         other = [line for line in other if line.bbox[1] >= top]
-        (block,), chars = _ocr_row_tables(table_doc, index, engine, [table], scale, gray if table_doc is not doc else None,
-                                          **({} if kept is None else {"found": kept.pieces(table)}))
+        parts = [(table, False)] if beside else numeric_edges.parts(table, gray)
+        prior = len(doc.unread)
+        blocks, chars = _ocr_row_tables(table_doc, index, engine, [part for part, _ in parts], scale,
+                                        gray if table_doc is not doc else None,
+                                        **({} if kept is None else {"found": kept.pieces(table)}))
         read += chars
-        block.direction = "rtl" if rtl else "ltr"
-        block.flags.append("ocr_numeric_grid")
-        if thin:
-            block.ocr["thin_words_dropped"] = thin
-        if refined is not None:
-            block.flags.append("ocr_numeric_lattice")
-        if named[k]:
-            block.flags.append("ocr_numeric_headers")
-        doc.blocks.append(block)
+        if len(tables) == 1 and sum(not is_text for _, is_text in parts) > 1:
+            flags = flags + ["ocr_tables_below"]
+        for (part, is_text), block in zip(parts, blocks, strict=True):
+            block.direction = "rtl" if rtl else "ltr"
+            if is_text:
+                doc.blocks.append(numeric_edges.as_text(part, block, scale, doc.unread[prior:]))
+                continue
+            block.flags.append("ocr_numeric_grid")
+            if thin:
+                block.ocr["thin_words_dropped"] = thin
+                thin = 0
+            if refined is not None:
+                block.flags.append("ocr_numeric_lattice")
+            if named[k]:
+                block.flags.append("ocr_numeric_headers")
+            doc.blocks.append(block)
     read += _ocr_blocks(doc, index, engine, OcrResult(other), scale)
     flags = flags + ["ocr_tables", "ocr_numeric_grid"] + ["ocr_two_lists" if beside else "ocr_tables_below"] * (len(tables) > 1)
     doc.options["ocr"]["numeric_grid"] = True
@@ -6004,9 +6014,20 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             flags = flags + ["reading_order_ocr_bands_unverified"]
         elif record_lines and _order_ocr_gaps(doc.blocks, first, index, engine, scale, line_records, places=points):
             flags = flags + ["reading_order_ocr_disjoint_gaps_unverified"]
+    outside_rows = []
     if unruled:
         progress.stage(doc, "tables")
+        # Keep the same batch of cells. The page reader must not read their words a second time.
+        from heocr.pdf import numeric_edges
+
+        row_parts = [(table, False) for table in unruled]
+        if not (verify_gutters or points.slope) and len(unruled) == 1 and unruled[0].detector_score is not None:
+            row_parts = numeric_edges.parts(unruled[0], page_image.convert("L"))
+            unruled = [part for part, _ in row_parts]
+        prior = len(doc.unread)
         row_blocks, in_rows = _ocr_row_tables(doc, index, engine, unruled, scale, page_image)
+        outside_rows = [(part, block) for (part, is_text), block in zip(row_parts, row_blocks, strict=True) if is_text]
+        row_unread = doc.unread[prior:]
         if verify_gutters:
             from heocr.pdf.verified_gutters import locate_table, split_table
 
@@ -6285,6 +6306,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         if page_foot.order_blocks(doc.blocks, first):
             flags = flags + ["ocr_page_foot_last"]
+    for part, block in outside_rows:
+        if block.kind == "table":
+            numeric_edges.as_text(part, block, scale, row_unread)
     small_lists = [(table, given) for table in small_lists if (given := cells_from_text(doc.blocks, first, table, scale))]
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)

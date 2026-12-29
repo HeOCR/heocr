@@ -85,3 +85,37 @@ def pale_cell_sheet(length, skew):
     for x in (35, 230, 430, 1015):
         pen.line((x, 25, x, 1049), fill=203, width=2)
     return page.rotate(skew, resample=Image.Resampling.BILINEAR, fillcolor=255)
+
+
+def edge_sheet(*, frame=True, inside=False, vertical=True, stacked=False):
+    """A ruled sheet with titles and footnotes close enough to fall into the OCR grid."""
+    from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
+
+    rows = [[(115, "Table 3"), (190, "Rainfall")], [(150, "(2017–2020)")]]
+    body = [[(35 + 100 * j, str(100 + 10 * i + j)) for j in range(4)] for i in range(10)]
+    rows.extend(body)
+    if stacked:
+        rows.append([(130, "Table 4. Snowfall")])
+        rows.extend(body)
+    rows.append([(110, "Note: provisional totals")])
+    image = Image.new("L", (400, len(rows) * 32 + 20), 255)
+    draw = ImageDraw.Draw(image)
+    lines = []
+    for i, row in enumerate(rows):
+        y = i * 32 + 18
+        words = []
+        for x, text in row:
+            draw.text((x, y), text, fill=0)
+            words.append(OcrWord(text, [x, y, x + round(draw.textlength(text)), y + 14], 94))
+        lines.append(OcrLine(" ".join(w.text for w in words), [0, y, 400, y + 14], [94] * len(row), ("1", str(i)), words))
+    for a, b in ([(2, 12), (13, 23)] if stacked else [(2, 12)]):
+        top, bottom = (a * 32 + 10, b * 32 + 10)
+        if frame:
+            for y in (top, bottom):
+                draw.line((10, y, 390, y), fill=0, width=2)
+        if vertical:
+            for x in (100, 200, 300):
+                draw.line((x, top, x, bottom), fill=0, width=2)
+        if inside:
+            draw.rectangle((10, 10, 390, image.height - 10), outline=0, width=2)
+    return image, OcrResult(lines)
