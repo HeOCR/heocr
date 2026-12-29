@@ -1288,7 +1288,9 @@ the whole image again as one line when:
 Its reading replaces the print reading only when it holds more Hebrew words, or as many words and more Hebrew
 letters. The block then carries `tool: heocr-reader-handwriting v1.2`, `ocr.engine: heocr-reader-handwriting` and the
 flag `handwriting_reader`, and its box is the whole image. The page's `signals.handwriting_lines` records why the image
-was read again, the words and letters of both readings, and whether the handwriting reading was kept. A printed line
+was read again, the words and letters of both readings, and whether the handwriting reading was kept. `veto` there says
+why a reading was refused: `form` (print OCR found number boxes, or a table with print in it) or `no_writing` (the image
+holds rules, boxes or specks, but no ink that can be handwriting). A printed line
 the print reader reads well, and a page of several lines, never reach the handwriting reader.
 
 Turn it off with `--no-handwriting-lines` or `handwriting_lines=False`; the record then shows

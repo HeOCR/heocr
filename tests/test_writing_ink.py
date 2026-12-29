@@ -1,0 +1,153 @@
+"""A handwriting reading is kept only where the image can hold handwriting, and never for a printed form. All pictures are
+drawn here and the readers are stand-ins."""
+import random
+from unittest import TestCase
+from unittest.mock import patch
+
+from PIL import Image, ImageDraw
+
+from heocr.contract import Block, Unread
+from heocr.ocr import handwriting_lines, line_router, writing_ink
+from tests.test_handwriting_lines import LineReading, StandIn, document, printed
+
+
+def paper(width=900, height=90):
+    image = Image.new("L", (width, height), 245)
+    return image, ImageDraw.Draw(image)
+
+
+def empty_boxes():
+    image, draw = paper()
+    for i in range(9):
+        draw.rectangle((40 + 70 * i, 10, 110 + 70 * i, 80), outline=30, width=3)
+    return image
+
+
+def empty_table():
+    image, draw = paper(height=150)
+    for y in range(10, 150, 40):
+        draw.line((0, y, 900, y), fill=30, width=2)
+    for x in range(10, 900, 150):
+        draw.line((x, 0, x, 150), fill=30, width=2)
+    return image
+
+
+def ruled_lines():
+    image, draw = paper(height=120)
+    for y in (40, 80):
+        draw.line((0, y, 900, y), fill=90, width=2)
+    return image
+
+
+def dotted_line():
+    image, draw = paper()
+    for x in range(20, 880, 10):
+        draw.ellipse((x, 60, x + 3, 63), fill=30)
+    return image
+
+
+def specks():
+    image, draw = paper()
+    dice = random.Random(1)
+    for _ in range(60):
+        x, y, r = dice.randrange(890), dice.randrange(80), dice.randint(1, 4)
+        draw.ellipse((x, y, x + r, y + r), fill=30)
+    return image
+
+
+def bar_code():
+    image, draw = paper()
+    for x in range(40, 860, 12):
+        draw.rectangle((x, 8, x + x % 5 + 2, 82), fill=20)
+    return image
+
+
+def pen_strokes():
+    """Twelve open, bent strokes side by side, about as large as letters."""
+    image, draw = paper()
+    for i in range(12):
+        x = 60 + 65 * i
+        draw.line([(x, 25), (x + 28, 22), (x + 34, 45), (x + 20 + i % 3 * 6, 66)], fill=30, width=5, joint="curve")
+    return image
+
+
+NOT_WRITING = (empty_boxes, empty_table, ruled_lines, dotted_line, specks, bar_code)
+
+
+class LetterPlacesTest(TestCase):
+    def test_boxes_rules_dots_specks_and_bars_leave_no_room_for_letters(self):
+        for draw in NOT_WRITING:
+            with self.subTest(picture=draw.__name__):
+                self.assertLess(writing_ink.letter_places(draw()), writing_ink.MIN_LETTERS)
+        self.assertEqual(writing_ink.letter_places(paper()[0]), 0)
+
+    def test_pen_strokes_count_also_on_a_rule_and_joined(self):
+        image = pen_strokes()
+        self.assertGreaterEqual(writing_ink.letter_places(image), 10)
+        ImageDraw.Draw(image).line((0, 72, 900, 72), fill=60, width=2)
+        self.assertGreaterEqual(writing_ink.letter_places(image), 10)
+        joined, draw = paper()
+        draw.line([(60 + 20 * i, 25 if i % 2 else 65) for i in range(35)], fill=30, width=5)
+        self.assertGreaterEqual(writing_ink.letter_places(joined), 10)
+
+    def test_the_router_can_refuse_and_its_absence_leaves_the_ink(self):
+        for found, can in (((0.49, 0.0), False), ((0.5, 0.0), True), (None, True)):
+            with self.subTest(found=found), patch.object(line_router, "scores", return_value=found):
+                self.assertEqual(writing_ink.can_be_handwriting(pen_strokes()), can)
+                self.assertFalse(writing_ink.can_be_handwriting(empty_boxes()))
+
+
+class GuardTest(TestCase):
+    def reconsider(self, doc, image, reader=None, print_line=None, router=(1.0, 0.0)):
+        with patch.object(handwriting_lines, "_reader", return_value=reader or StandIn("שלום רב לכם", 0.99)), \
+                patch.object(handwriting_lines, "_print_line", return_value=print_line), \
+                patch.object(line_router, "scores", return_value=router):
+            handwriting_lines.reconsider(doc, 0, image, 1.0, 0, 0, 0)
+
+    def test_made_up_letters_never_become_the_text(self):
+        for draw in NOT_WRITING:
+            with self.subTest(picture=draw.__name__):
+                doc = document()
+                page = printed(doc, "", line_crop=False)
+                self.reconsider(doc, draw())
+                self.assertEqual(doc.blocks, [])
+                self.assertEqual([entry.reason for entry in doc.unread], ["ocr_found_no_text"])
+                self.assertIn("ocr_found_no_text", page.flags)
+
+    def test_writing_is_still_read(self):
+        doc = document()
+        page = printed(doc, "", line_crop=False)
+        self.reconsider(doc, pen_strokes())
+        self.assertEqual([block.text for block in doc.blocks], ["שלום רב לכם"])
+        self.assertEqual(doc.unread, [])
+        self.assertNotIn("veto", page.signals["handwriting_lines"])
+
+    def test_a_form_keeps_its_print_reading_and_its_warning(self):
+        for signals, kind, text in (({"ocr_digit_boxes": {"read": 0, "unsure": 1, "check_digit": []}}, "text", ""),
+                                    ({}, "table", "ספר")):
+            with self.subTest(kind=kind):
+                doc = document()
+                page = printed(doc, "", line_crop=False)
+                page.signals.update(signals)
+                doc.blocks.append(Block(kind=kind, source="ocr", tool="tesseract", page=0, text=text))
+                doc.unread[:] = [Unread(scope="part_line", reason="digit_boxes_unsure", page=0)]
+                self.reconsider(doc, pen_strokes(), print_line=(LineReading("ספר טוב", 0.6), "stand-in"))
+                self.assertEqual([(block.kind, block.text) for block in doc.blocks], [(kind, text)])
+                self.assertEqual([entry.reason for entry in doc.unread], ["digit_boxes_unsure"])
+                self.assertEqual(page.signals["handwriting_lines"]["veto"], "form")
+
+    def test_writing_in_an_empty_grid_is_still_read(self):
+        # a ledger or a form filled in by hand: print finds the grid and nothing in it
+        doc = document()
+        printed(doc, "", line_crop=False)
+        doc.blocks.append(Block(kind="table", source="ocr", tool="tesseract", page=0, text=""))
+        self.reconsider(doc, pen_strokes())
+        self.assertEqual([(block.kind, block.text) for block in doc.blocks], [("text", "שלום רב לכם")])
+
+    def test_a_warning_the_new_reading_does_not_answer_survives_it(self):
+        doc = document()
+        printed(doc, "", line_crop=False)
+        doc.unread.append(Unread(scope="part_line", reason="checkbox_state_unsure", page=0))
+        self.reconsider(doc, pen_strokes())
+        self.assertEqual([block.text for block in doc.blocks], ["שלום רב לכם"])
+        self.assertEqual([entry.reason for entry in doc.unread], ["checkbox_state_unsure"])

@@ -24,6 +24,10 @@ reading of the line wins (0.4.9):
   ``SCORED_CROP_HANDWRITING_SURE``. A richer reading alone can come from splitting printed words in an unfamiliar
   typeface or language.
 
+A handwriting reading never replaces the page's reading when the print readers found number boxes or a table with print in its
+cells there, or when the image cannot hold handwriting (``writing_ink``). Whatever is replaced, a warning that the new reading does not
+answer stays in the document (``ANSWERED``).
+
 An image in which the print readers found no text at all may hold several lines that textured or stained paper hid
 from the page reader. When the lines show once the paper is flattened (``line_crop.line_bands``), each band is read as
 one line instead of the whole image (0.4.10): the handwriting reader reads one line, so reading two as one loses one.
@@ -47,7 +51,7 @@ import re
 from statistics import mean
 
 from heocr.contract import Block, Line, Page, Unread, time_up
-from heocr.ocr import line_router
+from heocr.ocr import line_router, writing_ink
 
 WEAK_SCORE = 0.5  # the router's line score under which a line-crop reading counts as weak (the print line reading may replace it)
 MIN_LINE_ASPECT = 1.0  # width over height: an image read as at most one line outside the line-crop route is looked at again only when this wide (DEV, 12-10)
@@ -67,6 +71,9 @@ KEPT_LETTERS = 0.5  # a swap that only the wider checks (0.4.21) allow must keep
 SAME_LINE_OVERLAP = 0.3  # print "lines" of a line-shaped image whose vertical ranges overlap by this share of the shorter one are one line
 TOOL = "heocr-reader-handwriting v1.2"
 AUTO_LINE_ASPECT = 6.0  # require a horizontally cropped image before checking its full ink band
+# What a new reading of the whole line answers. Every other warning of the print readers (a number in boxes, a tick box)
+# stands: the new reading does not say what was there.
+ANSWERED = frozenset({"ocr_found_no_text", "ocr_short_for_ink", "ocr_short_text_unread", "ocr_line_unread"})
 _LETTER = re.compile("[א-ת]")
 _POINT = re.compile("[\u05b0-\u05bc\u05c1\u05c2\u05c7]")
 
@@ -150,6 +157,18 @@ def _measure(text: str) -> tuple[int, int]:
 def _pointed(text: str) -> bool:
     letters = len(_LETTER.findall(text))
     return letters > 0 and len(_POINT.findall(text)) >= POINTED_SHARE * letters
+
+
+def _still_unread(entries) -> list:
+    """The warnings that a new reading of the line does not answer."""
+    return [entry for entry in entries if entry.reason not in ANSWERED]
+
+
+def _form(page: Page, blocks) -> bool:
+    """The print readers found a printed form or table here: number boxes, or a grid with print in its cells. An empty
+    grid is no such sign: a ledger or a form filled in by hand has one too, and the image itself decides there."""
+    return bool(page.signals.get("ocr_digit_boxes")) or any(
+        block.kind == "table" and block.text and block.text.strip() for block in blocks)
 
 
 def _one_line(doc, page: Page, text: str, lines: int, image, print_only: bool = False) -> dict | None:
@@ -237,6 +256,8 @@ def _read_bands(doc, page, index, image, scale, first_block, first_unread, reade
                 written, confidence = reader.read(band)
             except Exception:
                 written, confidence = "", 0.0
+        if _measure(written)[1] and not writing_ink.can_be_handwriting(band):
+            written, confidence = "", 0.0  # letters made up for a rule, a box or specks
         if printed is not None and (printed[0].confidence >= confidence or _measure(written)[1] == 0):
             readings.append((printed[0].text, printed[0].confidence, printed[1], "heocr-line-reader", "print_line_reader", top, bottom))
         elif _measure(written)[1] > 0:
@@ -249,7 +270,7 @@ def _read_bands(doc, page, index, image, scale, first_block, first_unread, reade
     if not readings:
         return False
     del doc.blocks[first_block:]
-    del doc.unread[first_unread:]
+    doc.unread[first_unread:] = _still_unread(doc.unread[first_unread:])
     for text, confidence, tool, engine, flag, top, bottom in readings:
         bbox = [0.0, top / scale, page.width, bottom / scale]
         doc.blocks.append(Block(
@@ -269,7 +290,7 @@ def _read_bands(doc, page, index, image, scale, first_block, first_unread, reade
 
 def _replace(doc, page, index, first_block, first_unread, scale, text, confidence, tool, engine, flag):
     del doc.blocks[first_block:]
-    del doc.unread[first_unread:]
+    doc.unread[first_unread:] = _still_unread(doc.unread[first_unread:])
     bbox = [0.0, 0.0, page.width, page.height]
     doc.blocks.append(Block(
         kind="text", source="ocr", tool=tool, page=index, text=text, bbox=bbox, direction="rtl",
@@ -329,7 +350,8 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     if why is None:
         return
     reader = _reader(doc)
-    if why["reason"] == "line_image_no_text" and _read_bands(doc, page, index, image, scale, first_block, first_unread, reader):
+    form = _form(page, doc.blocks[first_block:])
+    if why["reason"] == "line_image_no_text" and not form and _read_bands(doc, page, index, image, scale, first_block, first_unread, reader):
         return
     if reader is None:
         return
@@ -364,12 +386,15 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     elif why["reason"] in ("line_image_text", "line_image_router") or lines < found:
         chosen = chosen and letters >= KEPT_LETTERS * print_letters
     weak = why.pop("weak")
+    if chosen and (form or not writing_ink.can_be_handwriting(image)):
+        chosen = False  # a line reader finds letters in boxes, rules and specks too: the image must speak for writing
+        why["veto"] = "form" if form else "no_writing"
     page.signals["handwriting_lines"] = {**why, "words": words, "print_words": print_words, "letters": letters,
                                          "print_letters": print_letters, "confidence": round(confidence, 4),
                                          "chosen": chosen}
     if printed is not None:
         line_words, line_letters = _measure(printed.text)
-        kept = (not chosen and weak and line_letters > 0
+        kept = (not chosen and not form and weak and line_letters > 0
                 and (line_words, line_letters) > (print_words, print_letters))
         page.signals["print_line"] = {"words": line_words, "letters": line_letters,
                                       "confidence": round(printed.confidence, 4), "chosen": kept}
