@@ -4432,7 +4432,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     pointed_probe = photo_reader = None
     # Raised numbers: a grey page of a scanned book is read this way too. A camera's own picture keeps what it has: its small ink is too soft.
     # ``numbers`` is None for a photo by default; these marks have no first reading that a second one could spoil.
-    digits, carried, grey_scan = numbers, 0, signals.get("image_format") != "jpeg"
+    digits, grey_scan = numbers, signals.get("image_format") != "jpeg"
     if digits is None and grey_scan and doc._ocr_numbers and doc.options.get("check_numbers", "suspect"):
         digits = number_model_for(doc)
     if doc._photo and doc._crnn is None:
@@ -4451,21 +4451,19 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
 
         if grey_scan:
             _raised_numbers(doc, gray, result.lines, digits, engine)
-        from heocr.ocr import note_marks
-
         noted = {i: line.raised for line, i in read if line.raised}
         read = crnn.read_pieces(doc, image, pieces, read, scale)
         result = OcrResult([line for line, _ in read])
-        carried = sum(note_marks.carry_in(line, noted[i]) for line, i in read if i in noted)
+        for line, i in read:
+            line.raised = noted.get(i, ())
     elif getattr(doc, "_pointed_pass", False):  # the default model: the pointed line reader reads the pieces' lines where marks appear
         from heocr.ocr import crnn
 
         read, pointed_probe = crnn.pointed_pieces(doc, image, pieces, read)
         if pointed_probe is not None:
             result = OcrResult([line for line, _ in read])
-    if grey_scan and pointed_probe is None and (raised := carried or not _line_model_reads(doc) and _raised_numbers(doc, gray, result.lines, digits, engine)):
-        flags = flags + ["ocr_note_marks_read"]
-        signals = {**signals, "ocr_note_marks_read": raised}
+    if grey_scan and pointed_probe is None and not _line_model_reads(doc):
+        _raised_numbers(doc, gray, result.lines, digits, engine)
     first_block, first_unread = len(doc.blocks), len(doc.unread)
     progress.stage(doc, "order")  # minutes, on a newspaper page
     characters, has_tables, foot_moved = _pieces_to_blocks(doc, index, engine, read, pieces, scale, image.width, ruled, image=image)
@@ -4525,39 +4523,19 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     return sure, turn
 
 
-def _raised_numbers(doc: Document, gray, lines, numbers, engine) -> int:
-    """Put the raised footnote numbers of a page's lines in their words (``heocr.ocr.note_marks``); how many. Where a line model gives
-    the lines their text, they are only noted in ``OcrLine.raised``, and ``_carry_raised`` puts them in that text."""
+def _raised_numbers(doc: Document, gray, lines, numbers, engine) -> None:
+    """Keep candidates on their lines. Layout and all other repairs must see the original reading."""
     if (not doc._rtl or not doc.options.get("repairs", True) or getattr(numbers, "lang", "") != "eng" or numbers is engine
             or (doc._ocr_settings or {}).get("capture_type") in ("phone", "iphone", "pixel")
             or doc._handwriting or time_up(doc)):
-        return 0
+        return
     from heocr.ocr import note_marks
 
     try:
-        if _line_model_reads(doc):
-            for k, raised in note_marks.look(gray, lines, numbers, engine, stop=lambda: time_up(doc)).items():
-                lines[k].raised = tuple(raised)
-            return 0
-        return note_marks.read(gray, lines, numbers, engine, stop=lambda: time_up(doc))
+        for k, raised in note_marks.look(gray, lines, numbers, engine, stop=lambda: time_up(doc)).items():
+            lines[k].raised = tuple(raised)
     except OcrUnavailable:
-        return 0  # the lines are as they were
-
-
-def _carry_raised(blocks) -> tuple[int, int]:
-    """Put the raised numbers noted on the lines of ``blocks`` in the text a line model gave them: how many, and the change in characters."""
-    from heocr.ocr import note_marks
-    from heocr.ocr.crnn import _set_line_texts
-
-    count, changes = 0, []
-    for block in blocks:
-        for line in block.lines or ():
-            text, own = note_marks.carry_all(line.text, line._raised)
-            line._raised = ()
-            if own:
-                changes.append((block, line, text))
-                count += own
-    return count, _set_line_texts(changes)
+        return
 
 
 def _move_crnn_numbers(blocks, move) -> None:
@@ -4891,6 +4869,7 @@ def _one_line(row: list[OcrLine], number: int) -> OcrLine:
     return OcrLine(" ".join(line.text for line in row),
                    [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)],
                    [c for line in row for c in line.confidences], ("photo", str(number)), [w for line in row for w in line.words],
+                   raised=row[0].raised if len(row) == 1 else (),  # alignment is local to one piece
                    numbers_replaced=sum(line.numbers_replaced for line in row),
                    number_readings=[r for line in row for r in line.number_readings],
                    word_order_restored=any(line.word_order_restored for line in row),
@@ -6042,9 +6021,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if split_crops:
             flags = flags + ["ocr_gutter_reread"]
             signals["ocr_gutter_reread"] = split_crops
-    if not (doc._photo or camera_jpeg or page_failed or historical) and (raised := _raised_numbers(doc, gray, untabled.lines, numbers, engine)):
-        flags = flags + ["ocr_note_marks_read"]
-        signals["ocr_note_marks_read"] = raised
+    if not (doc._photo or camera_jpeg or page_failed or historical):
+        _raised_numbers(doc, gray, untabled.lines, numbers, engine)
     read = _ocr_blocks(doc, index, engine, untabled, scale, form_tables=form_tables, margin_page=margin_page,
                        line_records=line_records, places=places)
     with points.boxes(doc.blocks[first:]):
@@ -6208,11 +6186,6 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             if headings := review_headings(doc.blocks[first:], line_records.by_line, gray.height):
                 flags = flags + ["ocr_repeated_heading"]
                 signals["ocr_repeated_heading"] = headings
-        raised, delta = _carry_raised(doc.blocks[first:])
-        if raised:
-            read += delta
-            flags = flags + ["ocr_note_marks_read"]
-            signals["ocr_note_marks_read"] = raised
     elif getattr(doc, "_pointed_pass", False):  # the default model, no line model on this page: the pointed line reader where marks appear
         from heocr.ocr.crnn import pointed_blocks
 

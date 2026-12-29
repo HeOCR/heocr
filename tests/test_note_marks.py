@@ -472,11 +472,108 @@ class CarryTest(unittest.TestCase):
         found = note_marks.look(image, with_note(line, "14"), Scripted("14", sure=70.0), Scripted("נפתח", lang="heb"))
         self.assertEqual((found[0][0].text, found[0][0].sure), ("14", False))
 
-    def test_words_keep_their_boxes_and_a_new_one_gets_the_numbers(self):
-        line = OcrLine("הגן נפתח)", [400.0, 0.0, 900.0, 40.0], [90.0, 80.0], words=[OcrWord("הגן", [700.0, 0.0, 900.0, 40.0], 90.0), OcrWord("נפתח)", [400.0, 0.0, 600.0, 40.0], 80.0)])
-        self.assertEqual(note_marks.carry_in(line, [note_marks.Raised("הגןנפתח", "", " 14)", (370, 0, 390, 20))]), 1)
-        self.assertEqual(line.text, "הגן נפתח 14)")
-        self.assertEqual([(word.text, word.bbox[0]) for word in line.words], [("הגן", 700.0), ("נפתח", 400.0), ("14)", 370.0)])
+
+class PageOrderTest(unittest.TestCase):
+    def book(self):
+        from heocr.contract import Block, Document, Line, Page
+
+        def block(text, y, *marks):
+            box = [80, y, 450, y + 15]
+            return Block("text", text, source="ocr", page=0, bbox=box, ocr={"status": "unverified"}, lines=[Line(text, box, _raised=marks)])
+
+        page = Page(0, 600, 1000, "T5", "ocr", coverage={"chars_ocr": 60})
+        blocks = [block("הגן נפתח", 300, note_marks.Raised("הגןנפתח", "", "7")),
+                  block("והשביל נסגר", 330),
+                  block("ראו בספר", 870, note_marks.Raised("", "ראובספר", "7", opening=True)),
+                  block("על עצי הגן", 890),
+                  block("ועל השבילים.", 910)]
+        return Document("0" * 64, 1, "pdf", "test", pages=[page], blocks=blocks)
+
+    def test_the_last_line_of_a_note_does_not_come_before_its_opening(self):
+        from io import BytesIO
+
+        import heocr
+        from heocr import paragraphs
+
+        image = BytesIO()
+        Image.new("L", (600, 1000), 255).save(image, format="PNG")
+
+        def read(body, doc):
+            book = self.book()
+            doc.pages, doc.blocks = book.pages, book.blocks
+
+        with mock.patch("heocr.api._readers", return_value={"png": read}):
+            doc = heocr.extract(image.getvalue())
+        lines = paragraphs._page_lines(doc.blocks, {id(b): i for i, b in enumerate(doc.blocks)}, None)
+        self.assertEqual((lines[2].text, lines[2].shown), ("ראו בספר", "7 ראו בספר"))
+        self.assertEqual([b.text for b in doc.blocks], ["הגן נפתח7", "והשביל נסגר", "7 ראו בספר", "על עצי הגן", "ועל השבילים."])
+        self.assertEqual(doc.pages[0].signals["ocr_note_marks_read"], 2)
+        self.assertEqual(doc.pages[0].coverage["chars_ocr"], 62)
+        self.assertEqual([b.lines[0].text for b in doc.blocks], [b.text for b in doc.blocks])
+
+    def test_a_label_after_the_first_word_cancels_the_whole_page(self):
+        for opening in (True, False):
+            doc = self.book()
+            line = doc.blocks[2].lines[0]
+            doc.blocks[2].text = line.text = "3) ראו בספר"
+            mark = note_marks.Raised("3ראו", "בספר", "7", opening=opening)
+            line._raised = (mark,)
+            self.assertEqual(note_marks.carry(line.text, mark), "3) ראו7 בספר")
+            before = doc.to_dict()
+            note_marks.apply(doc)
+            self.assertEqual(doc.to_dict(), before)
+
+    def test_a_changed_letter_or_punctuation_cancels_every_edit(self):
+        for text in ("ראו במקום", "ראו בספר!", "ראו  בספר"):
+            doc = self.book()
+            before = doc.to_dict()
+            with mock.patch.object(note_marks, "carry", side_effect=["הגן נפתח7", "7 " + text]):
+                note_marks.apply(doc)
+            self.assertEqual(doc.to_dict(), before)
+
+    def test_a_reorder_or_collateral_edit_in_the_staged_page_is_discarded(self):
+        from heocr.ocr import crnn
+
+        write = crnn._set_line_texts
+        for fault in ("order", "text"):
+            doc = self.book()
+            note = doc.blocks[2]
+            note.lines.extend(block.lines[0] for block in doc.blocks[3:])
+            note.text = "\n".join(line.text for line in note.lines)
+            del doc.blocks[3:]
+            before = doc.to_dict()
+
+            def disturb(changes):
+                delta = write(changes)
+                block = changes[-1][0]
+                if fault == "order":
+                    block.lines.reverse()
+                else:
+                    block.lines[1].text += "!"
+                block.text = "\n".join(line.text for line in block.lines)
+                return delta
+
+            with mock.patch.object(crnn, "_set_line_texts", side_effect=disturb):
+                note_marks.apply(doc)
+            self.assertEqual(doc.to_dict(), before)
+
+    def test_separate_plain_order_is_preserved_and_a_missing_line_vetoes_edits(self):
+        doc = self.book()
+        doc._plain_blocks = tuple(reversed(doc.blocks))
+        note_marks.apply(doc)
+        self.assertEqual([b.text for b in doc._plain_blocks], [b.text for b in reversed(doc.blocks)])
+        self.assertIn("7 ראו בספר", doc.text)
+        doc = self.book()
+        doc._plain_blocks = tuple(doc.blocks[1:])
+        before = doc.to_dict()
+        note_marks.apply(doc)
+        self.assertEqual(doc.to_dict(), before)
+
+    def test_only_the_digit_run_can_be_replaced(self):
+        mark = note_marks.Raised("הגןנפתח", "", "7")
+        self.assertTrue(note_marks._only_number("הגן נפתח4", "הגן נפתח7", mark))
+        self.assertFalse(note_marks._only_number("הגן נפתח?", "הגן נפתח7", mark))
+        self.assertFalse(note_marks._only_number("הגן נפתח", "הגן נפתח7)", mark))
 
 
 if __name__ == "__main__":

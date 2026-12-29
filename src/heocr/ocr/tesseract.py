@@ -91,7 +91,7 @@ class OcrLine:
     word_order_restored: bool = False  # Tesseract read the Hebrew line left to right (heocr.ocr.wordorder)
     marks_turned: Counter = field(default_factory=Counter)  # brackets and comparison signs set by their shape (heocr.ocr.signs)
     marks_unsure: int = 0  # comparison signs whose shape or place was not clear
-    raised: tuple = ()  # its raised numbers, where a line model gives the text (heocr.ocr.note_marks.look)
+    raised: tuple = ()  # raised numbers to check after layout (heocr.ocr.note_marks.look)
 
 
 @dataclass

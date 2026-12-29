@@ -169,7 +169,9 @@ def _page_lines(blocks: list["Block"], index: dict[int, int], turn) -> list[_Lin
         for line, text in zip(block.lines, block.text.split("\n")):
             x0, y0, x1, y1 = line.bbox if turn is None else _turned(line.bbox, *turn)
             start, end = (-x1, -x0) if rtl else (x0, x1)
-            out.append(_Line(_bare(text), start, end, y0, y1, index[id(block)], block.page, typed=block.source == "text_layer",
+            # A late note label must not turn the first line of a paragraph into a list item.
+            layout = line._before_note if line._before_note is not None else text
+            out.append(_Line(_bare(layout), start, end, y0, y1, index[id(block)], block.page, typed=block.source == "text_layer",
                              rows="ocr_rows" in block.flags, shown=text))
     _straighten(out)
     return out

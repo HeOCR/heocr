@@ -12,6 +12,7 @@ mark painted over, has the letters it had before. Another line must support the 
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
 from difflib import SequenceMatcher
@@ -88,6 +89,7 @@ class Mark:
     soft: bool = False  # found at the softer bound
     put: tuple[OcrWord, int, int] | None = None  # the word it was put in, and where in its text
     sure: bool = False  # every reading gave this number, and surely
+    opening: bool = False  # at the margin in the original image
 
 
 def _letters(text: str) -> str:
@@ -452,7 +454,7 @@ def _supported(lines, marks, height):
     candidates = []
     for item in marks:
         line, mark, _, _ = item
-        opening = _opens(line, mark)
+        opening = mark.opening = _opens(line, mark)
         if opening:
             if any(_over(word, mark) and _conflicts(word.text, mark.text) for word in line.words):
                 continue
@@ -590,11 +592,11 @@ class Raised(NamedTuple):
     text: str  # what stands from the last of those before it up to the next space: signs, the number, its bracket and stop
     box: tuple = ()  # its place on the page, in pixels
     sure: bool = True  # whether it may stand in place of another number that the other reading has there
+    opening: bool = False
 
 
 def look(gray, lines, numbers, engine, stop=lambda: False) -> dict[int, list[Raised]]:
-    """The raised numbers of ``lines``, by the line's place in the list. The lines stay as they are: for a page whose text another
-    reader gives, which has no boxes of its words (``carry``)."""
+    """Find candidates on copies so that no number can influence the order or grouping of the original lines."""
     copies = [deepcopy(line) for line in lines]
     done = _read(gray, copies, numbers, engine, stop)
     out: dict[int, list[Raised]] = {}
@@ -612,7 +614,7 @@ def look(gray, lines, numbers, engine, stop=lambda: False) -> dict[int, list[Rai
             before, after = [i for i in plain if i < start], [i for i in plain if i >= end]
             last = text.find(" ", end)
             out.setdefault(k, []).append(Raised("".join(text[i] for i in before), "".join(text[i] for i in after),
-                                                text[before[-1] + 1 if before else 0:last if last >= 0 else len(text)], tuple(mark.box), mark.sure))
+                                                text[before[-1] + 1 if before else 0:last if last >= 0 else len(text)], tuple(mark.box), mark.sure, mark.opening))
     return out
 
 
@@ -691,32 +693,117 @@ def carry(text: str, raised: Raised) -> str | None:
     return text[:start] + lead + number + bracket + rest + text[end:]
 
 
-def carry_all(text: str, raised) -> tuple[str, int]:
-    """``text`` with each of the numbers that has its place there, and how many those are."""
-    count = 0
-    for number in raised:
-        if (new := carry(text, number)) is not None:
-            text, count = new, count + 1
-    return text, count
-
-
-def carry_in(line: OcrLine, raised) -> int:
-    """The same for a line with words. A new word has the number's own box; the others keep theirs."""
-    text, count = carry_all(line.text, raised)
-    if not count:
-        return 0
-    old, new, words = [word.text for word in line.words], text.split(), []
-    for kind, a, b, c, d in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
-        for k in range(c, d):
-            if kind == "equal":
-                words.append(line.words[a + k - c])
+def _only_number(old: str, new: str, mark: Raised) -> bool:
+    """Undo just the proposed digit run and, for a new word, its separator. All other characters must match."""
+    number = _numbers(mark.text)
+    if not number or old == new:
+        return False
+    for match in re.finditer(rf"(?<!\d){number}(?!\d)", new):
+        left, right = new[:match.start()], new[match.end():]
+        if mark.opening or not mark.before:
+            if any(c.isalnum() for c in left):
                 continue
-            own = next((one for one in raised if _numbers(new[k]) == _numbers(one.text)), None) if not _LETTER.search(new[k]) else None
-            like = line.words[min(a + k - c, b - 1)] if b > a else None
-            box = own.box if own else like.bbox if like else line.bbox
-            words.append(OcrWord(new[k], [float(v) for v in box], like.confidence if like else max(LIKELY, *line.confidences[:1]), inserted=True))
-    line.words, line.text, line.confidences = words, text, [word.confidence for word in words]
-    return count
+        elif re.fullmatch(r"\W*\d{1,3}\W*[^\W\d_]+\W*", left):
+            continue  # a label already precedes the first word, and this would put another just after it
+        if (left + right == old or left.endswith(" ") and left[:-1] + right == old
+                or right.startswith(" ") and left + right[1:] == old):
+            return True
+        if old.startswith(left) and old.endswith(right):
+            previous = old[len(left):len(old) - len(right)]
+            if re.fullmatch(r"\d{1,3}", previous) and mark.sure and (not mark.opening or not _conflicts(previous, number)):
+                return True
+    return False
 
 
-__all__ = ["Mark", "RENDER_DPI", "Raised", "carry", "carry_all", "carry_in", "find", "look", "read"]
+def _layout(blocks, edits, copies):
+    """Compare physical line identities as well as texts, even where several lines have identical words."""
+    def identity(item):
+        return id(copies.get(id(item), item))
+
+    for block in blocks:
+        lines = tuple((identity(line), edits.get(id(line), line.text)) for line in block.lines or ())
+        changed = any(id(line) in edits for line in block.lines or ())
+        text = "\n".join(value for _, value in lines) if changed else block.text
+        yield identity(block), text, lines
+
+
+def _stage(blocks, edits):
+    """Try the entire page on copies. Reject a split, reorder, lost line or any other text change."""
+    from heocr.ocr.crnn import _set_line_texts
+
+    copies = {}
+    proposed = deepcopy(blocks, copies)
+    changes, seen = [], set()
+    for block in blocks:
+        for line in block.lines or ():
+            if id(line) not in edits:
+                continue
+            if (id(line) in seen or block.cells or block.note_refs or block.bidi_runs or block.label
+                    or block.text != "\n".join(item.text for item in block.lines)):
+                return None
+            if any(edits[id(line)][box["start"]:box["end"]] != box["text"] for box in line.number_boxes or ()):
+                return None
+            seen.add(id(line))
+            copies[id(line)]._before_note = line.text
+            changes.append((copies[id(block)], copies[id(line)], edits[id(line)]))
+    if seen != edits.keys():
+        return None
+    delta = _set_line_texts(changes)
+    if tuple(_layout(proposed, {}, {})) != tuple(_layout(blocks, edits, copies)):
+        return None
+    return proposed, delta
+
+
+def _edits(blocks):
+    edits, count = {}, 0
+    for block in blocks:
+        for line in block.lines or ():
+            text = line.text
+            for mark in line._raised:
+                new = carry(text, mark)
+                if new is None:
+                    continue
+                if not _only_number(text, new, mark):
+                    return {}, 0
+                text = new
+                count += 1
+            if text != line.text:
+                edits[id(line)] = text
+    return edits, count
+
+
+def apply(doc) -> None:
+    """After ordering and repairs, commit a page only if both structured and plain text preserve its lines."""
+    pages, plain = defaultdict(list), defaultdict(list)
+    for i, block in enumerate(doc.blocks):
+        pages[block.page].append(i)
+    original = list(doc._plain_blocks or ())
+    for i, block in enumerate(original):
+        plain[block.page].append(i)
+    for page in doc.pages:
+        slots = pages[page.index]
+        blocks = [doc.blocks[i] for i in slots]
+        edits, count = _edits(blocks)
+        for block in blocks:
+            for line in block.lines or ():
+                line._raised = ()
+        if not edits or (staged := _stage(blocks, edits)) is None:
+            continue
+        if original:
+            indices = plain[page.index]
+            other = _stage([original[i] for i in indices], edits)
+            if other is None:
+                continue
+            for i, block in zip(indices, other[0], strict=True):
+                original[i] = block
+        changed, delta = staged
+        for i, block in zip(slots, changed, strict=True):
+            doc.blocks[i] = block
+        page.coverage["chars_ocr"] = page.coverage.get("chars_ocr", 0) + delta
+        page.flags.append("ocr_note_marks_read")
+        page.signals["ocr_note_marks_read"] = count
+    if original:
+        doc._plain_blocks = tuple(original)
+
+
+__all__ = ["Mark", "RENDER_DPI", "Raised", "apply", "carry", "find", "look", "read"]
