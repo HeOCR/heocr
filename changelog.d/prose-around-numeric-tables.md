@@ -1,0 +1,1 @@
+- **Paragraphs above and below scanned number tables.** When the fitted columns cut through words on several lines of a separate paragraph, the reader can now return that paragraph and its heading as text. Prose beside a table can still end up in cells.

@@ -1,0 +1,1 @@
+- **Colons before bullets.** Hebrew scans can retain a colon that the line reader mistook for a full stop when the printed dots and the word reading agree.
