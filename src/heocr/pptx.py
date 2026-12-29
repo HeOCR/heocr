@@ -164,6 +164,8 @@ class _Deck:
             max(_num(size.get("cx")) if size is not None else 0.0, 0.0) / 12700,
             max(_num(size.get("cy")) if size is not None else 0.0, 0.0) / 12700,
         )
+        first = root.get("firstSlideNum") or ""
+        self.first_number = int(first) if first.isdecimal() else 1
         self.rtl_attr = (root.get("rtl") or "").lower() in ("1", "true")
         self.default_style = root.find(P + "defaultTextStyle")
         self._layout_boxes: dict[str, dict] = {}
@@ -442,7 +444,11 @@ class _Para:
     body: OfficeText
     level: int
     rtl: bool | None
-    bullet: tuple | None  # ("char", "•") / ("auto", scheme, start) / None
+    bullet: tuple | None  # ("char", "•", a letter of a symbol font) / ("auto", scheme, start) / None
+
+
+_SYMBOL_FONT = re.compile(r"(?:wingdings|webdings)", re.I)  # letters and marks stand for drawn signs in these
+_NUMBER_UNSET = "‹#›"  # what a slide-number field holds until PowerPoint has filled it in
 
 
 def _bullet(props) -> tuple | None:
@@ -455,13 +461,16 @@ def _bullet(props) -> tuple | None:
             return ("auto", auto.get("type", "arabicPeriod"), int(start) if start.isdigit() else 1)
         char = prop.find(A + "buChar")
         if char is not None:
-            return ("char", char.get("char", "•"))
+            sign = char.get("char", "•")
+            font = next((el for prop in props for el in prop if el.tag in (A + "buFont", A + "buFontTx")), None)
+            symbol = len(sign) == 1 and "!" <= sign <= "\xff" and font is not None and _SYMBOL_FONT.match(font.get("typeface") or "") is not None
+            return ("char", sign, symbol)
         if prop.find(A + "buBlip") is not None:
-            return ("char", "•")
+            return ("char", "•", False)
     return None
 
 
-def _paragraphs(body, inherited_styles=()):
+def _paragraphs(body, inherited_styles=(), slide_number: int | None = None):
     local_style = body.find(A + "lstStyle")
     styles = (local_style, *inherited_styles) if local_style is not None else inherited_styles
     for p in body.findall(A + "p"):
@@ -477,6 +486,8 @@ def _paragraphs(body, inherited_styles=()):
         for child in p:
             if child.tag in (A + "r", A + "fld"):
                 value = child.findtext(A + "t") or ""
+                if value == _NUMBER_UNSET and slide_number is not None and child.tag == A + "fld" and child.get("type") == "slidenum":
+                    value = str(slide_number)  # as every slide shows it
                 run_rtl = child.find(A + "rPr/" + A + "rtl")
                 run_rtl = default_rtl if run_rtl is None else run_rtl
                 if run_rtl is not None and value:
@@ -510,7 +521,7 @@ class _SlideReader:
     def text_blocks(self, body, role: str, *, heading: bool = False, flags=(), styles=()) -> list[Block]:
         out = []
         counters: dict[int, int] = {}
-        for para in _paragraphs(body, styles):
+        for para in _paragraphs(body, styles, self.deck.first_number + self.number - 1):
             text = para.body.text
             label = None
             extra = list(flags)
@@ -530,7 +541,8 @@ class _SlideReader:
                 if para.bullet and para.bullet[0] == "char":
                     label = para.bullet[1]
                     if self.deck.repairs_on:
-                        label, changes = repairs.symbol_font_bullet(label)
+                        # A sign of a symbol font has a private-use code too, 0xF000 above its letter.
+                        label, changes = repairs.symbol_font_bullet(chr(0xF000 + ord(label)) if para.bullet[2] else label)
                         if changes:
                             block_repairs += repairs.record(repairs.SYMBOL_FONT_BULLET, changes)
                             extra.append("bullet_symbol_mapped")

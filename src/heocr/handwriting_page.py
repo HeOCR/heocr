@@ -47,6 +47,7 @@ import copy
 import hashlib
 import math
 import re
+import statistics
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -411,11 +412,14 @@ class HeocrSegmenter:
     name = "heocr"
 
     def __init__(self, model, sha256: str):
-        import onnxruntime as ort
+        from heocr._onnx import runtime
+
+        ort = runtime()
 
         _check_pin(model, sha256)
         self.sha256 = sha256
         options = ort.SessionOptions()
+        options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
         self.session = ort.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"])
@@ -908,6 +912,15 @@ class HandwritingPageReader:
 
 TURN_LONG_SHARE = .25  # a long line spans at least a quarter of the page's width, and four times its height
 TURN_MIN_LONG = 5  # a page with this many long lines as it stands is taken as upright
+TURN_LOOK_SHARE = .15  # a look at the page on its side, made small, counts the lines over this share of its width ...
+TURN_LOOK_LINES = 4  # ... and fewer than this many settle that the page stands: a turn needs ``TURN_MIN_LONG`` longer ones
+TURN_SMALL = .0125  # of the page's long edge: the small look can miss lines whose letters are smaller than this, and ...
+TURN_FILL = .5  # ... there the marks, end to end, must be too short to fill this share of ``TURN_MIN_LONG`` long lines
+TURN_PLENTY = 2.0  # times the ink of those lines: a page with so much writing is no short list, whatever the look finds
+TURN_JOINED, TURN_LOOSE = .12, 15  # a mark over this share of the long edge is ruling, joined to the writing it crosses: then
+# at least so many loose marks have to be left to tell the writing's size by
+TURN_ASIDE = .1  # words standing on end, this much of the length of those lying level, say that the page may lie on its side: ...
+TURN_FEWER = 1.2  # ... it does when a small look finds this many times as many lines on it turned as on it as it stands
 TURN_PROBE_LINES = 5  # the longest lines read to tell a quarter turn from three quarters
 
 
@@ -939,12 +952,18 @@ def _long_lines(lines: Sequence[TextLine], size) -> int:
 
 
 def _probe_confidence(reader: "HandwritingPageReader", image, lines) -> float:
-    """Mean line-reader confidence on the longest lines of one turn of the page, read side by side where the reader allows."""
+    """Mean line-reader confidence on the longest lines of one turn of the page."""
+    longest = sorted((line for line in lines if len(line.boundary) >= 3),
+                     key=lambda line: line.bbox[0] - line.bbox[2])[:TURN_PROBE_LINES]
+    crops = [crop for crop in (crop_line(image, line.boundary) for line in longest) if crop is not None]
+    return _mean_confidence(reader, crops)
+
+
+def _mean_confidence(reader: "HandwritingPageReader", crops) -> float:
+    """The line reader's mean confidence on some pieces of the page, read side by side where the reader allows."""
     read = reader.reader.read
     if getattr(reader.segmenter, "name", None) == "kraken-own" and hasattr(type(reader.reader), "read_manuscript"):
         read = reader.reader.read_manuscript
-    longest = sorted((line for line in lines if len(line.boundary) >= 3),
-                     key=lambda line: line.bbox[0] - line.bbox[2])[:TURN_PROBE_LINES]
 
     def score(crop) -> float | None:
         try:
@@ -952,7 +971,6 @@ def _probe_confidence(reader: "HandwritingPageReader", image, lines) -> float:
         except Exception:
             return None
 
-    crops = [crop for crop in (crop_line(image, line.boundary) for line in longest) if crop is not None]
     ahead = min(lines_at_once(reader.reader), len(crops))
     if ahead > 1:
         with ThreadPoolExecutor(ahead, "heocr-line") as pool:
@@ -970,38 +988,123 @@ def _turn_unchecked(doc: Document) -> None:
         doc.flags.append("hw_page_turn_unchecked")
 
 
-def _words_run_across(doc: Document, gray) -> bool:
-    """Whether the photo detector's pieces clearly run across the page (``heocr.ocr.pieces.clearly_level``). It costs under a
-    second and also tells for a few lines of writing, which show ``orientation.lines_run_across`` too little ink. False when
-    the detector cannot run."""
+def _words_lie(doc: Document, gray) -> tuple[bool, list]:
+    """What the photo detector's pieces say of the page: whether they clearly run across it (``heocr.ocr.pieces.clearly_level``),
+    and those that stand on end, the longest first, where there are enough that the page may lie on its side. It costs a few
+    seconds at most and also tells for a few lines of writing, which show ``orientation.lines_run_across`` too little ink.
+    Neither when the detector cannot run."""
     from heocr.ocr import pieces
 
     detector = pieces.detector_for(doc, flag=False)
     if detector is None:
+        return False, []
+    try:
+        found = detector.find(gray.convert("RGB"))
+        level, standing = pieces._lengths(found)
+        on_end = sorted((piece for piece in found if piece.height > 1.5 * piece.width), key=lambda piece: -piece.height)
+        return pieces.clearly_level(found, gray.width), on_end if standing > TURN_ASIDE * level else []
+    except Exception:  # the full check then decides
+        return False, []
+
+
+def _words_turn(reader: "HandwritingPageReader", gray, on_end) -> int:
+    """The quarter turn of a page some of whose words stand on end, or 0 when that is not clear. Small looks count its lines as
+    it stands and turned (``lines_across``): a list in narrow columns on its side shows more of them turned. An upright
+    column of single figures does not, though its figures stand on end too. The line reader's mean confidence on the longest of those words, turned
+    each way, decides between the two turns. It costs a fifth of the full check."""
+    from heocr.ocr.orientation import turned
+
+    look = getattr(reader.segmenter, "lines_across", None)
+    if look is None:
+        return 0
+    try:
+        aside = look(turned(gray, 90), 0)
+        if aside is None or aside < TURN_MIN_LONG or aside < TURN_FEWER * look(gray, 0):
+            return 0
+        words = []
+        for piece in on_end[:TURN_PROBE_LINES]:
+            x0, y0, x1, y1 = piece.bbox()
+            edge = .15 * piece.width
+            words.append(gray.crop((max(0, int(x0 - edge)), max(0, int(y0 - edge)),
+                                    min(gray.width, int(x1 + edge)), min(gray.height, int(y1 + edge)))))
+        sure = {degrees: _mean_confidence(reader, [turned(word, degrees) for word in words]) for degrees in (90, 270)}
+    except Exception:  # the full check then decides
+        return 0
+    return 0 if sure[90] == sure[270] else max(sure, key=sure.get)
+
+
+def _marks(gray) -> list[float]:
+    """The longer side of each mark of ink (a letter, or some joined ones), as a share of the page's long edge."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    from heocr.handwriting_geometry import _find_boxes, _label8
+
+    scale = min(1, 1600 / max(gray.size))
+    view = gray.convert("L").resize(tuple(max(1, round(side * scale)) for side in gray.size), Image.Resampling.BOX)
+    ink = np.asarray(view.filter(ImageFilter.MaxFilter(9)), dtype=np.int16) - np.asarray(view) >= 40
+    labels, count = _label8(ink)
+    if not count:
+        return []
+    sizes = np.bincount(labels.ravel(), minlength=count + 1)[1:]
+    return [float(max(y1 - y0, x1 - x0)) / max(view.size)
+            for (y0, y1, x0, x1), size in zip(_find_boxes(labels, count), sizes) if size >= 8]
+
+
+def _stands(segmenter, gray) -> bool:
+    """Whether a cheap look settles that the full check would not turn the page: a short list in a narrow column says too
+    little to the other looks. The segmenter looks at the page turned on its side and made small (``lines_across``, where it
+    has one), and finds too few lines there; the two quarter turns segment alike, so one is looked at. Small writing is lost
+    to that look: it is settled only when all its ink would not fill the long lines a turn needs. A page with far more ink
+    than those lines is left to the full check."""
+    from heocr.ocr.orientation import turned
+
+    look = getattr(segmenter, "lines_across", None)
+    if look is None:
         return False
     try:
-        return pieces.clearly_level(detector.find(gray.convert("RGB")), gray.width)
+        marks = _marks(gray)
+        loose = [mark for mark in marks if mark <= TURN_JOINED]
+        joined = len(loose) < len(marks)
+        if not loose or joined and len(loose) < TURN_LOOSE:
+            return False
+        filled = sum(loose) / (TURN_MIN_LONG * TURN_LONG_SHARE * gray.height / max(gray.size))
+        if statistics.median(loose) < TURN_SMALL:
+            return not joined and filled < TURN_FILL
+        if filled >= TURN_PLENTY:
+            return False
+        found = look(turned(gray, 90), TURN_LOOK_SHARE)
     except Exception:  # the full check then decides
         return False
+    return found is not None and found < TURN_LOOK_LINES
 
 
 def segmenter_turn(doc: Document, reader: "HandwritingPageReader", gray) -> int:
     """The counter-clockwise quarter turn (0, 90 or 270) a page is read in when print has not chosen one: print
     abstained, or did not read the page (force mode). A page whose ink runs across it (``orientation.lines_run_across``),
-    or else whose words do (``_words_run_across``), stays as it is and is not segmented: segmenting it can cost more than
-    all the rest of its reading. So does a page whose segmentation as it stands finds ``TURN_MIN_LONG`` long lines.
+    or else whose words do (``_words_lie``), stays as it is and is not segmented: segmenting it can cost more than
+    all the rest of its reading. So does a page on which a small look finds too few lines when it lies on its side
+    (``_stands``), and one whose segmentation as it stands finds ``TURN_MIN_LONG`` long lines.
     Otherwise a quarter or three-quarter turn is taken only when its segmentation finds at least that many long lines and
     more than twice as many as the page as it stands; the two turns segment alike, so the line reader's mean confidence on
-    their longest lines decides between them. Half turns are left to print."""
+    their longest lines decides between them. Half turns are left to print. The lines of a list in narrow columns are never
+    long: where words stand on end, two small looks and those words tell first (``_words_turn``)."""
     from heocr.ocr.orientation import lines_run_across, turned
 
-    if lines_run_across(gray) or _words_run_across(doc, gray):
+    doc._hw_turned_by_words = False
+    if lines_run_across(gray):
+        return 0
+    across, on_end = _words_lie(doc, gray)
+    if across:
         return 0
     reader._load(doc)
     if reader.segmenter is None:
         _turn_unchecked(doc)
         return 0
-    if time_up(doc):
+    if on_end and not time_up(doc) and (degrees := _words_turn(reader, gray, on_end)):
+        doc._hw_turned_by_words = True
+        return degrees
+    if time_up(doc) or _stands(reader.segmenter, gray):
         return 0
     try:
         here = reader.segmenter.segment(gray)
@@ -1159,6 +1262,7 @@ def _append(doc: Document, page: Page, gray, scale: float, reader: HandwritingPa
 
 # --- page-level routing (mode="auto") -----------------------------------------------------------------------------------
 
+PRINT_SURE = "ocr_photo_print_confidence"  # signal: how sure the print reading of a photo is that HeOCR's line reader read
 PRINT_WEAK_CONFIDENCE = 50.0  # a print reading whose Tesseract words average under this confidence (0-100) is weak
 
 
@@ -1179,7 +1283,7 @@ def _contains_code(gray) -> bool:
     return has_finder_pattern(gray)
 
 
-def _guarded_print(blocks, *, ruled: bool) -> bool:
+def _guarded_print(page: Page, blocks, *, ruled: bool) -> bool:
     """Protect tables, unscored text and substantial print even if ink coverage is poor.
 
     Ruled response sheets can have a column of confidently read prompts.
@@ -1193,6 +1297,8 @@ def _guarded_print(blocks, *, ruled: bool) -> bool:
         if not n:
             continue
         confidence = (block.ocr or {}).get("mean_confidence")
+        if confidence is None and PRINT_SURE in page.signals:
+            confidence = (block.ocr or {}).get("layout_confidence")
         if confidence is None or not 0 <= confidence <= 100:
             return True
         total += n
@@ -1263,11 +1369,12 @@ def gate(doc: Document, image, signals: dict) -> bool:
 def print_weak(page: Page, blocks) -> tuple[bool, float | None]:
     """The second test, after the print reading: it holds no text, leaves much of the page's ink outside every line
     it read (``ocr_short_for_ink``), or its Tesseract words average under ``PRINT_WEAK_CONFIDENCE``. Blocks read by
-    the print line reader carry no Tesseract confidence and count only through the first two."""
+    the print line reader carry no Tesseract confidence and count only through the first two, but on a photo the page
+    says what it was (``PRINT_SURE``)."""
     texts = [block for block in blocks if block.text and block.text.strip()]
     scored = [(len(block.text), (block.ocr or {}).get("mean_confidence")) for block in texts]
     scored = [(n, c) for n, c in scored if c is not None]
-    confidence = sum(n * c for n, c in scored) / sum(n for n, _ in scored) if scored else None
+    confidence = sum(n * c for n, c in scored) / sum(n for n, _ in scored) if scored else page.signals.get(PRINT_SURE)
     weak = (not texts or "ocr_short_for_ink" in page.flags
             or (confidence is not None and confidence < PRINT_WEAK_CONFIDENCE))
     return weak, None if confidence is None else round(confidence, 1)
@@ -1362,7 +1469,7 @@ def print_settles(page: Page, blocks, reader: "HandwritingPageReader") -> bool:
 
         turned = "ocr_page_turned" in page.flags  # then it is judged in a turned view (``reader._hw_page_turn``)
         return print_stands(page, blocks, print_confidence(blocks, confidence, turned), turned)
-    return not weak or mode == "guarded" and _guarded_print(blocks, ruled=reader.config.segmenter == "ruled")
+    return not weak or mode == "guarded" and _guarded_print(page, blocks, ruled=reader.config.segmenter == "ruled")
 
 
 def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], before: tuple[dict, list],
@@ -1385,7 +1492,7 @@ def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], 
     guarded = reader.config.mode == "guarded"
     ruled = reader.config.segmenter == "ruled"
     if guarded and (not weak or "ocr_page_turned" in printed.flags and not turned
-                    or _guarded_print(doc.blocks[first_block:], ruled=ruled)):
+                    or _guarded_print(printed, doc.blocks[first_block:], ruled=ruled)):
         printed.signals["hw_page_auto"]["veto"] = "print"
         return
     competing = reader.config.mode == "competing"

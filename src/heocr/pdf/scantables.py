@@ -46,9 +46,11 @@ REPLACES = 0.5  # an unruled table found by the word rows, this share of it insi
 
 @lru_cache(maxsize=2)
 def _session(path: str):
-    import onnxruntime as ort
+    from heocr._onnx import runtime
 
+    ort = runtime()
     options = ort.SessionOptions()
+    options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
     options.intra_op_num_threads = 1
     options.inter_op_num_threads = 1
     return ort.InferenceSession(path, options, providers=["CPUExecutionProvider"])

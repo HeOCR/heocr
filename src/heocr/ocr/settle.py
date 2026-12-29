@@ -12,6 +12,7 @@ from collections import Counter
 from difflib import SequenceMatcher
 
 from heocr.ocr.plusminus import checked_reading
+from heocr.ocr.strokes import beside, opening_dash
 
 _HEBREW = re.compile("[א-ת]")
 _LATIN = re.compile("[A-Za-z]")
@@ -19,6 +20,7 @@ _HEBREW_WORD = re.compile("[א-ת\"'-]+")
 _SAME = str.maketrans({"״": '"', "׳": "'", "”": '"', "“": '"', "„": '"', "’": "'", "‘": "'", "־": "-", "–": "-", "—": "-",
                        "‎": None, "‏": None})
 _EDGE = ".,;:!?"
+_MAQAF_PLACE = re.compile(r"[א-ת]-(?:[א-ת]{2}|\d)")
 _AROUND = "()[]\"'-" + _EDGE
 _ROUND = re.compile(r"(?<![\w.,:/\-])[0oO](?=[א-ת\"'״׳]*[א-ת])|(?<=[א-ת])[0oO](?![\w.,:/\-]*[\w%])|(?<=[א-ת][\"'״׳])[0oO](?![\w.,:/\-]*[\w])|(?<=[א-ת])[oO](?=[א-ת])")
 _BARS = "ןו1lI|!"
@@ -342,6 +344,61 @@ def quotes_as_seen(text: str, words) -> str:
         return text.translate(_HEBREW_MARKS)
     if hebrew and not typed:  # only inside a word: a typed quote at a word's edge is a quotation mark
         return _IN_WORD_QUOTE.sub(lambda m: "״" if m[0] == '"' else "׳", text)
+    return text
+
+
+def maqaf_as_seen(text: str, words, high) -> str:
+    """The line with a maqaf where Tesseract saw one, the model a hyphen, and the picture a stroke at the top of the letters
+    (``high``, see ``strokes.high_hyphens``). In many typefaces the model takes a maqaf for a hyphen, and on pointed print
+    Tesseract takes hyphens for maqafs. Not before a word's last letter, where gershayim stand and a maqaf hardly
+    ever does, and only where a sign beside it is the same in both readings."""
+    if not high or "-" not in text or not any("־" in word for word, _ in words):
+        return text
+    theirs = "".join(c for c in " ".join(word for word, _ in words) if unicodedata.category(c) != "Mn")
+    places = [k for k, c in enumerate(text) if unicodedata.category(c) != "Mn"]
+    ours, out = "".join(text[k] for k in places), list(text)
+    for a, b, size in SequenceMatcher(None, theirs.replace("־", "-"), ours, autojunk=False).get_matching_blocks():
+        for k in range(b, b + size if size > 1 else b):
+            if theirs[a + k - b] == "־" and k and _MAQAF_PLACE.match(ours, k - 1) and beside(ours, k) in high:
+                out[places[k]] = "־"
+    return "".join(out)
+
+
+_PRINT_WORD = r"""[א-ת](?:[א-ת\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7]|["'״׳](?=[א-ת]))*+(?!\w)"""
+_DIALOGUE = re.compile(rf"^([-–—]\s*)({_PRINT_WORD})")
+_OPENING = re.compile(rf'^\s*(?:["״“”„]\s*)?({_PRINT_WORD})')
+_PAUSE = re.compile(rf"(?<!\S)({_PRINT_WORD})(?:\s*([!?]))?(…|\.{{0,3}})(?=\s+({_PRINT_WORD})|\s*$)")
+
+
+def _bare(word: str) -> str:
+    return "".join(c for c in word if unicodedata.category(c) != "Mn")
+
+
+def _pauses(text: str):
+    """Index the gaps by the words on either side, keeping only unambiguous places."""
+    found = {}
+    for match in _PAUSE.finditer(text):
+        word, sign, dots, after = match.groups()
+        key = _bare(word), sign, _bare(after or "")
+        if len(key[0]) >= 2 and (after or dots):  # at line end the reader must still see a stop
+            found[key] = match if key not in found else None
+    return found
+
+
+def scan_punctuation(text: str, first: str, image, box) -> str:
+    """Keep the first reading's dialogue dash and ellipses where the line reader lost them."""
+    if (dash := _DIALOGUE.match(first)) and (start := _OPENING.match(text)):
+        if _bare(dash[2]) == _bare(start[1]) and opening_dash(image, box):
+            text = dash[1] + text[start.start(1):]
+    if "…" in first or "..." in first:
+        seen = _pauses(first)
+        changes = []
+        for key, here in _pauses(text).items():
+            there = seen.get(key)
+            if here and there and there[3] in ("…", "...") and here[3] in ("", ".", ".."):
+                changes.append((*here.span(3), there[3]))
+        for start, end, dots in reversed(changes):
+            text = text[:start] + dots + text[end:]
     return text
 
 

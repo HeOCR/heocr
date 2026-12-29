@@ -410,7 +410,9 @@ class HandwritingLineReader:
                  logical: Callable[[str], str] | None = None,
                  model_sha256: str | None = None, alphabet_sha256: str | None = None,
                  priors_sha256: str | None = None):
-        import onnxruntime as ort
+        from heocr._onnx import runtime
+
+        ort = runtime()
 
         if logical is None:
             from heocr.ocr.bidi import logical_left_to_right, logical_with_order
@@ -427,6 +429,7 @@ class HandwritingLineReader:
         self.char_lm, self.word_prior = load_priors(priors_path, lookup, priors_sha256)
 
         options = ort.SessionOptions()
+        options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
         self.session = ort.InferenceSession(str(model_path), sess_options=options,

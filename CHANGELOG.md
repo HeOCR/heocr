@@ -6,6 +6,172 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+## 0.4.29
+
+- **Dense scanned number tables keep more of their column names.** Where the names are printed in boxes, the boxes now help decide which words form one name and which columns it covers. More names printed on several lines come out in one cell, though some are still split; in tables with names in two languages, each language mostly keeps its own row. A header without such boxes is still put together from the gaps between its words, and so is one where the boxes would put the names of two columns into one cell.
+
+- **Lists of numbers in Hebrew scans: numbers that ran together are taken apart in more places.** In a list such as "11, 12", a missed space gave "12,11", and only a second reading that had the space could mend it. Where the joined numbers fall and can't be one amount, they are now taken apart without it. Amounts such as "12,345", lists printed without spaces and lists beside Latin words stay, and so does a line of numbers alone whose direction isn't clear. Some joined numbers remain. The change is logged as `ocr_falling_list_numbers`, and `--no-repairs` turns it off.
+
+- **Sideways lists in narrow columns.** Some lists printed sideways in a narrow column of a scan are now turned upright and read.
+
+- **Pauses on Hebrew scans.** On scans of Hebrew prose, an ellipsis that the line reader had shortened is kept more often.
+
+- **JSON output no longer stops with an error on some scanned number tables.** In 0.4.25 to 0.4.28, when the column names overlapped the table below them, the JSON of the whole document failed, though its text had been read. The names and figures keep their cells.
+
+- **Paragraphs above and below scanned number tables.** When the fitted columns cut through words on several lines of a separate paragraph, the reader can now return that paragraph and its heading as text. Prose beside a table can still end up in cells.
+
+- **Stops after percentage ranges.** On Hebrew scans, a closing stop read before a percentage range on its own line can move back to the end. The endpoints keep their order.
+
+- **Colons before bullets.** Hebrew scans can retain a colon that the line reader mistook for a full stop when the printed dots and the word reading agree.
+
+- **No usage events to Microsoft.** On a Mac or on Linux, with ONNX Runtime 1.29.0 or newer, HeOCR installed with `pip` could send technical usage events to Microsoft. We saw this on a Mac. On Linux we only found the same address in the library. No document content was found in those events. HeOCR now turns off this reporting before it loads ONNX Runtime. The desktop and phone apps use builds without that address.
+
+- **`heocr --help` is in groups.** The common options come first. No option changed.
+
+## 0.4.28
+
+- **Dense scanned number tables keep more of their column names.** Where the names are printed in boxes and the header came out with two or more rows missing, the boxes now help decide which words form one name and which columns it covers. More names printed on several lines come out in one cell, though some are still split; in tables with names in two languages, each language keeps its own row. Other headers are left as they were, and so is one where the names of two columns would share a cell.
+
+- **Letters at the edge of a scanned table cell are read whole.** heocr reads each cell a little inside its lines, which cut the tail of a "ן" or "ך" low in its cell, or the edge of a digit at its side: "באופן" was read as "באופו". The crop now follows such a stroke to its end and stops before the line.
+
+- **The opt-in scanned-table tests say which Hebrew model they need.** Four tests against a real Tesseract expect `tessdata_best`'s `heb`. With another `heb`, such as the `tessdata_fast` one that conda-forge ships, they now skip and name the model they found, instead of failing. The guide says so too.
+
+- **Short handwritten lists are read faster.** A list of short words in one narrow column gave the quick looks too little to tell that the page stands upright, so the page was segmented three times to find its turn and then left as it was. Now a small look at the page on its side comes first, and settles a page that holds too little writing for a turn. Pages of small writing or with much of it still get the full check. The word detector also no longer looks twice at the same scan.
+
+- **A photographed or scanned page with many small pieces of text is put in order much faster.** The search for the space between columns looked at every piece again at every possible place. It now goes from one place to the next and looks only at what changes. The output is the same.
+
+- **A scanned page that reads badly is read once less.** Before HeOCR tries such a page on its side and on its head, it no longer reads the upright page a second time. The output is the same.
+
+- **No more onnxruntime warnings on the screen.** Reading a scan could print two lines such as `Removing initializer 'caxes'. It is not used by any node…`. They were about the model file, not the document, and nothing was wrong. onnxruntime's errors are still shown.
+
+- **The text views keep paragraphs apart on some scans where every paragraph opens with an indent.** Where every paragraph of a column opens with the same indent and ends a sentence, the text, Markdown and Word views now start a paragraph at each indent and keep its lines together. Few pages change. The lines keep their own line breaks where it is not clear that they are running text, so verse is not joined.
+
+- **Scans: the plus, minus or ± before a figure on a line of its own is told by its ink.** "+17°C" beside a label could come out as "1790" and "± 0.4" as "0.4 ב", because the line reader knows few signs and refused the whole line. heocr now finds the sign by its shape and has the reader read the figure without it. Where Tesseract read another number or sign, the block has `number_readers_differ` and both readings. A plus or minus before a bare whole number is left as it was read, since "18+" and "+18" look the same in a Hebrew line.
+
+- **Python 3.11 no longer finds a straight page slightly tilted.** When two angles looked equally good, rounding could choose the wrong one, and the page was turned by a degree before it was read.
+
+- **A hidden OCR layer with damaged words is checked against heocr's own reading.** Some scans carry an OCR layer that has
+  signs inside words ("עול%מות" for "עולמות"). When two or more Hebrew words on a page are damaged this way, heocr reads the
+  page by OCR too. It takes that reading (`ocr_layer_damaged`) if at most half as many words are damaged and enough letters
+  are read surely. Where the layer is mostly right, its numbers of two or more digits must be in the new reading as well;
+  elsewhere numbers are not compared, and a number that the layer had right can be misread. Otherwise the layer stays, and
+  the page is listed in `unread` as `ocr_layer_damaged`, also when OCR is off or missing. Such a page takes longer to read.
+
+- **List items and unfinished sentences of PDFs are broken into lines less often in the text views.** The text, Markdown and Word views joined the lines of a paragraph only when they held a full stop, so an item of two lines ("• ניקוי המרזבים / בחלק הצפוני") was often broken in two. In a PDF's text layer the views now also join the lines of a list item, lines that stop at a comma or at a word such as "של", and a line with several numbers under an unfinished line. Not every such line is joined, and now and then two separate items are joined into one, mostly where the second has no marker. OCR text is joined as before, and the record doesn't change.
+
+- **In PDFs, a line is no longer joined to a list item that ended with a full stop or a colon,** unless the text itself reads on. This holds for the text, Markdown and Word views.
+
+- **A line of a scan is no longer given twice.** The step that adds lines the first reading skipped (since 0.4.25) could add a line that had been read, when its two boxes stood at slightly different heights. Of the two readings of such a line, the one Tesseract is clearly surer of stays, or the one with words that the other lacks.
+
+- **A test of dropped figures no longer depends on the Hebrew model.** With `tessdata_best`'s `heb`, Tesseract reads none of the four figures surely and reports all of them, so the test failed as if HeOCR were wrong. It still checks with every model that no figure is lost in silence.
+
+- **Scans: an upright page with a ruled table is no longer read on its side.** The lines of the table could hide its words from the check of which way up the page lies; heocr then turned the page and returned the table as a few rows of nonsense. Before heocr turns such a page, it now looks again without the table's lines.
+
+- **Numbers in some scanned PDFs with a hidden text layer came out backwards; they are now in the right order.** Many programs that make a scan searchable, Tesseract and the Internet Archive's among them, draw the words of a Hebrew line mirrored in the hidden layer, so a number's digits lie from right to left: "כ-1375" came out as "כ-5731". Only the order is put right. A digit that the program misread stays wrong.
+
+- **Two numbered lists side by side on a scan are no longer mixed in one number table.** When heocr reads such a page as one number table, it now tells the two columns of item numbers (1, 2, 3 …) and gives each list as a table of its own, the first list first. The page has the flag `ocr_two_lists`.
+
+- **PDF pages whose text is drawn as shapes are read by OCR, also when a whole line is one shape.** Some programs save letters as
+  drawings without text behind them. heocr noticed this only when a page had at least 100 separate drawing objects; a page with
+  fewer came back empty, listed in `unread` as `pdf_page_no_text`, also with `--force-ocr`. It now counts the shapes inside the
+  objects too. A page with less than 100 shapes, such as a short title, still comes back empty and is listed.
+
+- **PowerPoint: two signs are given as the slide shows them.** A bullet that the file stores as a letter of the Wingdings or Webdings font
+  ("§" for a small square) is given as "•", as Word's are. A slide number that the file still holds as "‹#›" is given as the slide's number.
+
+- **Lines are lost less often on scans that carry a poor hidden text layer.** heocr looks for whole lines that the page layout passed over, but did so only on scans without a text layer. On a scan whose layer is broken or foreign, or with `--force-ocr`, such a line was missing from the text and nothing said so. It is now looked for on every scan. As a last check, heocr also looks for rows of letters that nothing read covers: lines, line ends, titles and mastheads. Text that is found but can't be read surely is listed in `unread` with its box (`ocr_line_unread`), and the page's status is `partial`. A row of dots to write on, as forms have, is not reported.
+
+- **Number tables below each other on a scan stay separate.** When a scanned page held two or three number tables with the same columns, each under its own title, they came out as one long table with the titles and headings in the middle. Each is now a table of its own. Lines of a title can still stand inside the table below them.
+
+- **A scanned number table is no longer given up over one heading line.** On a sheet of very small print, heocr could lay out the whole table and then drop it because a heading line with words of two heights fell just outside its first row, and the page came back as a few cells with many rows run together. The heading line now joins the row its words belong to. A sheet is also kept when figures read again upset the first layout but the fitted table still holds them. Where the fitted table takes the place of a simpler one, the page's words and signs stay as they were read, and only their places change.
+
+- **Scans: rows that the page layout ran together into one line.** On a page that leans a little, Tesseract can take the end of a short row and the next row for one line. Where heocr finds such a place, it reads each row by itself (flag `ocr_merged_rows_separated`) and leaves the rest of the line as it was. If that fails, the place can be listed in `unread` with its box (`ocr_line_unread`), and the page's status is then `partial`. A place where only one row stands can be listed too.
+
+- **Codes beside the row names of a scanned number table are a column of their own.** Where a table prints "Code | Industry" next to its figures, heocr put both in one column: "20-21 Manufacture of chemicals". It now looks for the empty strip between the codes and the names and splits the column there, at either edge of the table and also for two columns of codes, such as a letter and a number. Plain row numbers (1, 2, 3 ...) get a column only where they have a heading of their own. Titles, notes, years and names that begin with a number are left alone.
+
+- **Scans: a number is no longer given twice when its halves were read as two lines.** Where the reading cut a printed number such as 47,316 into two pieces side by side, the second reading of the page's numbers put the whole number in place of each piece. The number now comes back once.
+
+- **Scans: a printed maqaf is kept more often where the line reader had written a hyphen.** In some typefaces the line reader wrote a hyphen for it ("אחר-כך", "ב-23"), though Tesseract had seen the maqaf. Now Tesseract's maqaf is kept where the stroke stands at the top of the letters in the picture. A printed hyphen stands lower, at the middle of the letters.
+
+- **Low rows of ruled scanned tables: the picture a figure is read from now goes on to the end of the figure.** heocr reads each cell from its own crop, which starts a little inside the printed lines. In a low row that could cut off the top, the bottom or the end of a figure. The crop now follows the figure to its end there too, and stops at the cell's own lines. Tables with rows of normal height come out as before, apart from a few cells.
+
+- **Scans: more places where two printed rows ran together are now listed as unread.** Where the two could not be read apart, a place was left out of `unread` as soon as either row stood in another line, even if the text lacked the other one. Now heocr looks for each of the two by itself, and the box (`ocr_line_unread`) covers what it did not find. A lost row can still go unlisted, and a place where nothing is missing can be listed. Letters whose thin strokes the scan has lost are no longer taken for two rows, nor is a ruled line for a row.
+
+
+- **Numbers in scanned tables lose fewer decimal points.** Where the table reader was not sure enough of a cell, Tesseract's reading stayed, and that often has no point: 79 for 7.9. If the two readings have the same digits and differ only in the point, the cell now gets the point.
+
+- **A row's code no longer appears a second time in its name in some scanned number tables.** Where a small mark stood beyond the column of codes, it was taken for a part of the name. The name was then read together with the code: "16" and "16 Carts". Such a mark is now left out. An asterisk or a bracket stays.
+
+- **Text views: lines with vowel points are joined into paragraphs by the same rules as lines without them.** The points were counted as letters, and words were compared with their points on. So the last line of a paragraph could stand apart, and a word broken at the end of a line could keep its hyphen, or get a space after it. The record is unchanged.
+
+## 0.4.27
+
+- **Changed behaviour: the command exits with 1 when OCR could not start and nothing was read.** Until now a scan gave an empty file and exit code 0. A document that has some text, a blank page and `--no-ocr` still exit with 0.
+
+- **A PDF page with many short words and wide spaces is read several times faster.** The search for text columns cut and measured the same words again and again: some long lists and statistics tables took about 20 seconds a page. The output is the same.
+
+- **Fewer turned brackets in PDF text.** Some PDFs name the brackets of one font as they are shown and those of another as they are read, so whichever way the document was read some stayed turned: `סך הכל )באלפי טון(`. Such a pair is now told by the space around it and turned back, in paragraphs and table cells. A bracket of a paragraph whose drawn shape was checked stays as the page shows it. A clause whose label was turned (`)א(`) can now become a list item, and a note whose number was turned can move to its place. `repairs` lists it as `turned_bracket_pair`.
+
+- **The line at the foot of a scanned page is read last.** On a page of two columns, the publication's title and date stand under one column and the page number under the other. The title was often read as the end of the first column, before the second. The row now follows everything above it when it holds a page number at one side and stands clear of the text. Such pages carry `ocr_page_foot_last`; `--no-ocr-official-order` (Python `ocr_official_order=False`) turns it off.
+
+- **Two links in the handwriting reader's NOTICE are repaired.** The Pinkas Dataset link opens again, and the notice
+  says that the rendered training lines are not public instead of linking to a private dataset.
+
+- **Scans: the numbers of a list are joined less often.** On scanned pages of modern print, heocr sometimes missed the space after a comma in a list of numbers and read two of them as one, in the wrong order ("12,11" for "11, 12"). The model that reads table cells now checks such lines too, and the numbers are written apart where it sees them apart.
+
+- **A code such as `A 11–14` in a Hebrew table is read in its order.** The page shows it from the right, as `14–11 A`, and a cell that holds only the code has no Hebrew to say so: the PDF's text came out as it is seen. The numbers tell now: the higher one stands left of the lower one. One number with a letter (`71 P`) is left as shown.
+
+- **Scans: short lists inside a column of text are tables.** Where heocr finds that a table was really two columns of text, it now looks in each column for short lists, such as a kind and a number on each line, and gives them as tables with their rows. Numbered and lettered lines stay text. No word changes, and the rest of the page and its order stay as they were. The page gets the flag `ocr_lists_in_columns`. Checked on pages of the official gazette only.
+
+- **A hidden OCR layer whose Hebrew runs backwards is no longer taken as the page's text.** Some scans carry a poor OCR
+  layer with every word reversed ("םולש" for "שלום"), and without OCR heocr returned it as it stood. heocr now compares
+  how many words start with a final letter (ך ם ן ף ץ) with how many end with one. A backwards layer is ignored and
+  flagged `reversed_after_line_building`: the page is read by OCR, or listed in `unread` when OCR is off or missing.
+
+- **When Tesseract is missing, heocr says so.** On an image of a single line it said that HeOCR's own model was not installed, although it was. The warning now names Tesseract and how to install it on your system, and the record has the flag `tesseract_unavailable` instead of `routed_model_unavailable`. The warning is printed with `-q` too.
+
+## 0.4.26
+
+- **Narrow columns of running text beside each other are read one at a time.** On a page such as "key figures", with three or four short texts side by side, each line was read across all of them. Now each column is read to its end, with the figure or heading above it. A column is taken as running text only when its lines start at one edge and break because the next word had no room, so names beside roles, notes in a margin and rows of figures are read across as before. Measured mostly on State Comptroller reports; we do not claim a gain on other documents. Such pages carry `reading_order_column_major_unverified` instead of `reading_order_unresolved_columns`.
+
+- **Scanned tables whose rows came out piled into one row are read again.** On some scans the ordinary table step put many printed rows into a single row, with a whole column of figures in one cell. heocr now notices this and reads the page again as one number table. The new reading is kept only if it has more rows and nearly all the text; the page then has the flag `ocr_sheet_for_stacked_rows`.
+
+- **A scanned number table on a page all in Hebrew starts at the right, also when its rows have no names there.** Tables whose first column is a number, such as a list of parcels, could still be written left to right. A table with the years of its rows on the left stays as it is, and tables on pages in two languages are decided as before.
+
+- **A scanned page of text in two columns with many figures is no longer read as one number table.** On pages such as lists of parcels and plans, heocr could lay one table over both columns, so their lines came out mixed. It now tells such lines, which have one wide gap, from the rows of a table and reads the page as text.
+
+- **Short printed text on stained or noisy paper is lost less often.** Since 0.4.21 a single printed line that read weakly could be replaced by the handwriting reader's reading, which was sometimes only a letter or two. The replacements added in 0.4.21 are no longer made when the line router finds the image plainly print, or when the handwriting reading holds less than half of the print reading's letters. Handwritten lines are read as in 0.4.21.
+
+- **Phone photos of modern print are read with HeOCR's line reader too.** Until now it read only scans; on a photo Tesseract read every line. The reader now reads the lines found on the photo, and Tesseract's text stays where the reader is unsure. Photos of pointed print are read as before. Whether a photo shows handwriting is still judged by how sure the print reading of its lines was (`ocr_photo_print_confidence` in the page's signals). `--no-ocr-line-reader` turns it off.
+
+- **English names keep their word order after a misread quotation mark.** When the line reader read the closing quotation mark of an English name as a Hebrew gershayim (״), the name and the English words after it could change places. When a quotation mark in a line is left without its partner, heocr now also tries the line with ״ as an ordinary quotation mark, and takes that order if it is closer to what Tesseract read. Names typed between two gershayim, and Hebrew abbreviations such as צה״ל, stay as they were.
+
+- **Scanned number tables hold fewer signs that are bits of ruling lines.** On a dense number sheet, OCR could read a leftover bit of a line as `₪`, `:` or a digit. It then stood in an empty cell, or below or above a cell's real number. Such a word is now dropped when its box is as thin as the line itself and no print of its own, such as a dash or a letter, lies there. Dashes, longer words and signs read together with a real word stay, and the table's record says how many were dropped (`ocr.thin_words_dropped`).
+
+- **The check for a handwritten page needs much less memory on the phones.** Without SciPy, as in the phone apps, comparing the page's letter shapes took up to 510 MB for a moment; it now takes about 40 MB, with exactly the same score.
+
+- **Small light tables next to a larger one are kept as tables.** On a scan that carries another program's text layer, a table of two or three low rows with very light lines could come out as loose lines, because its column lines are shorter than the shortest line the search accepts. When another table on the page has the same columns, those short lines now count, and the small table is kept if text fills at least two of its columns. Such a table is flagged `table_faint_sibling`.
+
+- **A full stop or number at the end of a handwritten line stays at its end.** The handwriting reader put its text in the order of a left-to-right line, so a mark or number at the end of a Hebrew line came out at its beginning: `חדר 109, קומה 1` was given as `1 חדר 109, קומה`. The same letters, digits and marks are read as before; only their order in the line changes. This holds for the default reader and for non-commercial bundles in its format. The non-commercial reader that `heocr` downloads was not affected.
+
+- **Empty table cells that have ink are now listed in `unread`.** On a scan that carries another program's text layer, a cell whose word or number that program missed came out empty, and only a flag on the cell said so. Each such cell now has an `unread` entry, `table_cell_ink_unread`, with its page, box, row and cell number. The text is unchanged.
+
+- **Some full stops and question marks that were lost at the end of a line in a scanned table are now kept.** The reader of table cells sometimes leaves out the last mark of a line it otherwise reads well. Where Tesseract is sure of that mark and both read the same last Hebrew word, the mark is now kept. Many are still missed.
+
+- **An upright table of numbers is no longer turned on its side by mistake.** heocr tries the four directions of a dense number table before it reads the page. Digits read sideways can pass for short numbers, and a direction that read only slightly better was enough to turn the page. A quarter turn is now made only when that direction reads far better than the others. Tables scanned sideways are still turned.
+
+- **A coloured stamp on a full-page sheet of numbers is taken out before the sheet is read,** as on other scans. Its ring no longer hides the columns, or makes a page of text look like a sheet. Words under it that were not read surely are listed in `signals.ocr_under_stamps`.
+
+- **A one-row PDF table with a filled border is kept when it repeats another table's columns.** Browsers draw rounded table borders as a filled shape. A table of one row inside such a shape has no row line that shows it is a table, so its cells came out as loose text. It is now a table when another table on the page has a border of the same width in the same place and the same column lines. Alone on its page it still comes out as text.
+
+- **Scans: two columns of short text lines are no longer boxed as one table.** On a page of notices in two columns, heocr sometimes took lines from both columns for one table and mixed them. It now drops such a table when its rows hold many lines side by side, or when it lies across two columns of running text, and no rules divide it. Where other tables remain on the page, nothing is dropped, because real tables side by side can look the same. The columns are read one after the other, lists of numbers in them keep the spaces after their commas, and the page gets the flag `ocr_columns_no_table`.
+
+- With `--join-tables`, a page's last line is linked to the next page only where it looks like a heading. This removes most wrong links. Some right ones are lost too, for example headings in the same print as their text.
+
+- **A letter code with a range is put in reading order when a scanned table holds it whole in one cell.** In a right-to-left table, `A 11–14` is printed with the letter at the right and the range running from the right, and could come out as `14–11 A`. Such a cell now reads `A 11–14`. Codes that come out split over two cells, or joined to the text beside them, stay as they were read. The change is recorded in the block's `repairs` as `ocr_range_order`.
+
+- **More lists of numbers that start at the right of a scanned line are read from the right.** Tesseract reads a line of numbers alone from the left, and its order was taken over, so `40, 17, 8, 3` came out as `3 ,8 ,17 ,40`. The side on which the commas stand now decides, except right under an English line in the same cell or paragraph. Some lists are still read in reverse.
+
 ## 0.4.25
 
 - **An original iPhone photo no longer comes out with its text twice.** iPhone photos can hold a second, smaller picture of the same view, such as the brightness map of an HDR photo. HeOCR read it as a second page and repeated the text. Some Pixel photos hold one too; in those we tested, it only added an empty page. The single-line handwriting readers refused all such photos. Now only the main picture is read. Our published PH1 benchmark figure never showed this fault, because every reader there is given only the main picture. Pages of a multi-page TIFF are read as before.

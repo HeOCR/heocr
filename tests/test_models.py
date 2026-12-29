@@ -1256,6 +1256,34 @@ class AutoRouteTest(unittest.TestCase):
         self.assertEqual(route["model"], "heb")
         self.assertEqual(route["unavailable"], "heocr_modern_measured")
 
+    def test_a_missing_tesseract_is_not_called_a_missing_model(self) -> None:
+        # No model can read without Tesseract, whether or not its file is here.
+        for folder in (models.bundled_dir(), self.cache / "none"):
+            with self.subTest(folder=folder.name), mock.patch("heocr.models.bundled_dir", return_value=folder):
+                doc = heocr.extract(SCAN, tesseract=str(self.cache / "no-such-program"), ocr_model="auto", check_numbers=False)
+                self.assertIn("tesseract_unavailable", doc.flags)
+                self.assertNotIn("routed_model_unavailable", doc.flags)
+                self.assertIn("tesseract not found", doc.unread[0].detail)
+                self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_tesseract_that_starts_the_second_time_still_reads(self) -> None:
+        from heocr.ocr import tesseract
+
+        run, calls = tesseract._run, []
+
+        def slow_start(argv, timeout):
+            calls.append(argv)
+            if len(calls) == 1:
+                raise tesseract.OcrUnavailable("tesseract timed out")
+            return run(argv, timeout)
+
+        with mock.patch.dict(os.environ, self.page_tsv("80")), mock.patch.object(tesseract, "_run", slow_start):
+            doc = heocr.extract(SCAN, tesseract=FAKE, ocr_model="auto", check_numbers=False)
+        self.assertEqual(calls[0][-1], "--version")
+        self.assertEqual(doc.blocks[0].ocr["lang"], "heb")
+        self.assertIn("routed_model_unavailable", doc.flags)
+        self.assertNotIn("tesseract_unavailable", doc.flags)
+
     def test_close_scan_can_select_any_of_the_three_score_profiles(self) -> None:
         pins = self.measured_models()
         cases = (

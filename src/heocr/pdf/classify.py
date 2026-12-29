@@ -20,12 +20,17 @@ MIN_TEXT_CHARS = 5
 # Image coverage at which an image is the page (a scan), and below which images are decoration.
 PAGE_IMAGE = 0.85
 FIGURE_IMAGE = 0.10
-# This many vector paths with no text suggests text drawn as outlines.
+# This many vector paths with no text suggests text drawn as outlines. On a page without any text its outlines are
+# counted as well: some programs draw a whole line of letters as one path.
 VECTOR_TEXT_PATHS = 100
 # Hebrew words (two letters or more) starting with a final letter: none in logical text; about a third
 # of words end with one, so a reversed layer shows many.
 FINAL_START_RATE = 0.15
 MIN_HEBREW_WORDS = 5
+# A poor OCR layer loses letters, final ones too, and a reversed one can stay under that rate. There the two ends of
+# its words are compared: read backwards, final letters stand at the start of words and hardly ever at the end.
+FINAL_START_MIN_WORDS = 5
+FINAL_START_OVER_END = 4
 # Broken mapping: U+FFFD above max(2, 0.5%) of the characters counts as unmapped.
 BROKEN_MIN = 3
 BROKEN_SHARE = 0.005
@@ -50,7 +55,11 @@ SPREAD_TOLERANCE = 0.02
 _FINALS = frozenset("ךםןףץ")
 _MATH_SIGNS = frozenset("\u00d7\u00f7")  # × and ÷ are Latin-1 but not letters
 _HEBREW_LETTER = re.compile(r"[א-ת]")
+_LATIN_LETTER = re.compile(r"[A-Za-z]")
 _WORD = re.compile(r"[א-ת֑-ׇ׳״\"']+")
+# A sign that no Hebrew word holds, between its letters: "עול%מות", or a character without Unicode. Brackets, *, \, _ and |
+# are left out: print has them inside words ("ה[ו]א", "ו\או") or right against them.
+_STRAY_SIGN = re.compile("\ufffd|[א-ת][֑-ׇ]*[-־]?[%#$~^@©®§¢£¥°•■□◊]+[א-ת]")
 
 
 @dataclass
@@ -58,6 +67,7 @@ class ObjectStats:
     images: int = 0
     image_coverage: float = 0.0
     paths: int = 0
+    outlines: int = 0  # separate shapes in the paths, counted up to ``VECTOR_TEXT_PATHS``
     text_objects: int = 0
     stream_text: str = ""
     painted_whitespace: bool = False
@@ -131,6 +141,16 @@ def _paints_ink(raw, page, obj) -> bool:
         raw.FPDFBitmap_Destroy(bitmap)
 
 
+def _outlines(raw, path, most: int) -> int:
+    """How many separate shapes a path draws, counted up to ``most``: each begins with a move of the pen."""
+    found = 0
+    for n in range(raw.FPDFPath_CountSegments(path)):
+        if found >= most:
+            break
+        found += raw.FPDFPathSegment_GetType(raw.FPDFPath_GetPathSegment(path, n)) == raw.FPDF_SEGMENT_MOVETO
+    return found
+
+
 def object_stats(page, max_objects: int = 20000) -> ObjectStats:
     """Images, paths and text objects of a page, with the text objects' text in content-stream order."""
     import pypdfium2.raw as raw
@@ -162,6 +182,7 @@ def object_stats(page, max_objects: int = 20000) -> ObjectStats:
                     digests.append(_image_digest(obj))
             elif kind == raw.FPDF_PAGEOBJ_PATH:
                 stats.paths += 1
+                stats.outlines += _outlines(raw, obj.raw, VECTOR_TEXT_PATHS - stats.outlines)
             elif kind == raw.FPDF_PAGEOBJ_TEXT:
                 stats.text_objects += 1
                 size = raw.FPDFTextObj_GetText(obj.raw, textpage, None, 0)
@@ -196,12 +217,29 @@ def object_stats(page, max_objects: int = 20000) -> ObjectStats:
     return stats
 
 
+def _final_letters(text: str) -> tuple[int, int, int]:
+    """How many Hebrew words of two letters or more start with a final letter, how many end with one, and how many there are."""
+    words = [letters for w in _WORD.findall(text) if len(letters := _HEBREW_LETTER.findall(w)) >= 2]
+    return sum(w[0] in _FINALS for w in words), sum(w[-1] in _FINALS for w in words), len(words)
+
+
 def _final_start_rate(text: str) -> tuple[float, int]:
-    words = [w for w in _WORD.findall(text) if len(_HEBREW_LETTER.findall(w)) >= 2]
-    if not words:
-        return 0.0, 0
-    starts = sum(1 for w in words if _HEBREW_LETTER.search(w).group(0) in _FINALS)
-    return starts / len(words), len(words)
+    starts, _, words = _final_letters(text)
+    return (starts / words if words else 0.0), words
+
+
+def _reads_backwards(signals: dict) -> bool:
+    """The built lines hold Hebrew words written from their last letter to their first."""
+    if signals["hebrew_words"] >= MIN_HEBREW_WORDS and signals["final_start_rate"] >= FINAL_START_RATE:
+        return True
+    starts = signals.get("final_start_words", 0)
+    return starts >= FINAL_START_MIN_WORDS and starts >= FINAL_START_OVER_END * signals.get("final_end_words", 0)
+
+
+def damaged_words(text: str) -> int:
+    """How many Hebrew words of two letters or more hold a sign no Hebrew word has: an OCR layer's misreadings. A word with
+    Latin letters is left out: a web address printed over Hebrew mixes its "%d7" into the words."""
+    return sum(1 for w in text.split() if len(_HEBREW_LETTER.findall(w)) >= 2 and _STRAY_SIGN.search(w) and not _LATIN_LETTER.search(w))
 
 
 def text_signals(chars: str, lines: list[BuiltLine], invisible: int, total: int, symbol_pua: frozenset[str] | set[str] = frozenset()) -> dict:
@@ -210,7 +248,7 @@ def text_signals(chars: str, lines: list[BuiltLine], invisible: int, total: int,
     letters = sum(1 for ch in chars if unicodedata.category(ch).startswith("L"))
     latin = sum(1 for ch in chars if "LATIN" in unicodedata.name(ch, "") and unicodedata.category(ch).startswith("L"))
     built = "\n".join(line.text for line in lines)
-    rate, words = _final_start_rate(built)
+    starts, ends, words = _final_letters(built)
     alnum = sum(1 for ch in built if ch.isalnum())
     latin_word_letters = sum(
         sum(1 for ch in word if "LATIN" in unicodedata.name(ch, "") and unicodedata.category(ch).startswith("L"))
@@ -237,7 +275,9 @@ def text_signals(chars: str, lines: list[BuiltLine], invisible: int, total: int,
         "latin_word_share": round(latin_word_letters / alnum, 4) if alnum else 0.0,
         "hebrew_share": round(hebrew / letters, 4) if letters else 0.0,
         "hebrew_words": words,
-        "final_start_rate": round(rate, 4),
+        "final_start_rate": round(starts / words, 4) if words else 0.0,
+        "final_start_words": starts,
+        "final_end_words": ends,
         "replacement_chars": chars.count("�"),
         "private_use_chars": sum(1 for ch in chars if is_private_use(ch)),
         "private_use_next_to_hebrew": pua_hebrew,
@@ -266,18 +306,20 @@ def classify(signals: dict) -> tuple[str, list[str]]:
     if chars == 0:
         if signals["images"] and coverage > 0:
             return "T5", flags
-        if paths >= VECTOR_TEXT_PATHS:
+        if max(paths, signals.get("outlines", 0)) >= VECTOR_TEXT_PATHS:
             return "T5", flags + ["text_may_be_vector_paths"]
         return "empty", flags
     if chars < MIN_TEXT_CHARS and (coverage >= PAGE_IMAGE or paths >= VECTOR_TEXT_PATHS):
         return "T5", flags + ["text_layer_too_small"]
-    reversed_words = signals["hebrew_words"] >= MIN_HEBREW_WORDS and signals["final_start_rate"] >= FINAL_START_RATE
+    reversed_words = _reads_backwards(signals)
     ocr_layer = signals["invisible_share"] >= INVISIBLE_SHARE and coverage >= PAGE_IMAGE
     if ocr_layer:
         low_hebrew = signals["hebrew_share"] < OCR_HEBREW_SHARE
         latin_text = (signals.get("latin_word_letters", signals["latin_letters"]) >= FOREIGN_MIN_LATIN_WORD_LETTERS
                       and signals.get("latin_word_share", 1.0) >= FOREIGN_MIN_LATIN_WORD_SHARE)
-        if (low_hebrew and latin_text) or reversed_words:
+        if reversed_words:
+            return "T4", flags + ["foreign_ocr_layer", "reversed_after_line_building"]
+        if low_hebrew and latin_text:
             return "T4", flags + ["foreign_ocr_layer"]
         if low_hebrew:
             # Neither Hebrew nor Latin text: the reader keeps the layer only when its digits agree with a

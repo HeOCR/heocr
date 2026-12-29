@@ -153,7 +153,8 @@ class OcrCallFailureTest(unittest.TestCase):
                     with (mock.patch.dict(os.environ, {"TESSDATA_PREFIX": tmp}),
                           mock.patch.object(tesseract.subprocess, "run", run),
                           redirect_stdout(out), redirect_stderr(err)):
-                        self.assertEqual(cli(args), 0)
+                        # OCR that could not start at all is an error; a page it failed on is only reported.
+                        self.assertEqual(cli(args), 1 if mode == "permission" else 0)
                     record = json.loads(out.getvalue())
                     self.assertEqual(heocr.validate(record), [])
                     self.assertEqual(record["blocks"], [])

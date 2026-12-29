@@ -11,12 +11,12 @@ from PIL import Image
 
 import heocr
 from heocr.contract import Block, Line
-from heocr.ocr.bidi import logical_with_order, logical_with_plain_quotes
+from heocr.ocr.bidi import logical_left_to_right, logical_with_order, logical_with_plain_quotes
 from heocr.ocr.orientation import page_stands
 from heocr.ocr.pieces import Piece
 from heocr.ocr.tesseract import OcrLine, OcrWord
 from tests.test_crnn_cells import many_from_one
-from heocr.ocr.crnn import _lone_quote, CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, mark_blocks, ordered_as, read_page_lines, read_pieces, read_row_tables, samekh_in_words, settle_look_alikes, settle_unsure_words, unwritable
+from heocr.ocr.crnn import _lone_quote, CrnnReader, LineReading, comparison_lost, ctc_characters, figures, figures_differ, input_width, line_box, mark_blocks, ordered_as, read_page_lines, read_pieces, reread_lines, samekh_in_words, settle_look_alikes, settle_unsure_words, unwritable
 from tests.synth.pdf import PdfPage, lines_block, make_pdf
 
 
@@ -124,12 +124,49 @@ class CrnnTest(unittest.TestCase):
         self.assertEqual(ordered_as(LineReading(".inJune", (), "inJune."), "in June.").text, "inJune.")
         self.assertEqual(ordered_as(LineReading("א 1"), "1 א").text, "א 1")  # one order only
 
+    def test_a_list_of_numbers_that_starts_at_the_right(self):
+        def read(visual, first):
+            return ordered_as(LineReading(logical_with_order(visual)[0], (), logical_left_to_right(visual)), first).text
+
+        for visual, first, text in (
+            ("3 ,8 ,17 ,40", "3 ,8 ,17 ,40", "40, 17, 8, 3"), ("3 ,8 ,17 ,40", "3, 8, 17, 40", "40, 17, 8, 3"),
+            ("201 ,305 ,412", "201,305,412", "412, 305, 201"), ("6 ,14", "6 ,14", "14, 6"),
+            ("3 ,8 2 51046", "3 ,8 2 51046", "51046 2 8, 3"),  # a row of a table
+            ("3, 8, 17, 40", "3, 8, 17, 40", "3, 8, 17, 40"),  # starts at the left
+            ("12 ,500", "12,500", "12 ,500"), ("12 ,500 7", "12,500 7", "12 ,500 7"),  # an amount
+            ("1,250 3,400", "1,250 3,400", "1,250 3,400"), ("5 ,7 Item", "5 ,7 Item", "5 ,7 Item"),
+        ):
+            with self.subTest(visual=visual, first=first):
+                self.assertEqual(read(visual, first), text)
+
+    def test_a_list_of_numbers_that_goes_on_from_an_english_line(self):
+        reader = Mock(alphabet=tuple("0123456789 ,."), convention_aware=False)
+        reader.read_many.side_effect = lambda crops, **options: [
+            LineReading(logical_with_order(text)[0], (), logical_left_to_right(text), confidence=0.99) for text in self.seen]
+        doc = SimpleNamespace(_crnn=reader, _deadline=None)
+
+        def last(*lines, cells=None, gap=6):
+            self.seen = lines
+            found = [OcrLine(text, [20.0, 10.0 + k * (20 + gap), 300.0, 30.0 + k * (20 + gap)], words=[OcrWord(w, [20.0, 10.0, 40.0, 30.0], 90.0) for w in text.split()])
+                     for k, text in enumerate(lines)]
+            return reread_lines(doc, Image.new("L", (400, 400), 255), found, cells=cells)[-1].text
+
+        english, numbers = "as set out in sections", "3 ,8 ,17 ,40"
+        self.assertEqual(last(numbers), "40, 17, 8, 3")
+        self.assertEqual(last(english, numbers), numbers)
+        self.assertEqual(last(english, "1 ,2 ,5", numbers), numbers)  # numbers all the way up to the English line
+        self.assertEqual(last("לפי סעיפים", numbers), "40, 17, 8, 3")
+        self.assertEqual(last("לפי Act", numbers), "40, 17, 8, 3")
+        self.assertEqual(last(english, "לפי סעיפים", numbers), "40, 17, 8, 3")
+        self.assertEqual(last(english, numbers, cells=[1, 2]), "40, 17, 8, 3")  # another cell
+        self.assertEqual(last(english, numbers, gap=60), "40, 17, 8, 3")  # far above
+
     def test_figures_are_compared_as_a_set(self):
         self.assertTrue(figures_differ("סעיף 9197", "סעיף 919"))
         self.assertTrue(figures_differ("סעיף", "סעיף 5"))
         self.assertFalse(figures_differ("2 מתוך 40, 15%", "15% מתוך 40 2"))
 
-    def read_lines(self, pairs, inserted=(), sure=80.0, checks=None, flags=()):
+    def read_lines(self, pairs, inserted=(), sure=80.0, checks=None, flags=(), image=None):
         """A block of OCR lines, each Tesseract's reading with the line model's, after ``read_page_lines``."""
         lines = [Line(text, [10, 20 * i, 90, 20 * i + 12], _words=tuple((word, sure + i) for word in text.split()),
                       _inserted=i in inserted) for i, (text, _) in enumerate(pairs)]
@@ -139,8 +176,26 @@ class CrnnTest(unittest.TestCase):
         reader.read_many.return_value = [reading if reading is None else LineReading(reading, tuple((f, 0.97) for f in figures(reading)))
                                          for _, reading in pairs]
         doc = SimpleNamespace(_crnn=reader, _deadline=None, unread=[], options={})
-        read_page_lines(doc, [block], Image.new("L", (100, 220), 255), 1.0)
+        read_page_lines(doc, [block], image or Image.new("L", (100, 220), 255), 1.0)
         return block, doc
+
+    def test_a_dialogue_dash_needs_a_stroke_and_the_same_opening_word(self):
+        image = Image.new("L", (100, 220), 255)
+        for y in (0, 20, 60, 80):
+            image.paste(0, (81, y + 5, 90, y + 7))
+        image.paste(0, (86, 41, 88, 46))  # a real quote
+        image.paste(0, (89, 41, 91, 46))
+        block, _ = self.read_lines([("– שלום רב", '"שָלום לך'), ("—מתי נשוב", " מתי נשוב"),
+                                    ("– שלום רב", '"שלום רב'), ("– מה קרה", "לא קרה"),
+                                    ("-12 מעלות", "12 מעלות")], image=image)
+        self.assertEqual(block.text, '– שָלום לך\n—מתי נשוב\n"שלום רב\nלא קרה\n-12 מעלות')
+
+    def test_ellipses_stay_at_matching_hebrew_word_boundaries(self):
+        block, _ = self.read_lines([("רגע... עוד… מעט !...", "רֶגע. עוד מעט!.."),
+                                    ("אמרו לנו…", "אמרו לנו.."), ("ספר... חדש", "ספר. אחר"),
+                                    ("היה... היה היה", "היה. היה היה"), ("מרחק 1...3", "מרחק 1.3"),
+                                    ("מחר...", "מחר"), ("חכו...", "חכו…")])
+        self.assertEqual(block.text, "רֶגע... עוד… מעט!...\nאמרו לנו…\nספר. אחר\nהיה. היה היה\nמרחק 1.3\nמחר\nחכו…")
 
     def test_lines_whose_figures_differ_keep_both_readings(self):
         block, doc = self.read_lines([("סעיף 9197 ועוד 12", "סעיף 919 ועוד 12"), ("שורה 5", "שורה 5"), ("רק מילים", "רק 3 מילים")])

@@ -24,14 +24,16 @@ def _load(path=None):
         if key not in _session:
             session = None
             try:
-                import onnxruntime as ort
-
+                from heocr._onnx import runtime
                 from heocr.models import bundled_dir
+
+                ort = runtime()
 
                 file = path or (bundled_dir() / ROUTER_FILE)
                 data = file.read_bytes()
                 if hashlib.sha256(data).hexdigest() == ROUTER_SHA256:
                     options = ort.SessionOptions()
+                    options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
                     options.intra_op_num_threads = 1
                     session = ort.InferenceSession(data, options, providers=["CPUExecutionProvider"])
             except Exception:  # no file, no onnxruntime: no opinion

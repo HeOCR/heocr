@@ -103,6 +103,26 @@ class PageClassTest(unittest.TestCase):
         latin = dict(record.signals, latin_word_letters=40, latin_word_share=0.6)
         self.assertEqual(classify(latin), ("T4", ["foreign_ocr_layer"]))
 
+    def test_a_poor_ocr_layer_written_backwards_is_not_read(self) -> None:
+        # Fewer than FINAL_START_RATE of the words start with a final letter, but none ends with one. Text invented.
+        lines = ["הספר הזה עמד על שולחן גדול ליד הקיר בבית"] * 6
+        backwards = [" ".join(word[::-1] for word in line.split()) for line in lines]
+        page = PdfPage(lines=lines_block(backwards), invisible=True, images=FULL_PAGE)
+        doc, record = self.assertClass(page, "T4", "foreign_ocr_layer")
+        self.assertIn("reversed_after_line_building", record.flags)
+        self.assertLess(record.signals["final_start_rate"], 0.15)
+        self.assertEqual((record.signals["final_start_words"], record.signals["final_end_words"]), (6, 0))
+        self.assertEqual((doc.blocks, doc.unread[0].reason), ([], "ocr_route_unavailable"))
+        right, _ = self.assertClass(PdfPage(lines=lines_block(lines), invisible=True, images=FULL_PAGE), "T1", "text_layer_is_ocr")
+        self.assertEqual(right.blocks[0].lines[0].text, lines[0])
+
+    def test_a_few_misread_final_letters_are_no_backwards_layer(self) -> None:
+        # OCR reads a letter at a word's start as a final one now and then; the ends of the words still say which way it runs.
+        lines = ["ךספר הזה עמד על שולחן גדול ליד הקיר בבית"] * 6
+        self.assertClass(PdfPage(lines=lines_block(lines), invisible=True, images=FULL_PAGE), "T1", "text_layer_is_ocr")
+        self.assertClass(PdfPage(lines=lines_block(["ךספר הזה עמד על כיסא גדול ליד הקיר בבית"] * 4), invisible=True, images=FULL_PAGE),
+                         "T1", "text_layer_is_ocr")
+
     def test_hebrew_ocr_layer_is_read_and_flagged(self) -> None:
         page = PdfPage(lines=lines_block(HEBREW), invisible=True, images=FULL_PAGE)
         doc, _ = self.assertClass(page, "T1", "text_layer_is_ocr")
@@ -132,6 +152,34 @@ class PageClassTest(unittest.TestCase):
                 self.assertEqual([line.text for block in doc.blocks for line in block.lines], expected)
                 self.assertEqual(doc.pages[0].coverage["chars_read"], doc.pages[0].coverage["chars_total"])
 
+    def test_mirrored_layer_numbers_beside_other_signs_and_on_a_leaning_scan(self) -> None:
+        rows = [
+            ("המסלול ארוך", "כ-1375", "מטר"),
+            ("בשנים", "1946-1958", "נבנה הגשר"),
+            ("בעמוד", "27", "של הספר"),
+            ("הקו יצא", "ב-18.45", "מהתחנה"),
+            ("שולם", "(3260)", "בקופה"),
+            ("הטלפון", "03-5557134", "בבוקר"),
+        ]
+        expected = [" ".join(row) for row in rows]
+        for lean in (0.0, 0.02, -0.02):
+            with self.subTest(lean=lean):
+                lines = []
+                for row, words in enumerate(rows):
+                    right = 545
+                    for word in words:
+                        lines.append(TextLine(word, right, 780 - 18 * row, reflected=True, lean=lean))
+                        right -= 6 * len(word) + 3
+                page = PdfPage(lines=lines, invisible=True, images=FULL_PAGE, font_name="GlyphLessFont")
+                doc = heocr.extract(make_pdf([page]), ocr=False)
+                self.assertEqual([line.text for block in doc.blocks for line in block.lines], expected)
+
+    def test_a_visible_mirrored_number_is_left_as_drawn(self) -> None:
+        # Only a layer's font is invisible: what a reader of the page sees is what its places say.
+        page = PdfPage(lines=[TextLine("נתונים שנאספו בתחנה", 545, 780), TextLine("1375", 420, 780, reflected=True)])
+        doc = heocr.extract(make_pdf([page]), ocr=False, repairs=False)
+        self.assertIn("5731", doc.blocks[0].lines[0].text)
+
     def test_t5_image_only(self) -> None:
         doc, record = self.assertClass(PdfPage(images=FULL_PAGE), "T5")
         self.assertEqual(record.signals["image_coverage"], 1.0)
@@ -139,6 +187,24 @@ class PageClassTest(unittest.TestCase):
 
     def test_t5_vector_text(self) -> None:
         self.assertClass(PdfPage(paths=150), "T5", "text_may_be_vector_paths")
+
+    def test_t5_vector_text_drawn_a_line_at_a_time(self) -> None:
+        # Five paths of thirty shapes each, as a program draws five lines of letters.
+        rows = [" ".join(f"{60 + 12 * n} {700 - 20 * row} 6 9 re" for n in range(30)) + " f" for row in range(5)]
+        doc, record = self.assertClass(PdfPage(vector_paths=rows), "T5", "text_may_be_vector_paths")
+        self.assertEqual((record.signals["paths"], record.signals["outlines"]), (5, 100))
+        self.assertEqual(doc.unread[0].reason, "ocr_route_unavailable")
+
+    def test_a_page_with_a_few_shapes_is_empty(self) -> None:
+        rows = [" ".join(f"{60 + 12 * n} 700 6 9 re" for n in range(30)) + " f"]
+        _, record = self.assertClass(PdfPage(vector_paths=rows), "empty")
+        self.assertEqual(record.signals["outlines"], 30)
+
+    def test_a_text_layer_is_read_beside_many_shapes_in_one_path(self) -> None:
+        drawing = " ".join(f"{60 + 3 * n} 100 2 2 re" for n in range(150)) + " f"
+        doc, record = self.assertClass(PdfPage(lines=lines_block(HEBREW), vector_paths=[drawing]), "T1")
+        self.assertEqual(record.route, "text_layer")
+        self.assertEqual([l.text for b in doc.blocks for l in b.lines], HEBREW)
 
     def test_t6_reads_the_text_layer_and_reports_image_regions(self) -> None:
         page = PdfPage(lines=lines_block(HEBREW), images=[(50, 100, 495, 400)])

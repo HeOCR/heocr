@@ -203,14 +203,17 @@ def rows(atoms: list[Atom], median_height: float) -> list[list[Atom]]:
     tolerance = max(1.0, median_height * ROW_TOLERANCE)
     ordered = sorted(atoms, key=lambda a: (a.cy, a.x0))
     out: list[list[Atom]] = []
-    centers: list[float] = []
+    heights: list[float] = []  # the middles of the last row's atoms
+    center = 0.0
     for atom in ordered:
-        if not out or abs(atom.cy - centers[-1]) > tolerance:
+        middle = atom.cy
+        if not out or abs(middle - center) > tolerance:
             out.append([atom])
-            centers.append(atom.cy)
+            heights, center = [middle], middle
             continue
         out[-1].append(atom)
-        centers[-1] = statistics.fmean(a.cy for a in out[-1])
+        heights.append(middle)
+        center = statistics.fmean(heights)
     return out
 
 
@@ -942,6 +945,24 @@ def _wraps_line(texts: list[str], types: list[str], start: int, end: int) -> boo
     return pair is not None and not any(text in pair for text in rest)
 
 
+# A range of numbers and then a capital letter, or a range of them, as shown (``repairs.ocr_range_order`` on scans).
+_RANGE_AND_LETTER = re.compile(r"(?P<high>[0-9]{1,4})[-\u2010-\u2014](?P<low>[0-9]{1,4}) +[A-Z](?:[-\u2010-\u2014][A-Z])?")
+
+
+def _code_from_right(texts: list[str]) -> list[int] | None:
+    """The units of a code that a right-to-left column shows from its right end, in the order they are read, or None. "A 11–14"
+    is shown as "14–11 A" with no Hebrew beside it. The numbers tell: a range shown left to right starts with the lower one.
+    Numbers of different lengths may be one number with a suffix ("1234-5 B"), and stay."""
+    if any(len(text) != 1 for text in texts):
+        return None
+    match = _RANGE_AND_LETTER.fullmatch("".join(texts))
+    if match is None or len(match["high"]) != len(match["low"]) or int(match["high"]) <= int(match["low"]):
+        return None
+    dash, gap = match.end("high"), match.end("low")
+    letter = next(k for k in range(gap, len(texts)) if texts[k] != " ")
+    return [*range(letter, len(texts)), *range(gap, letter), *range(dash + 1, gap), dash, *range(dash)]
+
+
 def _references_in_order(texts: list[str], types: list[str]) -> list[int]:
     """The units of a line with no Hebrew in the order they are read, when it is a right-to-left list of references
     (``_between_references``). Each reference is read as it is shown; only their order changes."""
@@ -1115,7 +1136,9 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
     flags: list[str] = []
     if rtl and inline_brackets and _inline_latin_brackets(units, types, texts, resolved):
         flags.append("pdf_inline_brackets_witnessed")
-    order = _references_in_order(texts, types) if page_rtl and not rtl and not ltr else list(range(n))
+    order = list(range(n))
+    if page_rtl and not rtl and not ltr:
+        order = _code_from_right(texts) or _references_in_order(texts, types)
     run_type = "L" if rtl else "R"
     if rtl:
         order.reverse()

@@ -7,7 +7,7 @@
 - our own readers for office files and web pages;
 - OCR, where the text exists only as an image.
 
-Every decision is recorded in the output. Text that could not be read is reported in `unread`, never dropped silently.
+Every decision is recorded in the output. Text that heocr knows it could not read is reported in `unread`; OCR can also miss text without noticing.
 
 The [measured OCR models](#automatic-ocr-routing) are available on Hugging Face and Zenodo.
 
@@ -37,6 +37,8 @@ pip install heocr
 
 Upgrade with `pip install -U heocr`. The CLI and Python extraction API share one optional, anonymous check for a newer stable GitHub release every 24 hours. The check sends no document, path, user ID or installed version. GitHub can see the connection IP. A notice goes to stderr. The update check never installs software. Set `HEOCR_NO_UPDATE_CHECK=1` before running either interface to disable the request entirely. Imports and OCR work offline.
 
+HeOCR turns off ONNX Runtime telemetry before loading it. If your application loads ONNX Runtime first, set `ORT_DISABLE_TELEMETRY=1` before starting Python. The runtime can queue a usage event as soon as it loads.
+
 With [Tesseract](docs/guide.md#install) and its Hebrew language data installed, that is all. The wheel includes the default Hebrew recognizer ([Modern MEASURED](#automatic-ocr-routing)), the text detector that reads photographs, the network that flattens photographed sheets, the line readers of scans and of old and literary print, the handwriting line reader, and the detector that finds tables on scans. On the first eligible modern table, HeOCR downloads a [16.9 MB cell reader](https://huggingface.co/HeOCR/heocr-reader-table) and verifies its SHA-256. Set `HF_HUB_OFFLINE=1` to use only local models. The bundled reader remains available when the download is unavailable. The release wheel is about 97 MB. The modern line reader is on by default for ordinary scans. Use `--no-ocr-line-reader` or Python's `ocr_line_reader=False` to read with Tesseract alone. An install from the GitHub repository (`pip install git+https://github.com/HeOCR/heocr`) does not include these files: it warns and falls back to installed stock Tesseract. See the [user guide](docs/guide.md#install) for setup.
 
 ```python
@@ -65,7 +67,7 @@ heocr a.png b.png c.pdf -o out/       # several files in one call: out/a.txt, ou
 
 A one-line image of handwriting is read by the bundled handwriting line reader when the print readers read it badly ([handwritten lines](docs/guide.md#handwritten-lines); `--no-handwriting-lines` turns this off). Image-only pages can also use the [experimental opt-in Kraken handwriting route](docs/guide.md#experimental-handwriting-ocr) with local pinned weights.
 
-The CLI prints each `unread` entry on stderr (`-q` silences them). It exits with 1 if it cannot open a file, an option is invalid or a requested layout export lacks coordinates. A document read only in part, or not at all, exits with 0, and its `unread` entries say why.
+The CLI prints each `unread` entry on stderr (`-q` silences them). It exits with 1 if it cannot open a file, an option is invalid or a requested layout export lacks coordinates. It also exits with 1 when a document needed OCR, OCR could not start (Tesseract is not installed, for example) and nothing was read. Any other document read only in part, or not at all, exits with 0, and its `unread` entries say why.
 
 ## hOCR and ALTO for digital collections
 

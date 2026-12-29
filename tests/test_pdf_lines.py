@@ -182,6 +182,24 @@ class NumbersApartInRtlTest(unittest.TestCase):
             with self.subTest(read=read):
                 self.assertEqual(text(visual(*shown), rtl), read)
 
+    def test_a_letter_and_its_range_shown_from_the_right(self) -> None:
+        # A column of codes in a Hebrew table: "A 11–14" shown as "14–11 A", with no Hebrew in the cell.
+        for shown, rtl, read in (
+                (("14–11", WORD_SPACE, "A"), True, "A 11–14"),
+                (("38–26", WORD_SPACE, "C–D"), True, "C–D 26–38"),
+                (("47-42", WORD_SPACE, "E-F"), True, "E-F 42-47"),
+                # Shown left to right, on a left-to-right page, years before the era, or no range with a direction.
+                (("A", WORD_SPACE, "11–14"), True, "A 11–14"),
+                (("11–14", WORD_SPACE, "A"), True, "11–14 A"),
+                (("14–11", WORD_SPACE, "A"), False, "14–11 A"),
+                (("586–539", WORD_SPACE, "BC"), True, "586–539 BC"),
+                (("20–10", WORD_SPACE, "KM"), True, "20–10 KM"),
+                (("1234-5", WORD_SPACE, "B"), True, "1234-5 B"),
+                (("71", WORD_SPACE, "P"), True, "71 P"),
+                (("14–11", WORD_SPACE, "Apr"), True, "14–11 Apr")):
+            with self.subTest(shown=shown, rtl=rtl):
+                self.assertEqual(text(visual(*shown), rtl), read)
+
     def test_a_number_in_brackets_after_a_number(self) -> None:
         # set A synth-039: "סעיף 11(5)" in an RTL line is shown as "(5)11 ףיעס", the brackets drawn
         # mirrored; it was read back "5(11)". The brackets take the paragraph's direction, not a

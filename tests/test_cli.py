@@ -4,10 +4,31 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import heocr
 from heocr import validate
 from heocr.api import DEFAULT_MODEL
-from heocr.cli import main
+from heocr.cli import _parser, _tesseract_warning, main
+from tests.synth.pdf import PdfPage, TextLine, make_pdf
+
+
+class HelpTest(unittest.TestCase):
+    def test_help_groups_and_common_options(self):
+        help_text = _parser().format_help()
+        headings = ['Common options', 'Document formats and conversion', 'Forms and tables', 'OCR engines and models', 'Handwriting', 'Reading order and text repairs', 'Photos and scans', 'Hybrid OCR and costs', 'Whole-page VLM (opt-in']
+        positions = [help_text.index("\n" + heading) for heading in headings]
+        self.assertEqual(positions, sorted(positions))
+        common = help_text[positions[0]:positions[1]]
+        for flag in ("\n  -o", "--output", "\n  -f", "--format", "--no-ocr", "--force-ocr", "--ocr-lang", "\n  -q", "--quiet"):
+            self.assertIn(flag, common)
+
+    def test_ocr_switches_remain_mutually_exclusive(self):
+        parser = _parser()
+        for name in ("ink-gap-split", "numeric-alternatives", "print-dot-leaders", "wrapped-rule-tables", "official-order"):
+            with self.subTest(name=name), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                parser.parse_args(["--ocr-" + name, "--no-ocr-" + name])
+            self.assertEqual(error.exception.code, 2)
 
 
 class CliTest(unittest.TestCase):
@@ -196,6 +217,49 @@ class CliTest(unittest.TestCase):
                 self.assertIn("falls back to stock Tesseract", err.getvalue())
                 self.assertNotIn("scripts/fetch_models.py", err.getvalue())
                 self.assertNotIn("PyPI", err.getvalue())
+
+    def _without_tesseract(self, *arguments: str) -> tuple[int, str]:
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            status = main([*arguments, "--tesseract", str(self.input.parent / "no-such-program")])
+        return status, err.getvalue()
+
+    def test_a_scan_without_tesseract_is_an_error_that_names_it(self) -> None:
+        scan = self.input.parent / "scan.pdf"
+        scan.write_bytes(make_pdf([PdfPage(images=[(0, 0, 595, 842)])]))
+        for quiet in ([], ["-q"]):
+            with self.subTest(quiet=bool(quiet)):
+                status, err = self._without_tesseract(str(scan), *quiet)
+                self.assertEqual(status, 1)
+                self.assertIn("nothing was read, because OCR could not start (tesseract not found)", err)
+                self.assertNotIn("the OCR model", err)
+        for platform, words in (("darwin", "brew install tesseract tesseract-lang"), ("win32", "UB-Mannheim"),
+                                ("linux", "sudo apt install tesseract-ocr tesseract-ocr-heb")):
+            with self.subTest(platform=platform):
+                doc = heocr.extract(scan, tesseract=str(self.input.parent / "no-such-program"))
+                with mock.patch("heocr.cli.sys.platform", platform):
+                    self.assertIn(words, _tesseract_warning(doc))
+        self.assertEqual(self._without_tesseract(str(scan), "--no-ocr")[0], 0)
+
+    def test_a_document_with_some_text_or_a_blank_page_is_no_error_without_tesseract(self) -> None:
+        text = PdfPage(lines=[TextLine("A made up sentence.", 50, 700, rtl=False)])
+        scan = PdfPage(images=[(0, 0, 595, 842)])
+        for name, pages, warned in (("mixed", [text, scan], 1), ("text", [text], 0), ("blank", [PdfPage()], 0)):
+            with self.subTest(name=name):
+                path = self.input.parent / f"{name}.pdf"
+                path.write_bytes(make_pdf(pages))
+                status, err = self._without_tesseract(str(path))
+                self.assertEqual(status, 0)
+                self.assertEqual(err.count("heocr: warning: Tesseract"), warned)
+                self.assertNotIn("nothing was read", err)
+
+    def test_the_tesseract_warning_is_printed_once_for_several_files(self) -> None:
+        paths = [self.input.parent / f"scan{i}.pdf" for i in (1, 2)]
+        for path in paths:
+            path.write_bytes(make_pdf([PdfPage(images=[(0, 0, 595, 842)])]))
+        status, err = self._without_tesseract(*map(str, paths), "-o", str(self.input.parent / "out") + "/")
+        self.assertEqual(status, 1)
+        self.assertEqual((err.count("heocr: warning: Tesseract"), err.count("nothing was read")), (1, 2))
 
     def test_pointed_hint_is_written_once_to_stderr(self) -> None:
         from unittest import mock

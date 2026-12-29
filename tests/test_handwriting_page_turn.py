@@ -126,6 +126,162 @@ class FewLinesTest(unittest.TestCase):
         self.assertEqual(self.turn([], sideways_page(), RuntimeError)[0], 270)
 
 
+def short_list(size=(1652, 2338), words=10):
+    """An invented list in one narrow column at the right: a word of pen strokes to a line, a tenth of the page wide."""
+    image, drawing = Image.new("L", size, 250), random.Random(5)
+    draw = ImageDraw.Draw(image)
+    for row in range(words):
+        x, y = size[0] - 160 - drawing.randint(0, 20), 250 + 150 * row
+        for _ in range(drawing.randint(3, 6)):
+            draw.line([(x, y), (x - 12, y + drawing.randint(20, 44)), (x - 24, y + 4), (x - 28, y + 44)], fill=50, width=5)
+            x -= 40
+    return image
+
+
+class SmallLookTest(unittest.TestCase):
+    """A short list in a narrow column settles by a small look at the page on its side (heocr#841)."""
+
+    def turn(self, image, **look):
+        segmenter = TurnSegmenter()
+        segmenter.lines_across = Mock(**look)
+        with (patch("heocr.ocr.orientation.lines_run_across", return_value=False),
+              patch("heocr.ocr.pieces.detector_for", return_value=None)):
+            turn = hp.segmenter_turn(heocr.Document("", 0, "png", "invented"), page_reader(segmenter, InkReader()), image)
+        return turn, segmenter
+
+    def test_few_lines_on_its_side_settle_it_with_no_segmentation(self):
+        for found in (0, hp.TURN_LOOK_LINES - 1):
+            turn, segmenter = self.turn(short_list(), return_value=found)
+            self.assertEqual((turn, segmenter.calls), (0, 0))
+            (seen, share), _ = segmenter.lines_across.call_args
+            self.assertEqual((seen.size, share), ((2338, 1652), hp.TURN_LOOK_SHARE))
+
+    def test_lines_on_its_side_or_no_answer_leave_it_to_the_full_check(self):
+        for look in ({"return_value": hp.TURN_LOOK_LINES}, {"return_value": None}, {"side_effect": RuntimeError}):
+            turn, segmenter = self.turn(sideways_page(), **look)
+            self.assertEqual((turn, segmenter.calls), (270, 3))
+
+    def test_small_writing_is_not_left_to_the_look(self):
+        """Lines of small letters are lost to it: a page of them on its side has to come to the full check."""
+        page = Image.new("L", (1652, 2338), 250)
+        draw = ImageDraw.Draw(page)
+        for row in range(6):
+            for k in range(70):
+                x, y = 200 + 60 * row, 300 + 24 * k
+                draw.line([(x, y), (x + 15, y + 5), (x + 2, y + 11)], fill=50, width=3)
+        few = page.copy()
+        ImageDraw.Draw(few).rectangle((0, 540, 1652, 2338), fill=250)  # what is left is too little ink for five long lines
+        turn, segmenter = self.turn(page, return_value=0)
+        segmenter.lines_across.assert_not_called()
+        self.assertEqual(segmenter.calls, 3)
+        turn, segmenter = self.turn(few, return_value=9)
+        segmenter.lines_across.assert_not_called()
+        self.assertEqual((turn, segmenter.calls), (0, 0))
+        draw.line((0, 600, 1652, 600), fill=50, width=4)  # ruling joins the marks it crosses: their ink then says nothing
+        self.assertEqual(self.turn(page, return_value=0)[1].calls, 3)
+
+    def test_a_full_page_is_not_settled_by_the_look(self):
+        page = Image.new("L", (1652, 2338), 250)
+        draw = ImageDraw.Draw(page)
+        for row in range(12):
+            for k in range(40):
+                x, y = 200 + 100 * row, 300 + 46 * k
+                draw.line([(x, y), (x + 34, y + 8), (x + 4, y + 26)], fill=50, width=4)
+        turn, segmenter = self.turn(page, return_value=0)
+        self.assertEqual(segmenter.calls, 3)
+
+    def test_the_look_asks_for_less_than_a_turn_does(self):
+        self.assertLess(hp.TURN_LOOK_LINES, hp.TURN_MIN_LONG)
+        self.assertLess(hp.TURN_LOOK_SHARE, hp.TURN_LONG_SHARE)
+
+    def limit(self, segmenter, page):
+        """The turn check of ``page`` against one segmentation of it, in processor time of one run."""
+        hp._marks(page)  # the libraries it needs are loaded before anything is timed
+        started = time.process_time()
+        segmenter.segment(page)
+        once, started = time.process_time() - started, time.process_time()
+        with (patch("heocr.ocr.orientation.lines_run_across", return_value=False),
+              patch("heocr.ocr.pieces.detector_for", return_value=None)):
+            self.assertEqual(hp.segmenter_turn(heocr.Document("", 0, "png", "invented"), page_reader(segmenter, InkReader()), page), 0)
+        self.assertLess(time.process_time() - started, .6 * once)  # three times one segmentation before
+
+    def test_the_turn_check_costs_less_than_one_segmentation(self):
+        """Counted, not timed: beside the real work on the page, a stand-in's time says how fast the machine is."""
+        class Counted(TurnSegmenter):
+            """Finds nothing, and adds up what it was asked for: one segmentation is 1, a small look the tenth the real one takes."""
+            cost = 0.0
+
+            def segment(self, image):
+                self.cost += 1
+                return []
+
+            def lines_across(self, image, share):
+                self.cost += .1
+                return 0
+
+        segmenter = Counted()
+        with (patch("heocr.ocr.orientation.lines_run_across", return_value=False),
+              patch("heocr.ocr.pieces.detector_for", return_value=None)):
+            self.assertEqual(hp.segmenter_turn(heocr.Document("", 0, "png", "invented"), page_reader(segmenter, InkReader()), short_list()), 0)
+        self.assertGreater(segmenter.cost, 0)
+        self.assertLess(segmenter.cost, .6)  # three segmentations before
+
+    @unittest.skipUnless(os.environ.get("HEOCR_TURN_SEGMENTER"), "HEOCR_TURN_SEGMENTER names no segmenter file")
+    def test_the_turn_check_with_the_real_segmenter_costs_less_than_one_segmentation(self):
+        from heocr.handwriting_seg_onnx import OnnxBllaSegmenter
+        from heocr.models import HANDWRITING_SEGMENTER_ONNX
+
+        self.limit(OnnxBllaSegmenter(Path(os.environ["HEOCR_TURN_SEGMENTER"]), HANDWRITING_SEGMENTER_ONNX.sha256), short_list())
+
+
+class NarrowListTest(unittest.TestCase):
+    """The lines of a list in narrow columns are never long. On its side its words stand on end, and small looks find fewer lines."""
+    ON_END, LEVEL = Piece((50, 100), 20, 90, 0.0), Piece((200, 20), 90, 20, 0.0)
+
+    def turn(self, *, found=(ON_END,) * 6, here=4, aside=9, sure=(.7, .9)):
+        """The turn of a page, and how often it was segmented. The small looks find ``here`` lines on it as it stands and ``aside``
+        turned; ``sure`` is the line reader's confidence in its words turned by 90 and by 270 degrees."""
+        page = sideways_page()
+
+        class Narrow(TurnSegmenter):
+            def lines_across(self, image, share):
+                count = here if image.size == page.size else aside
+                return count if share == 0 or count is None else 0  # none of the lines is long
+
+        segmenter = Narrow()
+        with (patch("heocr.ocr.orientation.lines_run_across", return_value=False),
+              patch("heocr.ocr.pieces.detector_for", return_value=Mock(find=Mock(return_value=list(found)))),
+              patch("heocr.handwriting_page._marks", return_value=[.03] * 20),
+              patch("heocr.handwriting_page._mean_confidence", side_effect=list(sure)) as read):
+            doc = heocr.Document("", 0, "png", "invented")
+            turn = hp.segmenter_turn(doc, page_reader(segmenter, InkReader()), page)
+        self.assertEqual(doc._hw_turned_by_words, bool(turn) and not segmenter.calls)
+        for call in read.call_args_list if not segmenter.calls else ():
+            self.assertEqual({crop.size for crop in call.args[1]}, {(96, 26)})  # the words, lying level, with an edge
+        return turn, segmenter.calls
+
+    def test_a_list_on_its_side_takes_the_turn_its_words_read_best_in(self):
+        self.assertEqual(self.turn(), (270, 0))  # and is not segmented to find it
+        self.assertEqual(self.turn(sure=(.95, .9)), (90, 0))
+        self.assertEqual(self.turn(found=[self.ON_END] * 3 + [self.LEVEL] * 6), (270, 0))  # many words are taken for level ones
+
+    def test_an_upright_list_is_settled_by_the_small_look_as_before(self):
+        self.assertEqual(self.turn(found=[self.LEVEL] * 6), (0, 0))
+        self.assertEqual(self.turn(found=[self.LEVEL] * 20 + [self.ON_END]), (0, 0))
+
+    def test_a_column_of_single_figures_stays(self):
+        """Its figures stand on end too, but it does not show more lines turned."""
+        self.assertEqual(self.turn(here=9), (0, 0))
+        self.assertEqual(self.turn(here=8), (0, 0))  # one line more is not enough
+        self.assertEqual(self.turn(here=0, aside=4), (0, 0))  # too few to tell
+
+    def test_words_that_read_the_same_either_way_say_nothing(self):
+        self.assertEqual(self.turn(sure=(.8, .8)), (0, 0))
+
+    def test_without_small_looks_the_full_check_decides(self):
+        self.assertGreater(self.turn(here=None, aside=None)[1], 0)
+
+
 class TurnUncheckedTest(unittest.TestCase):
     """A turn that could not be checked shows in the output, once; one that needed no segmenter does not."""
 
@@ -391,6 +547,78 @@ class AutoPageTurnTest(unittest.TestCase):
             self.assertEqual(seen["reconsider"], [((WIDTH, HEIGHT), {})])
             self.assertNotIn("hw_page_turn_degrees", doc.pages[0].signals)
             self.assertEqual(chooser.call_count, int(returned == 0))
+
+
+class PrintInTurnTest(unittest.TestCase):
+    """Print reads a page again in the turn the segmenter found, when no handwriting route takes the page (heocr#927)."""
+
+    def extract(self, first, again, *, abstained=0, turn=270, by_words=True, routed=False, says="קריאה במצב ישר"):
+        """The document, and the turns print read the page in. ``first`` and ``again`` are its confidence in the two readings."""
+        turns = []
+
+        def block(text, confidence):
+            return Block("text", text, page=0, bbox=[0, 0, 10, 10], ocr={"status": "unverified", "words": 3, "mean_confidence": confidence})
+
+        def printed(doc, index, page, w, h, kind, signals, text, flags, *args, **kwargs):
+            doc.pages.append(Page(index, w, h, kind, "ocr", signals, {"status": "ocr"}, list(flags)))
+            doc.blocks.append(block("קריאה על הצד", first))
+            return abstained
+
+        def kept(doc, index, page, w, h, kind, signals, text, flags, rendered=None, *, turn=None, **options):
+            turns.append(turn[0])
+            self.assertEqual(turn[1].size, (HEIGHT, WIDTH))
+            doc.pages.append(Page(index, w, h, kind, "ocr", {**signals, "ocr_page_turn_degrees": turn[0]}, {"status": "ocr"},
+                                  flags + ["ocr_page_turned"]))
+            doc.blocks.append(block(says, again))
+
+        def gate(doc, image, signals):
+            signals["hw_page_auto"] = {"handwritten": True, "routed": False}
+            return True
+
+        def reconsider(doc, image, scale, first, before, chars, **kwargs):
+            doc.pages[-1].signals["hw_page_auto"] = {"handwritten": True, "routed": routed}
+
+        def segmenter_turn(doc, reader, gray):
+            doc._hw_turned_by_words = by_words
+            return turn
+
+        with (patch("heocr.handwriting_page.gate", side_effect=gate),
+              patch("heocr.handwriting_page.reconsider", side_effect=reconsider),
+              patch("heocr.handwriting_page.print_settles", return_value=False),
+              patch("heocr.handwriting_page.segmenter_turn", side_effect=segmenter_turn),
+              patch("heocr.pdf.reader._ocr_page_kept", side_effect=kept),
+              patch("heocr.pdf.reader._ocr_page_print", side_effect=printed)):
+            doc = heocr.extract(png(sideways_page()), handwriting=AUTO, check_numbers=False)
+        return doc, turns
+
+    def test_a_page_the_handwriting_routes_leave_is_read_again_in_the_turn(self):
+        doc, turns = self.extract(60.0, 85.0)
+        self.assertEqual((turns, [block.text for block in doc.blocks], len(doc.pages)), ([270], ["קריאה במצב ישר"], 1))
+        self.assertIn("ocr_page_turned", doc.pages[0].flags)
+        self.assertEqual(doc.pages[0].signals["hw_page_turn_degrees"], 270)
+        self.assertFalse(doc.pages[0].signals["hw_page_auto"]["routed"])
+
+    def test_a_doubtful_second_reading_does_not_replace_the_first(self):
+        """A page of mostly wrong words is worse than a few scraps, however many letters it has."""
+        for first, again in ((40.0, 74.0), (85.0, 40.0), (0.0, 59.0)):
+            with self.subTest(first=first, again=again):
+                doc, turns = self.extract(first, again, says="קריאה במצב ישר עם הרבה מילים")
+                self.assertEqual((turns, [block.text for block in doc.blocks], len(doc.pages)), ([270], ["קריאה על הצד"], 1))
+                self.assertNotIn("ocr_page_turned", doc.pages[0].flags)
+
+    def test_a_turn_the_full_check_found_is_not_read_again(self):
+        doc, turns = self.extract(60.0, 85.0, by_words=False)
+        self.assertEqual((turns, [block.text for block in doc.blocks]), ([], ["קריאה על הצד"]))
+
+    def test_the_first_reading_comes_back_when_the_second_says_less(self):
+        doc, turns = self.extract(80.0, 85.0, says="קריאה")
+        self.assertEqual((turns, [block.text for block in doc.blocks], len(doc.pages)), ([270], ["קריאה על הצד"], 1))
+        self.assertNotIn("ocr_page_turned", doc.pages[0].flags)
+
+    def test_no_second_reading_without_a_turn_or_once_a_handwriting_route_has_the_page(self):
+        self.assertEqual(self.extract(60.0, 85.0, turn=0)[1], [])
+        self.assertEqual(self.extract(60.0, 85.0, abstained=None)[1], [])
+        self.assertEqual(self.extract(60.0, 85.0, routed=True)[1], [])
 
 
 def guarded(segmenter, reader):

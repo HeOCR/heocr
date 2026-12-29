@@ -9,13 +9,17 @@ import re
 import unicodedata
 from collections import Counter
 from difflib import SequenceMatcher
+from functools import partial
 from pathlib import Path
 from typing import NamedTuple
+
+from PIL import Image
 
 from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order, logical_with_plain_quotes
 from heocr.ocr.convention import CONVENTIONS, CantillationRouter, infer_convention
-from heocr.ocr.settle import SURE, digits_gone, latin_line, mostly_latin, pointed_words, quotes_as_seen, round_letters, settle, signed, values
+from heocr.ocr.settle import SURE, digits_gone, latin_line, maqaf_as_seen, mostly_latin, pointed_words, quotes_as_seen, round_letters, scan_punctuation, settle, signed, values
+from heocr.ocr.strokes import high_hyphens
 from heocr.progress import counted
 
 SCHEMA = "heocr.crnn.line.v1"
@@ -192,6 +196,7 @@ class LineReading(NamedTuple):
     scored: str | None = None
     unsure: frozenset[str] = frozenset()  # its Hebrew words with a letter under ``UNSURE_LETTER``
     signs: tuple[str, str] = ("", "")  # Tesseract's numbers and the model's where only a sign or a separator differs
+    high: frozenset[str] = frozenset()  # its hyphens that stand in the picture as high as a maqaf (``strokes.high_hyphens``)
     quoted: str | None = None  # ``text`` in its other order, where a gershayim or geresh beside Latin letters may be a quotation mark
 
 
@@ -232,9 +237,37 @@ def _lone_quote(text: str) -> bool:
     return opened
 
 
-def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: bool = True) -> LineReading:
+_NUMBER_LIST = re.compile(r"[\d,;. ]+")
+
+
+def _right_to_left_list(seen: str, first: str) -> bool:
+    """Whether a line of numbers, as it looks from the left, is a list that starts at the right: each comma of ``1 ,5 ,12`` stands
+    against the number at its right. Tesseract reads such a line from the left, so its order says nothing. One comma that
+    Tesseract has inside an amount (``12,500``) is no list."""
+    commas = len(re.findall(r"\d +[,;](?=\d)", seen))
+    if not commas or not _NUMBER_LIST.fullmatch(seen) or re.search(r"\d[,;] +\d", seen):
+        return False
+    return commas > 1 or not re.search(r"\d,\d{3}(?!\d)", first)
+
+
+def _goes_on_from_english(k: int, texts, boxes, cells=None) -> bool:
+    """Whether line ``k`` stands right under an English line, or under numbers that do: a list of numbers there goes on from the
+    left, however its commas stand. ``cells`` says which cell each line is in; only lines of one cell count."""
+    while True:
+        x0, y0, x1, y1 = boxes[k]
+        above = [j for j, (left, top, right, bottom) in enumerate(boxes)
+                 if j != k and (cells is None or cells[j] == cells[k]) and texts[j].strip() and top < y0
+                 and bottom <= (y0 + y1) / 2 and y0 - bottom < y1 - y0 and left < x1 and x0 < right]
+        if not above:
+            return False
+        k = max(above, key=lambda j: boxes[j][3])
+        if not _NUMBER_LIST.fullmatch(texts[k]):
+            return bool(re.search("[A-Za-z]{2}", texts[k])) and not re.search("[א-ת]", texts[k])
+
+
+def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: bool = True, english_above=None) -> LineReading:
     """The reading with its words in the order nearer to ``first``, Tesseract's text of the line, which knows its direction, and
-    with its look-alikes settled by it."""
+    with its look-alikes settled by it. ``english_above`` is called to ask whether the line goes on from an English one."""
     if not first.strip():
         return reading
     reading = reading._replace(text=settle_look_alikes(reading.text, first), left=reading.left and settle_look_alikes(reading.left, first))
@@ -246,7 +279,8 @@ def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: b
         reading = reading._replace(text=quoted)
     if reading.left is not None and reading.left != reading.text:
         english = re.search("[A-Za-z]{2}", reading.left) and not re.search("[א-ת]", reading.left + first)
-        if english or near(reading.left) > near(reading.text):
+        if english or near(reading.left) > near(reading.text) and not (
+                _right_to_left_list(reading.left, first) and not (english_above and english_above())):
             reading = reading._replace(text=reading.left)
     signs = signed(first), signed(reading.text)
     if sorted(signs[0]) == sorted(signs[1]):
@@ -266,7 +300,13 @@ def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: b
 
 LISTED = 3  # numbers with a comma and a space after them, at least, in a line that lists numbers
 _LISTED_NUMBER = re.compile(r"(?<![\d.])(?<!\d,)\d+(?=,\s+\d|\s+,\d)")
+_COMMA_BETWEEN = re.compile(r"\d\s*,\s*(?=\d)")
 _JOINED_NUMBERS = re.compile(r"(?<![\d./:-])(?<!\d,)\d+(?:,\d+)+(?![\d/:-]|[.,]\d)")
+
+
+def may_join_numbers(text: str) -> bool:
+    """Whether the line lists numbers and has two or more of them without a space between. An amount, "12,345", is no list."""
+    return len(_COMMA_BETWEEN.findall(text)) >= LISTED and _JOINED_NUMBERS.search(text) is not None
 
 
 def numbers_apart(text: str, other: str) -> str:
@@ -290,17 +330,44 @@ def numbers_apart(text: str, other: str) -> str:
     return _JOINED_NUMBERS.sub(apart, text)
 
 
+_DECIMAL = re.compile(r"(?:\d+|\d{1,3}(?:,\d{3})+)\.\d+")
+
+
+def with_point(first: str, unsure: str) -> str | None:
+    """Tesseract's text of a table cell with the decimal point that the model saw in its number, "79" for "7.9"; None where the
+    two differ in anything else. ``unsure``: a reading that the model isn't sure enough of to be taken whole. Tesseract often
+    misses the point, and the model is less sure of a number that has one."""
+    ours, theirs = figures(unsure), figures(first)
+    if len(ours) != 1 or len(theirs) != 1 or not _DECIMAL.fullmatch(ours[0]) or ours[0][-4:-3] == ".":  # "1.234" may be "1,234"
+        return None
+    whole = ours[0].replace(".", "")
+    return first.replace(theirs[0], ours[0]) if theirs[0] in (whole, whole.replace(",", "")) else None
+
+
+def _points_seen(reader, image, lines, boxes, refused) -> dict[int, LineReading]:
+    """The ``refused`` cells whose number has a decimal point by the model (``with_point``), by their place in ``lines``."""
+    asked = [k for k in refused if len(found := figures(lines[k].text)) == 1 and "." not in found[0] and len(found[0]) > 1
+             and not any(word.inserted for word in lines[k].words)]
+    if not asked or not isinstance(reader, CrnnReader):
+        return {}
+    unsure = zip(asked, reader.read_many([image.crop(boxes[k]) for k in asked], gated=False))
+    return {k: LineReading(text, reading.figures, confidence=reading.confidence)
+            for k, reading in unsure if reading and (text := with_point(lines[k].text, reading.text))}
+
+
 def _settles_words(reader) -> bool:
     """Whether the model is the reader of modern scans (or the caller's own), for which ``settle_unsure_words`` was chosen."""
     return getattr(reader, "settles_words", True)
 
 
 def _settled_by(reader, reading: LineReading, words) -> str:
-    """The line with Tesseract's words where its reader is unsure, or for older print with Tesseract's niqqud on single words
-    and its form of geresh and gershayim."""
+    """The line with the maqafs Tesseract saw and the picture bears out, and with its words where the line's reader is unsure, or for older print with
+    Tesseract's niqqud on single words and its form of geresh and gershayim."""
     if _settles_words(reader):
-        return settle_unsure_words(reading.text, reading.unsure, words)
-    return quotes_as_seen(pointed_words(reading.text, words), words)
+        text = settle_unsure_words(reading.text, reading.unsure, words)
+    else:
+        text = quotes_as_seen(pointed_words(reading.text, words), words)
+    return maqaf_as_seen(text, words, reading.high)
 
 
 def _sureness(line) -> float:
@@ -330,7 +397,7 @@ def number_reading(words, text: str, reading: LineReading, bbox) -> dict:
         return {"first": reading.signs[0], "second": reading.signs[1], "first_confidence": None, "second_confidence": None,
                 "second_model": "crnn", "bbox": [round(v, 2) for v in bbox], "used": False}
     sure_first = [confidence for figure, confidence in tesseract_figures(words) if figure in only_first]
-    named = [" ".join(filter(None, [*((only - Counter(sign.lstrip("+-") for sign in signs.split())).elements()), signs]))  # "-17", and not "17 -17"
+    named = [" ".join(filter(None, [*((only - Counter(sign.lstrip("+-±") for sign in signs.split())).elements()), signs]))  # "-17", and not "17 -17"
              for only, signs in zip((only_first, only_second), reading.signs)]
     return {"first": named[0], "second": named[1],
             "first_confidence": round(min(sure_first), 1) if sure_first else None,
@@ -409,11 +476,14 @@ class CrnnReader:
             raise ValueError("CRNN model SHA-256 mismatch")
         try:
             import numpy as np
-            import onnxruntime as ort
+            from heocr._onnx import runtime
+
+            ort = runtime()
         except ImportError as exc:
             raise ValueError("CRNN needs the optional heocr[crnn] dependencies") from exc
 
         options = ort.SessionOptions()
+        options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
         try:
@@ -496,8 +566,8 @@ class CrnnReader:
         image = crop.convert("L").resize((width, self.height), Image.Resampling[self.resample.upper()])
         return width, (1.0 - self._np.asarray(image, dtype=self._np.float32) / 255.0)
 
-    def _read(self, frames, *, word_confidence=False, alternatives=True) -> LineReading | None:
-        """One line's reading from its frames; None below the model's minimum confidence."""
+    def _read(self, frames, *, word_confidence=False, alternatives=True, gated=True) -> LineReading | None:
+        """One line's reading from its frames; None below the model's minimum confidence, unless ``gated`` is false."""
         np = self._np
         tokens = frames.argmax(axis=-1)
         probabilities = np.exp(frames - frames.max(axis=-1, keepdims=True))
@@ -505,7 +575,7 @@ class CrnnReader:
         best = probabilities.max(axis=-1)
         # The mean over the frames that emit a character; a line that emits none is empty.
         confidence = float(best[tokens != 0].mean()) if (tokens != 0).any() else None
-        if self.min_confidence is not None and confidence is not None and confidence < self.min_confidence:
+        if gated and self.min_confidence is not None and confidence is not None and confidence < self.min_confidence:
             return None
         characters, sure = ctc_characters(tokens, self.alphabet, best, WIDE_GAP * self.height / STRIDE)
         characters = round_letters(characters)
@@ -571,14 +641,23 @@ class CrnnReader:
         text, order = self._logical(visual)
         return _canonical_mark_order(text, order) if self.canonical_marks else (text, order)
 
+    def _with_high(self, reading: LineReading | None, crop, frames) -> LineReading | None:
+        """The reading with those of its hyphens that stand as high as a maqaf in the line's picture."""
+        if reading is None or not re.search("[א-ת][\u0591-\u05c7]*-", reading.text):
+            return reading
+        tokens = [int(token) for token in frames.argmax(axis=-1)]
+        starts = [k for k, token in enumerate(tokens) if token and token != (tokens[k - 1] if k else 0)]
+        text, order = self._output_logical(ctc_characters(tokens, self.alphabet)[0])
+        return reading._replace(high=high_hyphens(self._tensor(crop)[1], text, [(starts[k] + 0.5) * STRIDE for k in order]))
+
     def recognize_many(self, crops, *, word_confidence=False, alternatives=True):
         """Read lines as text, or return LineReading objects when scores are requested."""
         readings = self.read_many(crops, word_confidence=word_confidence, alternatives=alternatives)
         return readings if word_confidence else [None if reading is None else reading.text for reading in readings]
 
     def read_many(self, crops, *, word_confidence=False, alternatives=True, convention_evidence=None,
-                  progress=None) -> list[LineReading | None]:
-        """Read many line crops: each line's text and figures, or None below the model's minimum confidence.
+                  progress=None, gated=True) -> list[LineReading | None]:
+        """Read many line crops: each line's text and figures, or None below the model's minimum confidence, unless ``gated`` is false.
 
         Dynamic batches group at most BATCH_LINES crops of similar widths and
         keep scores inside each crop's unpadded frames. ``progress`` is called with the number of lines read after each batch.
@@ -587,12 +666,12 @@ class CrnnReader:
         results: list[LineReading | None] = [None] * len(crops)
         read = 0
         for group, frames, tags in self._run_many(crops, convention_evidence):
-            readings = [self._read(line, word_confidence=word_confidence, alternatives=alternatives)
+            readings = [self._read(line, word_confidence=word_confidence, alternatives=alternatives, gated=gated)
                         for line in frames]
             if self.pointing_prior is not None:
                 readings = self.pointing_prior.reread(self, frames, readings, tags)
-            for i, reading in zip(group, readings, strict=True):
-                results[i] = reading
+            for i, line, reading in zip(group, frames, readings, strict=True):
+                results[i] = self._with_high(reading, crops[i], line)
             read += len(group)
             if progress is not None:
                 progress(read)
@@ -1267,9 +1346,44 @@ def pointed_blocks(doc, blocks, image, scale: float) -> tuple[int, dict | None]:
     return _set_line_texts((*lines[k], text) for k, text in zip(keep, texts, strict=True) if not lines[k][1]._inserted), signal
 
 
+SIGNED_LINE = 10  # times its height: a wider line holds more than one short figure
+_MEASURED = re.compile(r"\d+(?:[.,]\d+)?(?:°[CF]?|[%₪$€£])|\d+[.,]\d{1,2}|(?P<bare>\d+)")
+
+
+def signed_figures(reader, crops, texts, **options) -> dict[int, LineReading]:
+    """The lines that hold one figure with a sign before it, by their place in ``crops``. The model saw few signs in training:
+    a plus it drops, or writes as a 4 or a minus, and "±" lowers its confidence until the whole line is refused and
+    Tesseract's "1790" stays for "+17°C". So the sign is told by its ink (``plusminus.leading_sign``) and the model reads
+    the figure without it, by its own minimum confidence. A plus or minus before a bare whole number is left alone: "18+" and
+    "5-" look the same in a Hebrew line. ``texts``: Tesseract's lines, for the record."""
+    from heocr.ocr.plusminus import leading_sign
+
+    found = {i: sign for i, crop in enumerate(crops)
+             if 0 < crop.height and crop.width <= SIGNED_LINE * crop.height and (sign := leading_sign(crop))}
+    bare = []
+    for i, (_, end, _) in found.items():
+        gray = crops[i].convert("L")
+        margin = round(CROP_MARGIN_X * gray.height)
+        figure = gray.crop((end + 1, 0, gray.width, gray.height))
+        paper = sorted(gray.tobytes())[int(0.9 * gray.width * gray.height)]
+        image = Image.new("L", (figure.width + margin, gray.height), paper)
+        image.paste(figure, (margin, 0))
+        bare.append(image)
+    out = {}
+    for (i, (sign, _, apart)), reading in zip(found.items(), reader.read_many(bare, **options) if bare else (), strict=True):
+        match = reading and _MEASURED.fullmatch(reading.text.strip())
+        if not match or match["bare"] and sign != "±":
+            continue
+        text = f"{sign}{' ' if apart and sign == '±' else ''}{match[0]}"
+        number = sign + _FIGURE.match(match[0])[0]
+        before = " ".join(signed(texts[i]))
+        out[i] = reading._replace(text=text, left=text, signs=("", "") if text == texts[i] or before == number else (before, number), quoted=None)
+    return out
+
+
 def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numeric_review=None, lists_reader=None) -> int:
-    """Read the existing prose boxes in order. Return the change in character count. ``lists_reader``: the model that
-    knows the spaces in lists of numbers (``numbers_apart``)."""
+    """Read the existing prose boxes in order. Return the change in character count. ``lists_reader`` gives the
+    model that knows the spaces in lists of numbers (``numbers_apart``); it is asked for only when a line needs it."""
     from heocr.contract import time_up
     from heocr.textflags import text_flags
 
@@ -1292,28 +1406,36 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
     flat = [box for _, boxes in work for box in boxes]
     doc._pointed_probe = None
     marks = _pointed_plan(doc, reader, image, flat, [line for block, _ in work for line in block.lines], everything)
+    with_sign = signed_figures(reader, [image.crop(box) for box in flat], [line.text for block, _ in work for line in block.lines],
+                               **{key: value for key, value in options.items() if key == "word_confidence"})
     position = 0
+    pauses = []
     for block, boxes in work:
         readings = everything[position:position + len(boxes)]
+        own_sign = [None if line._inserted else with_sign.get(position + k) for k, line in enumerate(block.lines)]
         position += len(boxes)
         original = block.text
-        readings = [reading and ordered_as(reading, line.text, line._words, restore_slashes=_settles_words(reader))
-                    for line, reading in zip(block.lines, readings, strict=True)]
+        above = partial(_goes_on_from_english, texts=[line.text for line in block.lines], boxes=[line.bbox for line in block.lines])
+        readings = [reading and ordered_as(reading, line.text, line._words, restore_slashes=_settles_words(reader), english_above=partial(above, k))
+                    for k, (line, reading) in enumerate(zip(block.lines, readings, strict=True))]
         readings = [reading and reading._replace(text=_settled_by(reader, reading, line._words)) for line, reading in zip(block.lines, readings, strict=True)]
-        joined = [k for k, reading in enumerate(readings) if lists_reader and reading and _JOINED_NUMBERS.search(reading.text)]
-        for k, other in zip(joined, lists_reader.read_many([image.crop(boxes[k]) for k in joined]) if joined else ()):
+        joined = [k for k, reading in enumerate(readings) if lists_reader and reading and may_join_numbers(reading.text)]
+        cells = lists_reader() if joined else reader
+        for k, other in zip(joined, cells.read_many([image.crop(boxes[k]) for k in joined]) if cells is not reader else ()):
             if other is not None:
                 readings[k] = readings[k]._replace(text=numbers_apart(readings[k].text, other.text))
         latin = [reading and _left_to_tesseract(line.text, reading) for line, reading in zip(block.lines, readings, strict=True)]
         readings = [entry if entry and entry.text != line.text else reading for entry, line, reading in zip(latin, block.lines, readings, strict=True)]
         latin = [entry and entry.text == line.text and entry for entry, line in zip(latin, block.lines, strict=True)]
+        latin = [None if sign else line for line, sign in zip(latin, own_sign, strict=True)]
         notes = [number_reading(line._words, line.text, reading, line.bbox) for line, reading in zip(block.lines, latin, strict=True) if reading and any(reading.signs)]
         if notes and NUMBER_FLAG not in block.flags:
             block.flags.append(NUMBER_FLAG)
         readings = [None if line else reading for line, reading in zip(latin, readings, strict=True)]
-        kept = [reading is not None and (line._inserted or _unwritable_for(reader, line.text)
+        readings = [sign or reading for reading, sign in zip(readings, own_sign, strict=True)]
+        kept = [reading is not None and not sign and (line._inserted or _unwritable_for(reader, line.text)
                                            or comparison_lost(line.text, reading.text))
-                for line, reading in zip(block.lines, readings, strict=True)]
+                for line, reading, sign in zip(block.lines, readings, own_sign, strict=True)]
         doubtful = any(reading is None and not line for line, reading in zip(latin, readings, strict=True))
         if any(kept):  # Tesseract's line stays: the model has no character for what is printed there, or cannot see it
             block.flags.append("crnn_characters_missing")
@@ -1347,6 +1469,8 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
 
                     line._scan_digits = corroborated(line._scan_digits, reading.text, reading.figures)
                     line._scan_verified = True
+                if line.text.startswith(("-", "–", "—")) or "…" in line.text or "..." in line.text:
+                    pauses.append((block, line, line.text, box))
                 line.text = reading.text
                 if reading.words is not None:  # the scores belong to the model's own text; words a repair changed lose theirs
                     line.words, line._word_source = reading.words, reading.scored
@@ -1376,6 +1500,9 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
         difference += punctuation.apply(max(1, round(scale * 72)))
     if marks is not None:  # last, on the lines as they now read: the marks go onto those letters
         difference += _mark_page_lines(doc, marks, [(block, line) for block, _ in work for line in block.lines], image, flat)
+    if pauses:  # the pointed reader can also have replaced the line
+        difference += _set_line_texts((block, line, scan_punctuation(line.text, first, image, box))
+                                      for block, line, first, box in pauses)
     return difference
 
 
@@ -1458,13 +1585,16 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
         for i, line in zip(again, frames, strict=True):
             readings[i] = _marks_again(readings[i], line, reader.alphabet)
     out = []
+    places = {i: place for place, (_, i) in enumerate(read)}
+    above = partial(_goes_on_from_english, texts=[line.text for line, _ in read], boxes=[line.bbox for line, _ in read])
     for i, (piece, reading) in enumerate(zip(pieces, readings)):
         line = first.get(i)
         before = line.text if line is not None else ""
         if reading is not None:
             seen = [(word.text, word.confidence) for word in line.words] if line is not None else ()
-            reading = ordered_as(reading, before, seen, restore_slashes=_settles_words(reader))
-            reading = reading._replace(text=_settled_by(reader, reading, seen)) if not _settles_words(reader) else reading
+            reading = ordered_as(reading, before, seen, restore_slashes=_settles_words(reader),
+                                 english_above=partial(above, places[i]) if line is not None else None)
+            reading = reading._replace(text=_settled_by(reader, reading, seen) if not _settles_words(reader) else maqaf_as_seen(reading.text, seen, reading.high))
         latin = _left_to_tesseract(before, reading) if line is not None and reading is not None else None
         if latin and latin.text != before:
             reading = latin
@@ -1550,14 +1680,14 @@ def _apart_at_boxes(image, line, text: str) -> str:
     return text
 
 
-def reread_lines(doc, image, lines, *, whole_rows: bool = False) -> list[LineReading] | None:
+def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> list[LineReading] | None:
     """Read OCR lines (boxes in pixels of ``image``) with the CRNN; None when any line cannot be read.
 
     Used for table cells, where Tesseract found the lines. A line Tesseract read as blank stays blank (a CRNN
     invents text for rules and specks). A line below the model's minimum confidence, with print the model has no
-    character for, or where the model saw nothing keeps Tesseract's text,
+    character for, or where the model saw nothing keeps Tesseract's text (with the decimal point of the model's number, ``with_point``),
     and a group where the CRNN read no line, a line whose box is empty, or an expired time limit leaves the
-    whole group to Tesseract.
+    whole group to Tesseract. ``cells`` says which cell each line is in, when they are not all of one.
     """
     from heocr.contract import time_up
 
@@ -1571,12 +1701,19 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False) -> list[LineRea
     to_read = [k for k, line in enumerate(lines) if line.text.strip()]
     options = {"convention_evidence": [lines[k].text for k in to_read]} if getattr(reader, "convention_aware", False) is True else {}
     found = dict(zip(to_read, reader.read_many([image.crop(boxes[k]) for k in to_read], **options)))
+    pointed = {} if whole_rows or not _settles_words(reader) else _points_seen(reader, image, lines, boxes, [k for k in to_read if found[k] is None])
     readings = []
     read_any = False
+    above = partial(_goes_on_from_english, texts=[line.text for line in lines], boxes=[line.bbox for line in lines],
+                    cells=range(len(lines)) if whole_rows else cells)
     for k, line in enumerate(lines):
+        if k in pointed:
+            readings.append(pointed[k])
+            read_any = True
+            continue
         reading = found[k] if k in found else LineReading("")
         seen = [(word.text, word.confidence) for word in line.words]
-        reading = reading and ordered_as(reading, line.text, seen, restore_slashes=_settles_words(reader))
+        reading = reading and ordered_as(reading, line.text, seen, restore_slashes=_settles_words(reader), english_above=partial(above, k))
         if reading and (whole_rows or not _settles_words(reader)):
             reading = reading._replace(text=_settled_by(reader, reading, seen))
         if reading is not None and len(line.words) > 1:
@@ -1604,11 +1741,13 @@ def read_row_tables(doc, image, tables) -> dict[int, tuple[str | None, dict | No
     The last entry holds the figures the model saw before settling its text against Tesseract."""
     from heocr.ocr.tesseract import OcrLine
 
-    pieces = [piece for table in tables if not table.row_major
-              for row in table.rows for cell in row for piece in cell if piece.text.strip()]
+    pieces, cells = [], []
+    for cell in (cell for table in tables if not table.row_major for row in table.rows for cell in row):
+        pieces += (inside := [piece for piece in cell if piece.text.strip()])
+        cells += [id(cell)] * len(inside)
     lines = [OcrLine(piece.text, piece.bbox, [word.confidence for word in piece.words], words=list(piece.words)) for piece in pieces]
     seen = [k for k, line in enumerate(lines) if (box := line_box(image, line.bbox, 1.0, CROP_MARGIN_X, CROP_MARGIN_Y))[0] < box[2] and box[1] < box[3]]
-    readings = reread_lines(doc, image, [lines[k] for k in seen]) if seen else None
+    readings = reread_lines(doc, image, [lines[k] for k in seen], cells=[cells[k] for k in seen]) if seen else None
     out = {}
     for k, reading in zip(seen, readings or ()):
         line = lines[k]

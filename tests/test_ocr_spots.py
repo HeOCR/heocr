@@ -1,6 +1,8 @@
 """Short pieces of text that no line covers (heocr.pdf.ocrspots). The pages are drawn here and say nothing real."""
 
 from dataclasses import replace
+import hashlib
+from pathlib import Path
 import unittest
 from unittest import mock
 
@@ -9,6 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrUnavailable, OcrWord, Tesseract
 from heocr.pdf import ocrspots
 from heocr.pdf.ocrspots import Spot, find, into_rows, place, recover, sure_text
+from tests.test_external_producer import TESSDATA_BEST_HEB
 from tests.test_ocr_determinism import tesseract_with_heb
 
 # For tests elsewhere that count the readings of a made-up page with text left out of it.
@@ -70,6 +73,15 @@ class FindTest(unittest.TestCase):
         for found, drawn in zip(spot.bbox, (200, 340, 238, 366)):
             self.assertAlmostEqual(found, drawn, delta=3)
         self.assertEqual(spot.marks, 2)
+
+    def test_the_height_of_the_words_can_be_given(self) -> None:
+        image, _, result = page()
+        spot, = find(image, result).spots
+        given, = find(image, result, typical=spot.height + 3).spots
+        self.assertEqual(given.height, spot.height + 3)
+        with mock.patch("heocr.pdf.ocrspots.find", wraps=find) as looked:
+            recover(Reader(("12", 96)), lambda: None, image, result, typical=spot.height + 3)
+        self.assertEqual(looked.call_args.args[3], spot.height + 3)
 
     def test_a_page_read_whole_has_none(self) -> None:
         image, _, result = page(read=range(6))
@@ -321,12 +333,15 @@ class RealTesseractTest(unittest.TestCase):
             numbers = Tesseract.find(lang="eng", psm=7)
         except OcrUnavailable:
             pass
-        got = recover(Tesseract.find(), lambda: numbers, image, OcrResult(lines))
+        engine = Tesseract.find()
+        got = recover(engine, lambda: numbers, image, OcrResult(lines))
         self.assertEqual(len(got.added) + len(got.unread), 4)  # read or reported, none gone in silence
         read = [item.text for item in got.result.lines[8:]]
         self.assertEqual(read, [figure for k, figure in enumerate(figures) if k % 2 or figure in read])
-        if numbers is not None:
-            self.assertGreaterEqual(len(got.added), 1)  # how many depends on the installed models
+        heb = Path(engine.tessdata) / "heb.traineddata"
+        # How many depends on the installed models: with tessdata_best's heb none is read surely, and all four are reported.
+        if numbers is not None and hashlib.sha256(heb.read_bytes()).hexdigest() != TESSDATA_BEST_HEB:
+            self.assertGreaterEqual(len(got.added), 1)
 
 
 if __name__ == "__main__":

@@ -183,8 +183,10 @@ class PointingPrior:
 
     def __init__(self, model, expected_sha256):
         try:
-            import onnxruntime as ort
+            from heocr._onnx import runtime
             from tokenizers import Tokenizer
+
+            ort = runtime()
         except ImportError as exc:
             raise ValueError("the local pointing prior requires heocr[nakdan]") from exc
         data = Path(model).read_bytes()
@@ -192,6 +194,7 @@ class PointingPrior:
         if self.sha256 != pin_sha256(expected_sha256):
             raise ValueError("pointing prior SHA-256 mismatch")
         options = ort.SessionOptions()
+        options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
         options.intra_op_num_threads = 4
         options.inter_op_num_threads = 1
         try:
