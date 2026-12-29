@@ -1,0 +1,1 @@
+- **Keep short rows of a scanned table separate.** Check for short dividers at established column boundaries before reading the cells. Flag a doubtful division for review.

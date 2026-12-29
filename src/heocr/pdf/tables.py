@@ -74,6 +74,8 @@ class Table:
     ink: object | None = field(default=None, repr=False, compare=False)
     # Where a character counts as standing, by its id: a phrase that runs over a column line stays whole in one cell.
     points: dict[int, tuple[float, float]] = field(default_factory=dict, repr=False, compare=False)
+    # Row boundaries can be hidden by a full row of placeholders in a scan.
+    ys: list[float] = field(default_factory=list, repr=False, compare=False)
 
 
 @dataclass
@@ -561,7 +563,7 @@ def _grid(hs: list[Rule], vs: list[Rule], *, require_closed: bool) -> Table | No
             elif r > r0 and c == c0:
                 row.append({"box": None, "colspan": c1 - c0 + 1, "rowspan": 1, "placeholder": True, "col": c})
         grid_rows.append(row)
-    return Table([xs[0], ys[0], xs[-1], ys[-1]], grid_rows, flags, list(xs))
+    return Table([xs[0], ys[0], xs[-1], ys[-1]], grid_rows, flags, list(xs), ys=list(ys))
 
 
 def _rows_independent(hs: list[Rule], vs: list[Rule], xs: list[float], ys: list[float]) -> Table:

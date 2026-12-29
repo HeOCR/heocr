@@ -56,7 +56,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     text_rows,
     unrotate_box,
 )
-from heocr.pdf import numberflags, ocrfound, ocrmerged, ocrretryfigures, ocrspots, regiontext
+from heocr.pdf import numberflags, ocrfound, ocrmerged, ocrretryfigures, ocrspots, regiontext, shortdividers
 from heocr.pdf.across_columns import tables_without_columns
 from heocr.pdf.column_lists import cells_from_text, lists_in_columns, put_list
 from heocr.pdf.pdfium_lock import PDFIUM
@@ -6054,6 +6054,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         for block in t_blocks:
             tidy(block)  # D3g: learned proposals only; ruled grids are never reshaped
             desnake(block)
+        for flag in (shortdividers.RECOVERED, shortdividers.UNCERTAIN):
+            if count := sum(flag in b.flags for b in t_blocks):
+                flags = flags + [flag]
+                signals[flag] = count
         _place_tables(doc, first, t_blocks)
         read += in_cells
         flags = flags + ["ocr_tables"]
@@ -6617,6 +6621,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
     if redactions := regiontext.redacted_cells(image, scale, grids):
         # OCR reads a blacked-out box as a symbol or two: no reader sees it.
         image = regiontext.blank_boxes(image, redactions, max(2, round(regiontext.REDACTION_PAD_PT * scale)))
+    if text_scale is None:
+        grids = [shortdividers.recover(g, image, scale) if PROPOSED not in g.flags else g for g in grids]
     ox, oy = offset
     layout = (doc._ocr_settings or {}).get("layout") == "v1"
     locate_numbers = _number_flags_enabled(doc)
@@ -6646,11 +6652,16 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     continue
                 x0, y0, x1, y1 = cell["box"]
                 cell_bbox = [x0 + ox, y0 + oy, x1 + ox, y1 + oy]
+                doubtful = cell.get(shortdividers.UNCERTAIN)
+                if doubtful:
+                    doc.unread.append(Unread(scope="block", reason=shortdividers.UNCERTAIN, page=index,
+                                             bbox=cell_bbox.copy(), detail="Possible broken cell divider. Check the whole cell."))
                 crop, faint, in_cell = _cell_to_read(image, cell["box"], scale, ticks)
                 if crop is None:
                     signs = tickboxes.in_cell("", None, in_cell, dpi)
                     out_row.append(Cell(signs, colspan=cell["colspan"], rowspan=cell["rowspan"], bbox=cell_bbox,
-                                        flags=[*(["ocr_checkbox"] if in_cell else []), *(["redaction_box"] if cell.get("redacted") else [])]))
+                                        flags=[*(["ocr_checkbox"] if in_cell else []), *(["redaction_box"] if cell.get("redacted") else []),
+                                               *([shortdividers.UNCERTAIN] if doubtful else [])]))
                     read += len(signs.replace(" ", ""))
                     continue
                 inked += 1
@@ -6866,6 +6877,8 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                 if locate_numbers and not cell_crnn:
                     window = cell_window(image, cell["box"], scale, whole=widened)
                     boxes = _cell_number_boxes(text, result, geometry, window, scale, offset)
+                if doubtful:
+                    cell_flags.append(shortdividers.UNCERTAIN)
                 output_cell = Cell(text, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=cell_flags,
                                    readings=readings, bbox=cell_bbox, number_boxes=boxes)
                 out_row.append(output_cell)
