@@ -42,7 +42,8 @@ class StandInSession:
 
 def reader(seen, **options):
     chars = ["", *handwriting_reader.load_alphabet(ALPHABET)]
-    onnxruntime = SimpleNamespace(SessionOptions=SimpleNamespace, InferenceSession=lambda *args, **kwargs: StandInSession(seen, chars))
+    onnxruntime = SimpleNamespace(disable_telemetry_events=lambda: None, SessionOptions=SimpleNamespace,
+                                  InferenceSession=lambda *args, **kwargs: StandInSession(seen, chars))
     with patch.dict(sys.modules, {"onnxruntime": onnxruntime}):
         return handwriting_reader.HandwritingLineReader(Path(__file__), ALPHABET, PRIORS, **options)
 

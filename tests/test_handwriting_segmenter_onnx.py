@@ -80,7 +80,9 @@ class OnnxSegmenterPinTest(unittest.TestCase):
 class LinesAcrossTest(unittest.TestCase):
     def segmenter(self, ends, shapes):
         import numpy as np
-        import onnxruntime
+        from heocr._onnx import runtime
+
+        onnxruntime = runtime()
 
         from heocr.handwriting_seg_onnx import OnnxBllaSegmenter
 

@@ -348,7 +348,9 @@ def log_softmax(z: np.ndarray) -> np.ndarray:
 
 class Model:
     def __init__(self, backbone, head):
-        import onnxruntime as ort
+        from heocr._onnx import runtime
+
+        ort = runtime()
 
         backbone = str(backbone)
         options = ort.SessionOptions()
