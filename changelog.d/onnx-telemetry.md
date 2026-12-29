@@ -1,0 +1,1 @@
+- On a Mac with ONNX Runtime 1.32.0, HeOCR could send technical usage events to Microsoft. No document content was found in those events. HeOCR now turns off this reporting before it loads ONNX Runtime.
