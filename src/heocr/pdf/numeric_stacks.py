@@ -105,8 +105,7 @@ def without_edge_prose(table: TableRows) -> TableRows:
             if any(word.bbox[0] < x < word.bbox[2] for word in words for x in cuts):
                 count += 1
                 take = distance
-            else:
-                break
+            # A line in between may happen to fit the cuts. It gives no evidence itself.
         if count < 2 or take == len(rows):
             return 0
         # A side-by-side paragraph can share a baseline with real cells.

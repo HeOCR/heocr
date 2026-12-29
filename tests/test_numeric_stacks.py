@@ -185,6 +185,14 @@ class ProseAtEdgeTest(unittest.TestCase):
         self.assertEqual(other, [])
         self.assertEqual(len(part.rows), len(rows))
 
+    def test_one_line_can_fit_the_cuts_by_chance_inside_a_paragraph(self):
+        paragraph = [self.first, "Boats for the island leave when ice melts in the spring.", self.second]
+        middle = printed(paragraph[1], 200, 60)
+        self.assertFalse(any(w.bbox[0] < x < w.bbox[2] for w in middle.words for x in X[2:]))
+        part, other = self.layout([*years(2000), *paragraph])
+        self.assertEqual(other, paragraph)
+        self.assertEqual(texts(part), years(2000))
+
     def test_prose_beside_the_first_row_is_not_a_separate_band(self):
         rows = [self.first, self.second, *years(2000)]
         part, other = self.layout(rows, overlap=True)
