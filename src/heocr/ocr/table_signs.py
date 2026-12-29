@@ -42,6 +42,14 @@ def _bar(image, share):
     return False
 
 
+def _leading_rule(image):
+    """A ruling beside the amount can become an extra one in the first pass."""
+    import numpy as np
+
+    column = np.asarray(image.convert("L"))[:, :max(1, image.height // 2)]
+    return image.height >= 8 and (column < 155).all(axis=0).any()
+
+
 def _descender(image):
     """A section mark can look like a digit, but extends below the digit line."""
     from statistics import median
@@ -119,7 +127,7 @@ def check(image, text, first, raw="", *, isolated=False):
             return text, True
         # An extra thin one can vanish at the edge. A different first
         # digit alone is weak evidence, especially in a rejected reading.
-        if other == "1" + value and _AMOUNT.fullmatch(other):
+        if other == "1" + value and _AMOUNT.fullmatch(other) and not _leading_rule(image):
             return text, True
         # RTL reordering can swap the endpoints. Warn in either order,
         # but never restore a range from reversed or rejected evidence.

@@ -46,6 +46,15 @@ class TableSignsTest(unittest.TestCase):
                 self.assertEqual(table_signs.check(crop, chosen, first), (chosen, True))
         self.assertEqual(table_signs.check(crop, "B7 report", "B8 report"), ("B7 report", False))
 
+    def test_a_ruling_is_not_evidence_of_a_lost_one(self):
+        crop = Image.new("L", (100, 30), 255)
+        pen = ImageDraw.Draw(crop)
+        pen.rectangle((19, 4, 29, 25), 0)
+        pen.line((3, 0, 3, 29), 0)
+        self.assertEqual(table_signs.check(crop, "7", "17"), ("7", False))
+        self.assertEqual(table_signs.check(crop, "7", "7", "17"), ("7", False))
+        self.assertEqual(table_signs.check(crop, "7", "§7"), ("7", True))
+
     def test_ordinary_disagreement_is_not_a_sign_warning(self):
         crop = Image.new("L", (100, 30), 255)
         for chosen, other in (("68", "88"), ("24", "4"), ("7,052", "7.052"),
