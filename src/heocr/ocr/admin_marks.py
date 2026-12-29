@@ -1,7 +1,7 @@
 """Confirm disputed clause markers, dates, separators, and email domain case on local print crops."""
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from math import ceil, floor
 import re
@@ -10,6 +10,7 @@ from PIL import Image, ImageOps
 
 from heocr import repairs
 from heocr.contract import Block, Line, time_up
+from heocr.ocr import list_gaps
 from heocr.ocr.boundary_punctuation import _overlap
 from heocr.ocr.contact_fields import _EMAIL
 from heocr.ocr.tesseract import OcrLine, OcrUnavailable, OcrWord
@@ -362,7 +363,7 @@ def _confirm_margin(doc, candidates):
     return accepted
 
 
-def review(doc, engine, blocks, sources, image, scale, page) -> tuple[int, int]:
+def review(doc, engine, blocks, sources, image, scale, page, *, numbers=None) -> tuple[int, int]:
     """Return the number of corroborated edits and the non-space character change."""
     jobs, stops, domains = [], [], []
     guides = _clause_guides(blocks, sources)
@@ -391,11 +392,14 @@ def review(doc, engine, blocks, sources, image, scale, page) -> tuple[int, int]:
     # Leave the original review requests first within the per-page budget.
     jobs.extend(stops[:MAX_CROPS - len(jobs)])
     jobs.extend(domains[:MAX_CROPS - len(jobs)])
-    if not jobs or time_up(doc):
+    gaps = []
+    if len(jobs) < MAX_CROPS and getattr(numbers, "lang", None) == "eng" and not time_up(doc):
+        gaps = list(list_gaps.candidates(blocks, sources, image, {id(job.line) for job in jobs}, MAX_CROPS - len(jobs)))
+    if not (jobs or gaps) or time_up(doc):
         return 0, 0
     doc._ocr_engines["admin_marks_review", page] = True
     try:
-        results = engine.recognize_line_batch([job.crop for job in jobs], round(scale * 72))
+        results = engine.recognize_line_batch([job.crop for job in jobs], round(scale * 72)) if jobs else []
     except OcrUnavailable:
         return 0, 0
     if len(results) != len(jobs) or time_up(doc):
@@ -405,6 +409,15 @@ def review(doc, engine, blocks, sources, image, scale, page) -> tuple[int, int]:
         if replacement := _confirmed(job.edit, job.boxes, result):
             (margin if job.edit.replacement is None else accepted).append((job, replacement))
     accepted.extend(_confirm_margin(doc, margin))
+    if gaps and not time_up(doc):
+        for row, marker, margin, crop in list_gaps.confirm(doc, numbers, gaps, round(scale * 72)):
+            start = len(row.line.text) - len(row.line.text.lstrip())
+            end = start + (len(row.marker.text) if row.marker else 0)
+            edit = Edit(start, end, marker, (row.anchor,), None if row.marker else margin)
+            source = row.source
+            if row.marker:
+                source = replace(source, words=[replace(row.marker, text=marker), *source.words[1:]])
+            accepted.append((Job(row.block, row.line, source, edit, crop, []), marker))
     touched, delta = {}, 0
     for job, replacement in accepted:
         block, line, edit = job.block, job.line, job.edit

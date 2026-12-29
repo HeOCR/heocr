@@ -6090,7 +6090,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if review_admin_marks:
             from heocr.ocr.admin_marks import review
 
-            changes, delta = review(doc, engine, doc.blocks[first:], line_records.by_line, page_image, scale, index)
+            changes, delta = review(doc, engine, doc.blocks[first:], line_records.by_line, page_image, scale, index,
+                                    numbers=numbers)
             if changes:
                 read += delta
                 flags = flags + ["ocr_admin_marks"]
