@@ -4,7 +4,7 @@ import unittest
 
 from heocr.contract import Block, Cell, Document
 from heocr.ocr import signed_rows
-from tests.synth.numeric_scan import signed_sheet
+from tests.synth.signed_scan import signed_sheet
 
 
 def sheet(mark, reading, peers=("+2.3", "1.2 +"), flags=()):

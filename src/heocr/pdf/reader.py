@@ -5097,7 +5097,6 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     direction of a table that another reading of the page found, with several rows of print in one of its rows: the page
     holds a table then, whose names may be long, and its columns run the way they did there. ``inked`` is the page in its
     colours, to take stamps out of: their rings and strokes can hide figures, or make text look like a sheet."""
-    from heocr.ocr import signed_rows
     from heocr.pdf import numeric_grid, numeric_stacks, numeric_wraps
 
     dpi = round(scale * 72)
@@ -5190,7 +5189,6 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         read += chars
         block.direction = "rtl" if rtl else "ltr"
         block.flags.append("ocr_numeric_grid")
-        signed_rows.check(doc, block, gray, scale)
         if thin:
             block.ocr["thin_words_dropped"] = thin
         if refined is not None:
@@ -5211,6 +5209,12 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         flags.append("ocr_numeric_lattice")
     if any(named):
         flags.append("ocr_numeric_headers")
+    # Check only the finished grids, while the boxes still match the deskewed image.
+    from heocr.ocr import signed_rows
+
+    for block in doc.blocks[first:]:
+        if "ocr_numeric_grid" in block.flags:
+            signed_rows.check(doc, block, gray, scale)
     if page_class == "T4":
         flags.append("text_layer_ignored")
     elif page_class == "T3":
