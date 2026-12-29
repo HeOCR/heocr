@@ -919,7 +919,8 @@ TURN_JOINED, TURN_LOOSE = .12, 15  # a mark over this share of the long edge is 
 # at least so many loose marks have to be left to tell the writing's size by
 TURN_ASIDE = .1  # words standing on end, this much of the length of those lying level, say that the page may lie on its side: ...
 TURN_FEWER = 1.2  # ... it does when a small look finds this many times as many lines on it turned as on it as it stands
-TURN_PROBE_LINES = 5  # the longest lines read to tell a quarter turn from three quarters
+TURN_PROBE_LINES = 5  # the longest lines read to tell opposite turns apart
+HALF_TURN_GAIN = .05  # a flipped line has to be confident and improve by at least this much
 
 
 def _image_key(image) -> tuple:
@@ -977,6 +978,25 @@ def _mean_confidence(reader: "HandwritingPageReader", crops) -> float:
         scores = list(map(score, crops))
     scores = [value for value in scores if value is not None]
     return sum(scores) / len(scores) if scores else 0.0
+
+
+def manuscript_upside_down(doc: Document, reader: "HandwritingPageReader", gray) -> bool:
+    """Check the rejected manuscript reading of this horizontal page. Turn its longest crops, keeping the
+    same ink in each comparison. At least three of five must read confidently and better on their heads."""
+    from heocr.ocr.orientation import turned
+
+    if reader.last is None or reader.last.lines_unread_time or reader.rectification == "applied":
+        return False
+    longest = sorted(reader.last.lines, key=lambda r: r.line.bbox[0] - r.line.bbox[2])[:TURN_PROBE_LINES]
+    votes = 0
+    for reading in longest:
+        if time_up(doc):
+            return False
+        crop = crop_line(gray, reading.line.boundary)
+        if crop is not None:
+            opposite = _mean_confidence(reader, [turned(crop, 180)])
+            votes += opposite >= .85 and opposite >= reading.confidence + HALF_TURN_GAIN
+    return votes > TURN_PROBE_LINES // 2 and not time_up(doc)
 
 
 def _turn_unchecked(doc: Document) -> None:
@@ -1085,8 +1105,9 @@ def segmenter_turn(doc: Document, reader: "HandwritingPageReader", gray) -> int:
     (``_stands``), and one whose segmentation as it stands finds ``TURN_MIN_LONG`` long lines.
     Otherwise a quarter or three-quarter turn is taken only when its segmentation finds at least that many long lines and
     more than twice as many as the page as it stands; the two turns segment alike, so the line reader's mean confidence on
-    their longest lines decides between them. Half turns are left to print. The lines of a list in narrow columns are never
-    long: where words stand on end, two small looks and those words tell first (``_words_turn``)."""
+    their longest lines decides between them. Half turns are handled separately by print or ``manuscript_upside_down``.
+    The lines of a list in narrow columns are never long: where words stand on end, two small looks and those words
+    tell first (``_words_turn``)."""
     from heocr.ocr.orientation import lines_run_across, turned
 
     doc._hw_turned_by_words = False

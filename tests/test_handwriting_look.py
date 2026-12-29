@@ -76,7 +76,7 @@ class HandwritingLookTest(unittest.TestCase):
 
     def test_a_page_the_route_leaves_to_print_is_read_in_full_and_by_hand_once(self):
         doc, printed, read, _ = self.extract(.1)
-        self.assertEqual((printed, read), (1, len(LINES)))
+        self.assertEqual((printed, read), (1, len(LINES) + 5))  # just the five longest crops checked upside down
         self.assertEqual(doc.text.strip(), "קריאת דפוס מלאה")
         self.assertEqual((len(doc.pages), len(doc.blocks)), (1, 1))
         self.assertEqual(doc.pages[0].signals["hw_page_manuscript"]["veto"], "line_confidence")

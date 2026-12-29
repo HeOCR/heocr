@@ -1,0 +1,1 @@
+- **Upside-down manuscripts get a second look.** When print finds no turn and the handwriting reader is unsure, HeOCR checks five long lines upside down. If at least three read confidently and better, it tries the page that way. The usual checks still decide whether to keep the handwriting.
