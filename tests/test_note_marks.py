@@ -569,6 +569,19 @@ class PageOrderTest(unittest.TestCase):
         note_marks.apply(doc)
         self.assertEqual(doc.to_dict(), before)
 
+    def test_a_number_at_the_right_margin_of_a_latin_citation_may_open_the_note(self):
+        doc = self.book()
+        line = doc.blocks[2].lines[0]
+        doc.blocks[2].text = line.text = "A. Green, Gardens of"
+        mark = note_marks.Raised("AGreenGardensof", "", " 7")
+        line._raised = (mark,)
+        self.assertEqual(note_marks.carry(line.text, mark), "A. Green, Gardens of 7")
+        before = doc.to_dict(), doc.text
+        note_marks.apply(doc)
+        self.assertEqual((doc.to_dict(), doc.text), before)
+        self.assertTrue(note_marks._only_number("הגן נפתח", "הגן נפתח 7", mark))
+        self.assertTrue(note_marks._only_number("Gardens of", "7 Gardens of", note_marks.Raised("", "Gardensof", "7", opening=True)))
+
     def test_only_the_digit_run_can_be_replaced(self):
         mark = note_marks.Raised("הגןנפתח", "", "7")
         self.assertTrue(note_marks._only_number("הגן נפתח4", "הגן נפתח7", mark))

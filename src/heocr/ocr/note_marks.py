@@ -705,6 +705,9 @@ def _only_number(old: str, new: str, mark: Raised) -> bool:
                 continue
         elif re.fullmatch(r"\W*\d{1,3}\W*[^\W\d_]+\W*", left):
             continue  # a label already precedes the first word, and this would put another just after it
+        elif left.endswith(" ") and not right.strip() and _LETTER.search(left) and not _HEBREW.search(left):
+            # A separate number at the right edge of a Latin citation can be the label of a right-to-left note.
+            continue
         if (left + right == old or left.endswith(" ") and left[:-1] + right == old
                 or right.startswith(" ") and left + right[1:] == old):
             return True
