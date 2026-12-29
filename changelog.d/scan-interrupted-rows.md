@@ -1,0 +1,1 @@
+- **Keep interrupted numbered tables together on scans.** Recover an overlong entry or a wrapped label when consecutive row numbers and aligned columns confirm that the table continues.
