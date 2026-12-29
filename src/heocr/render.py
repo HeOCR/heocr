@@ -56,12 +56,17 @@ def _note_line(block: "Block", body: str) -> str:
     return f"[{block.note_id}] {body}" if block.note_id else body
 
 
+def _visible(blocks: list["Block"]) -> list["Block"]:
+    """Keep parked PowerPoint text in the record and Word export only."""
+    return [b for b in blocks if "off_slide" not in b.flags]
+
+
 def to_text(doc: "Document") -> str:
     parts: list[str] = []
     gaps: list[str] = []  # what comes before each part: a joined paragraph is set apart by an empty line
     previous_page: int | None = None
     previous_joined = False
-    blocks = doc._plain_blocks if doc._plain_blocks is not None else doc.blocks
+    blocks = _visible(doc._plain_blocks if doc._plain_blocks is not None else doc.blocks)
     for block, joined in view_blocks(doc, blocks):
         if block.role not in _INLINE_ROLES:
             continue
@@ -155,7 +160,8 @@ def to_markdown(doc: "Document") -> str:
     parts: list[str] = []
     previous_page: int | None = None
     joined = joined_tables(doc)
-    for block, _ in view_blocks(doc, doc.blocks):
+    blocks = _visible(doc.blocks)
+    for block, _ in view_blocks(doc, blocks):
         if block.role not in _INLINE_ROLES:
             continue
         if block.page is not None and block.page != previous_page:
@@ -172,7 +178,7 @@ def to_markdown(doc: "Document") -> str:
         if md:
             parts.append(md)
     for role, title in _SECTIONS:
-        items = [b for b in doc.blocks if b.role == role]
+        items = [b for b in blocks if b.role == role]
         if not items:
             continue
         parts.append(f"---\n\n**{title}**")

@@ -369,6 +369,66 @@ def _group_transform(group, outer: Affine | None) -> Affine | None:
     return (osx * local[0], osy * local[1], osx * local[2] + otx, osy * local[3] + oty)
 
 
+def _off_slide(item: _Item, size, groups) -> bool:
+    """Only omit a text shape when its entire transformed box misses the slide.
+
+    Reading order uses unrotated boxes. For visibility, carry all four corners
+    from the shape through each enclosing group's child coordinate system.
+    Unknown or flattened geometry cannot prove a box is outside.
+    """
+    width, height = (v * 12700 for v in size)
+    if (item.flattened or item.element.tag != P + "sp" or not _positive_box(item)
+            or not all(math.isfinite(v) and v > 0 for v in (width, height))):
+        return False
+    shape = item.element.find(P + "spPr/" + A + "xfrm")
+    points = []
+    for transform in (shape, *groups):
+        if transform is None:
+            return False
+        off, ext = transform.find(A + "off"), transform.find(A + "ext")
+        if off is None or ext is None:
+            return False
+        try:
+            x, y = int(off.get("x")), int(off.get("y"))
+            w, h = int(ext.get("cx")), int(ext.get("cy"))
+            rotation = int(transform.get("rot", "0")) % 21600000
+            if min(w, h) <= 0:
+                return False
+            if not points:
+                points = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+            else:
+                origin, span = transform.find(A + "chOff"), transform.find(A + "chExt")
+                if origin is None or span is None:
+                    return False
+                u, v = int(origin.get("x")), int(origin.get("y"))
+                cw, ch = int(span.get("cx")), int(span.get("cy"))
+                if min(cw, ch) <= 0:
+                    return False
+                points = [(x + (a - u) * w / cw, y + (b - v) * h / ch) for a, b in points]
+            cx, cy = x + w / 2, y + h / 2
+        except (TypeError, ValueError, OverflowError):
+            return False
+        angle = math.radians(rotation / 60000)
+        c, s = math.cos(angle), math.sin(angle)
+        fx, fy = (-1 if transform.get(key) in ("1", "true") else 1 for key in ("flipH", "flipV"))
+        offsets = [(fx * (a - cx), fy * (b - cy)) for a, b in points]
+        points = [(cx + c * a - s * b, cy + s * a + c * b) for a, b in offsets]
+    if not all(math.isfinite(v) for point in points for v in point):
+        return False
+    # Test separation on both slide axes and both box normals. A diagonal
+    # box can miss a corner even when its horizontal and vertical ranges overlap.
+    xs, ys = zip(*points)
+    if max(xs) <= 0 or min(xs) >= width or max(ys) <= 0 or min(ys) >= height:
+        return True
+    for i in (1, 3):
+        nx, ny = ys[i] - ys[0], xs[0] - xs[i]
+        box = [nx * x + ny * y for x, y in points]
+        slide = [0, nx * width, ny * height, nx * width + ny * height]
+        if max(box) < min(slide) or min(box) > max(slide):
+            return True
+    return False
+
+
 def reading_order(items: list[_Item], rtl: bool) -> list[_Item]:
     """Titles first; then rows top to bottom, each right to left in an RTL deck."""
     titles = [i for i in items if i.placeholder in TITLE_TYPES]
@@ -591,7 +651,7 @@ class _SlideReader:
                 block.flags.append("hidden_slide")
         return blocks
 
-    def items(self, items: list[_Item], *, detect_text_boxes: bool = False) -> list[Block]:
+    def items(self, items: list[_Item], *, detect_text_boxes: bool = False, groups=()) -> list[Block]:
         out: list[Block] = []
         boxes = _detached_text_boxes(items) if detect_text_boxes else set()
         for item in reading_order(items, self.rtl):
@@ -601,7 +661,8 @@ class _SlideReader:
             if item.flattened:
                 self.doc.flags.append("group_depth_flattened")
             if item.kind == "grp":
-                out += self.items(item.children)
+                transform = item.element.find(P + "grpSpPr/" + A + "xfrm")
+                out += self.items(item.children, groups=(transform, *groups))
             elif item.kind == "sp":
                 body = item.element.find(P + "txBody")
                 if body is not None:
@@ -610,6 +671,7 @@ class _SlideReader:
                         role = "textbox"
                     out += self.text_blocks(
                         body, role, heading=item.placeholder in TITLE_TYPES,
+                        flags=("off_slide",) if _off_slide(item, self.deck.size, groups) else (),
                         styles=self.deck.text_styles(self.part, item.element),
                     )
             elif item.kind == "table":

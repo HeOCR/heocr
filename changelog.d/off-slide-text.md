@@ -1,0 +1,1 @@
+- **PowerPoint.** Plain text and Markdown omit text boxes parked entirely outside the slide. The record keeps each paragraph with the `off_slide` flag, and Word export keeps its text.

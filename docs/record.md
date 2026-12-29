@@ -203,6 +203,11 @@ such as `(A7)`.
 
 ### PowerPoint text boxes
 
+When a text shape lies wholly outside the slide, its paragraphs carry the
+`off_slide` flag. Plain text and Markdown omit those paragraphs. The JSON
+record and Word export keep them. A box that overlaps the slide even
+partly stays in all views. Missing or incomplete positions stay visible too.
+
 With `--pptx-text-boxes`, paragraphs inside explicitly declared text boxes
 can receive the `textbox` role when their positions establish distinct
 side-by-side boxes. The recorded paragraph text and slide order stay intact.
