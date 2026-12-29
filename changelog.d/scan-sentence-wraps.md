@@ -1,0 +1,1 @@
+- **Paragraphs on scans.** When nearby paragraphs have matching indents, copying a long sentence can now keep it together even if it has no commas.
