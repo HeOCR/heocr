@@ -4967,17 +4967,21 @@ def _automatic_sheet(doc, index, engine, image, scale, width, height, page_class
         quarter_turn, route_probed, inked=inked)
 
 
-def _sheet_tables(doc, result, gray, table, rtl, stacked):
-    """What a number sheet's grid holds: ``(grid, rtl, tables, whether each has column names, two lists?, the lines outside)``.
+def _sheet_tables(doc, result, gray, table, rtl, stacked, *, release_prose=True):
+    """What a number sheet's grid holds: ``(grid, rtl, tables, named, beside, other, edge_lines)``.
+    ``edge_lines`` counts only whole OCR lines released by the paragraph check.
     None when the time is up."""
     from heocr.pdf import numeric_codes, numeric_grid, numeric_stacks, numeric_wraps
 
     if stacked is not None and rtl != (stacked == "rtl"):
         table = replace(table, rows=[row[::-1] for row in table.rows], cell_boxes=[row[::-1] for row in table.cell_boxes])
         rtl = not rtl
-    table = numeric_wraps.join(table) or table
     held = {id(line) for line in table.lines}
     loose = [line for line in result.lines if id(line) not in held]
+    # Keep released prose out of the loose lines offered to header recovery.
+    trimmed = numeric_stacks.without_edge_prose(table) if release_prose else table
+    edge_lines = len(table.lines) - len(trimmed.lines)
+    table = numeric_wraps.join(trimmed) or trimmed
     lists = numeric_grid.two_lists(table) if stacked is None else [table]  # there one table takes the place of one
     beside = len(lists) > 1
     if not beside:
@@ -4993,7 +4997,8 @@ def _sheet_tables(doc, result, gray, table, rtl, stacked):
                 return None
             if headers is not None:
                 tables[k], named[k] = headers, True
-    return table, rtl, tables, named, beside, numeric_stacks.lines_beside(result.lines, table, [table] if beside else tables)
+    other = numeric_stacks.lines_beside(result.lines, table, [table] if beside else tables)
+    return table, rtl, tables, named, beside, other, edge_lines
 
 
 class _SheetWords:
@@ -5037,6 +5042,33 @@ class _SheetWords:
                 out.append(replace(line, text=" ".join(word.text for word in words), words=words,
                                    confidences=[word.confidence for word in words]))
         return out
+
+
+def _edge_numbers(doc, gray, grid, trimmed, lines):
+    """Keep the cell reader's figures and disagreement notes when a line goes back to prose."""
+    from heocr.ocr import crnn
+
+    released = {id(line) for line in grid.lines} - {id(line) for line in trimmed.lines}
+    rows = [row for row in grid.rows if any(id(p.line) in released for cell in row for p in cell)]
+    readings = crnn.read_row_tables(doc, gray, [TableRows(rows)])
+    changes, notes = {}, defaultdict(list)
+    for piece in (p for row in rows for cell in row for p in cell):
+        text, note, _ = readings.get(id(piece), (None, None, ()))
+        if note:
+            notes[id(piece.line)].append(note)
+        if text is not None and crnn.figures(piece.text) != crnn.figures(text):
+            parts = _text_by_word(piece.words, text)
+            changes.update((id(word), part) for word, part in zip(piece.words, parts, strict=True))
+
+    out = []
+    for line in lines:
+        if id(line) not in released:
+            out.append(line)
+            continue
+        words = [replace(w, text=part) for w in line.words if (part := changes.get(id(w), w.text))]
+        out.append(replace(line, text=" ".join(w.text for w in words), words=words,
+                           confidences=[w.confidence for w in words], number_readings=line.number_readings + notes[id(line)]))
+    return out
 
 
 def _text_by_word(words, text: str) -> list[str]:
@@ -5129,7 +5161,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     laid = _sheet_tables(doc, result, gray, *(refined or found), stacked)
     if laid is None:
         return False
-    table, rtl, tables, named, beside, other = laid
+    table, rtl, tables, named, beside, other, edge_lines = laid
     start = min(line.bbox[1] for line in table.lines)
     from heocr.ocr.crnn import table_document
 
@@ -5137,11 +5169,13 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     # A table that takes the place of one the page had without the line at its edge: only the places of the words change.
     kept = None
     if refined and widened and found and _line_model_reads(table_doc):
-        before = _sheet_tables(doc, result, gray, *found, stacked)
+        before = _sheet_tables(doc, result, gray, *found, stacked, release_prose=False)
         if before is None:
             return False
         kept = _SheetWords(table_doc, gray, before)
         other = kept.lines(other)
+    elif edge_lines and table_doc is not doc and _line_model_reads(table_doc):
+        other = _edge_numbers(table_doc, gray, (refined or found)[0], table, other)
     read = 0
     for k, table in enumerate(tables):
         # A lower table can hold words of a line that starts in the title above it.
@@ -5164,6 +5198,9 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         doc.blocks.append(block)
     read += _ocr_blocks(doc, index, engine, OcrResult(other), scale)
     flags = flags + ["ocr_tables", "ocr_numeric_grid"] + ["ocr_two_lists" if beside else "ocr_tables_below"] * (len(tables) > 1)
+    if edge_lines:
+        flags.append("ocr_numeric_edge_prose")
+        signals["ocr_numeric_edge_prose"] = edge_lines
     doc.options["ocr"]["numeric_grid"] = True
     doc.options["ocr"]["numeric_headers"] = settings.get("numeric_headers", True)
     if refined is not None:
