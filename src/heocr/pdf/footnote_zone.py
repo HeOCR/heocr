@@ -316,10 +316,12 @@ def mark(doc: Document, pdf_bytes: bytes) -> None:
         for block in grouped[index]:
             for piece in (_pieces(block, separator, below, starts) if _text_layer(block) else [block]):
                 in_zone = "footnote_zone" in piece.flags or "footnote_separator" in piece.flags or (_noted(piece) and any(id(line) in below for line in piece.lines))
-                (notes if in_zone else arranged).append(piece)
+                # Keep both sides of a translation in the established order,
+                # even when only part of it has a footnote marker.
+                (notes if in_zone and not piece._parallel_note else arranged).append(piece)
         if any(_noted(block) for block in grouped[index]):
             notes.sort(key=lambda block: block.bbox[1])  # the bands had taken some of the notes out of their place
-        if not any("footnote_zone" in b.flags for b in notes):
+        if not any("footnote_zone" in b.flags for b in notes + arranged):
             continue  # the margin bands had found them all
         footers = [b for b in arranged if b.role == "footer"]
         changed[index] = [b for b in arranged if b.role != "footer"] + notes + footers

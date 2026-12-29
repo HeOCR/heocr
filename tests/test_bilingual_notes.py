@@ -30,6 +30,15 @@ class BilingualNotesTest(unittest.TestCase):
                 self.assertEqual(doc.text.split(), " ".join(HE + EN).split())
                 self.assertNotIn("coverage_mismatch", doc.pages[0].flags)
 
+    def test_numbered_margin_lines_stay_with_their_continuations(self):
+        lines = parallel(he=["1 " + HE[0], HE[1], "2 " + HE[2]], en=["1 " + EN[0], EN[1], "2 " + EN[2]])
+        for line in lines:
+            line.y -= 510
+        lines += [TextLine("מבוא לסקר", 500, 700), TextLine("תיאור העצים", 500, 400)]
+        doc = read(lines)
+        self.assertLess(doc.text.index("האביב"), doc.text.index("The count"))
+        self.assertLess(doc.text.index("planted"), doc.text.index("children"))
+
     def test_table_ends_before_notes_and_footer_follows(self):
         xs, ys = [45, 280, 550], [678, 648, 618]
         rules = [(xs[0], y, xs[-1], y) for y in ys] + [(x, ys[0], x, ys[-1]) for x in xs]
@@ -60,6 +69,15 @@ class BilingualNotesTest(unittest.TestCase):
         self.assertNotIn(COLUMN_MAJOR, doc.pages[0].flags)
         for current, following in zip(pairs, pairs[1:]):
             self.assertLess(max(map(doc.text.index, current)), min(map(doc.text.index, following)))
+
+    def test_keep_staggered_table_rows_when_notes_set_the_line_height(self):
+        # The two small labels share a baseline within the page tolerance.
+        # Measuring the smaller type on its own would turn them into two rows.
+        rows = [TextLine("גן", 545, 700, size=8), TextLine("12", 180, 696, size=8)]
+        doc = read(rows + parallel())
+        with patch("heocr.pdf.textcolumns._bilingual_notes", return_value=(), create=True):
+            original = read(rows + parallel())
+        self.assertEqual(doc.to_dict(), original.to_dict())
 
     def test_terms_short_notes_shared_text_and_rulings(self):
         for lines, rules in [

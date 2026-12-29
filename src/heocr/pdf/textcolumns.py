@@ -37,7 +37,7 @@ import statistics
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
-from heocr.pdf.lines import Atom, has_hebrew, is_rtl, rows
+from heocr.pdf.lines import Atom, components, has_hebrew, is_rtl, rows
 from heocr.pdf.tables import Rule, Table
 
 COLUMN_MAJOR = "reading_order_column_major_unverified"
@@ -86,6 +86,7 @@ class Part:
     atoms: list[Atom]
     tables: list[Table]
     column: bool = False
+    parallel_note: bool = False
 
 
 @dataclass
@@ -138,7 +139,7 @@ def _split(atoms, tables, rules, rtl, depth, seen, *, separate_flows=False) -> l
     table = _page_rows(free, height, FLOW_GAP if separate_flows else PIECE_GAP)
     if not MIN_LIST <= len(table) <= MAX_ROWS or sum(len(row.pieces) for row in table) > MAX_PIECES:
         return None
-    for first, last, middle, right_first in _cuts(table, tables, rules, free, height, rtl, depth, seen, separate_flows):
+    for first, last, middle, right_first, parallel in _cuts(table, tables, rules, free, height, rtl, depth, seen, separate_flows):
         members = [a for row in table[first : last + 1] for a in row.atoms]
         top = min(a.top for a in members)
         bottom = max(a.bottom for a in members)
@@ -161,6 +162,10 @@ def _split(atoms, tables, rules, rtl, depth, seen, *, separate_flows=False) -> l
                 else:
                     owner = "below"
             groups[owner].atoms.append(a)
+        if parallel and not tables:
+            original = statistics.median(a.height for a in free)
+            if any(not _same_rows(groups[name].atoms, original) for name in ("above", "below")):
+                continue
         out: list[Part] = []
         for name in ("above", *(("right", "left") if right_first else ("left", "right")), "below"):
             part = groups[name]
@@ -174,14 +179,33 @@ def _split(atoms, tables, rules, rtl, depth, seen, *, separate_flows=False) -> l
             inside = _split(part.atoms, part.tables, rules, rtl, depth + 1, seen, separate_flows=separate_flows)
             for piece in inside or [part]:
                 piece.column = piece.column or part.column
+                if parallel and part.column:
+                    piece.parallel_note = True
                 out.append(piece)
         return out
     return None
 
 
+def _same_rows(atoms: list[Atom], original: float) -> bool:
+    """Removing notes changes the median used to group the remaining text.
+    Decline the cut if that would regroup an unruled table on the page.
+    """
+    valid = [a for a in atoms if a.x1 >= a.x0 and a.height > 0]
+    heights = [a.height for a in valid if not a.is_space]
+    if not heights:
+        return True
+
+    def layout(height):
+        return [[tuple(map(id, c)) for c in components(row, height)] for row in rows(valid, height)]
+
+    local = statistics.median(heights)
+    return local == original or layout(local) == layout(original)
+
+
 def _cuts(table, tables, rules, free, height, rtl, depth, seen, separate_flows):
     if not separate_flows and any(a.text.islower() for a in free) and has_hebrew(free):
-        yield from _bilingual_notes(table, tables, rules, height)
+        for cut in _bilingual_notes(table, tables, rules, height):
+            yield (*cut, True)
     if len(table) <= MIN_LIST:
         return
     minimum = max(FLOW_GAP_PT, FLOW_GAP * height) if separate_flows else max(MIN_GUTTER_PT, MIN_GUTTER * height)
@@ -210,7 +234,7 @@ def _cuts(table, tables, rules, free, height, rtl, depth, seen, separate_flows):
         # Citations can make Hebrew notes look English by letter count. Keep
         # the geometry test above, and use the note sequence for traversal.
         right_first = page_rtl or (rtl and has_hebrew(free) and _notes_continue_on_left(left, right, height))
-        yield first, last, middle, right_first
+        yield first, last, middle, right_first, False
 
 
 def _bilingual_notes(table: list[_Row], tables: list[Table], rules: list[Rule],
