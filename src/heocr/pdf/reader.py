@@ -3433,7 +3433,7 @@ PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "re
                          "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation",
                          "official_order", "verified_gutters", "gutter_reread", "ink_gap_split",
                          "flag_numbers", "scan_tables", "auto_numeric", "numeric_headers"}  # annotations only; scan tables: found on the ordinary layout
-BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps", "ocr_dark_boxes_read")  # what the ordinary reading put into its text or took out of its image
+BOX_SIGNALS = ("ocr_checkboxes", "ocr_digit_boxes", "ocr_under_stamps")  # what the ordinary reading put into its text or took out of its image
 _PLAIN_KEPT_FLAGS = ("render_dpi_reduced", "text_layer_ignored", "text_layer_ignored_broken_mapping")
 
 
@@ -3561,8 +3561,15 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
               rendered=None, **options) -> None:
     """Read a page by OCR (``_ocr_page_routed``). What was read of it before its route was chosen is kept no longer than that."""
     doc._hw_kept = doc._first_reading = None
+    first, unread, pages = len(doc.blocks), len(doc.unread), len(doc.pages)
+    scans = []
     try:
-        _ocr_page_routed(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
+        _ocr_page_routed(doc, index, page, width, height, page_class, signals, text, flags, rendered, dark_scans=scans, **options)
+        if len(doc.pages) == pages + 1:
+            for scan in scans:
+                if scan.record is doc.pages[-1]:
+                    _read_dark_boxes(doc, first, unread, scan)
+                    break
     finally:
         doc._hw_kept = doc._first_reading = None
 
@@ -3916,7 +3923,7 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
 
 
 def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
-                       rendered, *, turn, select_line_reader=None, **options) -> None:
+                       rendered, *, turn, select_line_reader=None, dark_scans=None, **options) -> None:
     """``_ocr_page_kept``, once it is known whether the page is a photo."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     pieces, sure = None, False
@@ -3933,7 +3940,7 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
             pieces = doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
             del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
     late_rows = _ocr_page_ordinary(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn,
-                                   select_line_reader=select_line_reader, **options)
+                                   select_line_reader=select_line_reader, dark_scans=dark_scans, **options)
     least, against = _pieces_gate(doc)
     if pieces is not None and (sure >= least
                                and _letters_by_sureness(pieces[0]) * against >= _letters_by_sureness(doc.blocks[first_block:])
@@ -3951,8 +3958,13 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
             doc, index, page, width, height, page_class, signals, text, flags, rendered, turn, (first_block, first_unread, first_page)):
         late_rows = None  # they were for the first reading
     elif not by_camera and page_class in OCR_CLASSES:
+        ordinary = doc.pages[-1] if len(doc.pages) == first_page + 1 else None
         _read_misread_tables_by_pieces(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn,
                                        (first_block, first_unread, first_page), select_line_reader=select_line_reader)
+        if dark_scans and dark_scans[-1].record is ordinary and doc.pages[-1] is not ordinary:
+            # The scan is the same. Only the winning reading may receive its labels.
+            dark_scans[-1].record = doc.pages[-1]
+            dark_scans[-1].ticks = []
     if late_rows:
         from heocr.pdf.ocrfieldrows import join_selected_rows
 
@@ -4915,7 +4927,7 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
 
         delta, probe = pointed_blocks(doc, doc.blocks[first_block:], image, scale)
         read += delta
-    record.signals = {key: value for key, value in record.signals.items() if key not in ("deskew_degrees", "ocr_word_order_lines", *BOX_SIGNALS, "ocr_dark_boxes", "ocr_pointed_lines")}
+    record.signals = {key: value for key, value in record.signals.items() if key not in ("deskew_degrees", "ocr_word_order_lines", *BOX_SIGNALS, "ocr_pointed_lines")}
     if probe is not None:
         record.signals["ocr_pointed_lines"] = probe
     record.signals["ocr_plain_reread"] = "kept"
@@ -5211,6 +5223,47 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     return True
 
 
+@dataclass
+class _DarkScan:
+    record: Page
+    image: object
+    scale: float
+    engine: object
+    reader: object
+    ticks: list
+
+
+def _read_dark_boxes(doc, first, first_unread, scan):
+    """Only the selected reading receives the box text. A crop cannot veto a page retry."""
+    record = scan.record
+    plain = scan.image.convert("L")
+    turned, boxes = darkboxes.turn(plain, scan.scale, paper_level(plain))
+    if not boxes or time_up(doc):
+        return
+    record.signals["ocr_dark_boxes"] = len(boxes)
+    ticks = scan.ticks if "ocr_checkboxes" in record.signals else []
+    recovered, delta, kept, missed = darkboxes.recover(
+        doc.blocks, first, record.index, turned, boxes, scan.scale, ticks, lambda: number_engine_for(doc) or scan.engine,
+        scan.reader, lambda: time_up(doc))
+    if recovered:
+        record.signals["ocr_dark_boxes_read"] = recovered
+        record.coverage["chars_ocr"] = record.coverage.get("chars_ocr", 0) + delta
+        _refresh_dark_headers(doc, first, first_unread, record.flags)
+    if len(kept) != len(ticks):
+        if kept:
+            record.signals["ocr_checkboxes"] = tickboxes.record(kept, scan.scale)
+        else:
+            del record.signals["ocr_checkboxes"]
+        for block in doc.blocks[first:]:
+            if "ocr_checkbox" in block.flags and not any(sign in block.text for sign in tickboxes.SIGNS):
+                block.flags.remove("ocr_checkbox")
+    if missed:
+        record.flags = [*record.flags, "ocr_dark_box_unread"]
+        for box in missed:
+            doc.unread.append(Unread(scope="part_line", reason="ocr_dark_box_unread", page=record.index, bbox=box,
+                                     detail="light lettering on a dark background has no reliable reading"))
+
+
 def _refresh_dark_headers(doc, first, first_unread, flags):
     """Retire an empty-row warning only for a header that the separate reading has now filled."""
     refreshed = False
@@ -5218,7 +5271,8 @@ def _refresh_dark_headers(doc, first, first_unread, flags):
         if not table.cells or "table_cells_ink_unread" not in table.flags:
             continue
         row = [c for c in table.cells[0] if c and c.bbox]
-        if not any(c.text and "ocr_dark_box_read" in c.flags for c in row):
+        if (not any(c.text and "ocr_dark_box_read" in c.flags for c in row)
+                or any("ocr_empty_with_ink" in c.flags for c in row)):
             continue
         refreshed = True
         box = [min(c.bbox[0] for c in row), min(c.bbox[1] for c in row),
@@ -5232,7 +5286,7 @@ def _refresh_dark_headers(doc, first, first_unread, flags):
 
 def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
                    rendered=None, *, camera_jpeg: bool = False, form_image=None, colour_image=None, hybrid_image=None,
-                   turn=None, select_line_reader=None, route_probed=False) -> _LateScanRows | None:
+                   turn=None, select_line_reader=None, route_probed=False, dark_scans=None) -> _LateScanRows | None:
     """Read a page by OCR. ``rendered`` is (image, pixels per point) when the page is already an
     image (an image file, D4b); otherwise the PDF page is rendered. ``turn`` is the quarter turn the page is to be read
     in, as ``orientation.best_turn`` gives it; its reading may be missing (None).
@@ -6219,24 +6273,6 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
                                          bbox=[v / scale for v in row.bbox], detail="a number in boxes: the readings do not agree"))
             elif not row.check:  # read, and the same three times: a place to check, not missing text
                 _flag_blocks_at(doc, first, [v / scale for v in row.bbox], "digit_boxes_check_digit")
-    if steps and image is ticks_on and not (rectified or page_failed or gated or learned_grids):
-        # Turning a box before layout can move text and even change a table elsewhere on the page.
-        plain = reading_image.convert("L")
-        turned, boxes = darkboxes.turn(plain, scale, paper_level(plain))
-        if boxes and not time_up(doc):
-            signals["ocr_dark_boxes"] = len(boxes)
-            recovered, delta, ticks, missed = darkboxes.recover(
-                doc.blocks, first, index, turned, boxes, scale, ticks, lambda: number_engine_for(doc) or engine,
-                doc._crnn, lambda: time_up(doc))
-            if recovered:
-                signals["ocr_dark_boxes_read"] = recovered
-                read += delta
-                _refresh_dark_headers(doc, first, first_unread, flags)
-            if missed:
-                flags = flags + ["ocr_dark_box_unread"]
-                for box in missed:
-                    doc.unread.append(Unread(scope="part_line", reason="ocr_dark_box_unread", page=index, bbox=box,
-                                             detail="light marks on a dark background, no reliable reading"))
     if ticks and image is ticks_on:
         for block in doc.blocks[first:]:
             if block.kind != "table" and any(sign in block.text for sign in tickboxes.SIGNS):
@@ -6397,6 +6433,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
               "status": "ocr" if found and not (short or page_failed or spots_unread or lines_unread) else "partial" if found else "unread"}, flags,
              ink_unread=bool(spots_read and mostly_unread), letters_added=letters_added)
     )
+    if (dark_scans is not None and steps and image is ticks_on
+            and not (rectified or page_failed or gated or learned_grids or deskew or quarter_turn or photo_turn)):
+        # Keep the pixels only until this page's retries and handwriting decisions are over.
+        dark_scans.append(_DarkScan(doc.pages[-1], reading_image, scale, engine, doc._crnn, ticks))
     if late_rows:
         records = {id(reading): line for block in doc.blocks[first_block:] for line in block.lines or ()
                    if (reading := line_records.by_line.get(id(line))) is not None}

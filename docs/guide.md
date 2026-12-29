@@ -1820,13 +1820,13 @@ The thresholds are provisional, and not measured on a held-out set yet.
 
 ### Light text in dark boxes
 
-On ordinary scans, heocr looks for light marks on a flat, dark background. After reading the page, it reverses the contrast in each candidate box and reads that crop separately. Changing the contrast across the page before OCR could move unrelated text or change a table.
+On ordinary scans, heocr looks for light marks on a flat, dark background. HeOCR first chooses the page reading, including any second attempt to read misread tables. It then reverses the contrast in each candidate box and reads the crop separately. A recovered label cannot prevent a table retry.
 
 - A section number can go at the start of a Hebrew line when other aligned boxes contain different numbers. A single box or repeated marks can still look like tick boxes.
 - The line reader checks Hebrew headings with two crop sizes. A table heading must line up with a single cell in the first row. The reader leaves the grid in place. A heading split across cells can still be missed.
-- Review `ocr_dark_box_unread` entries in `unread` against the scan. A logo can trigger a warning. A box that escaped detection or overlaps an existing reading can still be missing without a warning.
+- Review `ocr_dark_box_unread` entries in `unread` against the scan. A warning needs a row of letter shapes and a reading that suggests a word missing from the output. A label already present on its own line is skipped. A single symbol, an isolated number or a word with joined letters can be missed without a warning.
 
-Camera photos and pages read from a retained text layer are outside this step. Check important labels and numbers against the original.
+The check skips camera photos, rotated or deskewed readings and pages read from a retained text layer. Check important labels and numbers against the original.
 
 ### Print under stamps, coloured pens and shading
 

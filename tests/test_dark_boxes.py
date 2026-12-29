@@ -150,14 +150,14 @@ class LocalRead(unittest.TestCase):
         self.assertEqual(line.to_dict()["number_boxes"][0]["start"], 15)
         self.assertEqual(line.bbox[2], self.boxes[0][2] / SCALE)
 
-    def test_one_unconfirmed_box_without_text_is_reported(self):
+    def test_a_single_unidentified_mark_is_not_a_missing_word(self):
         self.boxes = self.boxes[:1]
-        self.assertEqual(self.read()[3], [[v / SCALE for v in self.boxes[0]]])
+        self.assertEqual(self.read()[3], [])
 
     def heading(self):
         self.boxes = [[100, 100, 500, 180]]
         for x in (180, 210, 240, 300, 330, 360):
-            self.pen.rectangle((x, 120, x + 18, 155), fill=20)
+            self.pen.rectangle((x, 120, x + 18, 155), outline=20, width=4)
         return [v / SCALE for v in self.boxes[0]]
 
     @staticmethod
@@ -172,11 +172,26 @@ class LocalRead(unittest.TestCase):
         self.assertEqual(self.blocks[0].bbox, box)
         self.assertEqual(self.blocks[0].lines[0].text, "שם פרטי")
 
-    def test_disagreement_and_timeout_leave_no_guessed_heading(self):
+    def test_only_an_unread_row_of_letters_gets_a_warning(self):
         box = self.heading()
-        for reader, stop in ((self.reader("שם פרטי", "שם שני"), False), (self.reader(), True)):
-            self.assertEqual(self.read(reader=reader, stop=stop), (0, 0, [], [box]))
+        self.assertEqual(self.read(reader=self.reader("שם פרטי", "שם שני")), (0, 0, [], [box]))
+        self.assertEqual(self.read(reader=self.reader(), stop=True), (0, 0, [], []))
         self.assertFalse(self.blocks)
+
+    def test_graphic_with_a_plausible_but_inconsistent_reading_gets_no_warning(self):
+        self.boxes = [[100, 100, 500, 180]]
+        self.pen.polygon([(130, 123), (195, 140), (130, 155), (142, 140)], fill=20)
+        self.assertEqual(self.read(reader=self.reader("שם פרטי", "שם שני")), (0, 0, [], []))
+
+    def test_a_label_already_on_its_own_line_is_neither_repeated_nor_flagged(self):
+        from heocr.contract import Block, Line
+
+        self.heading()
+        line = Line("שם  פרטי", [25, 45, 116, 54])
+        self.blocks = [Block("text", text=line.text, lines=[line], bbox=line.bbox, source="ocr")]
+        for other in ("שם שני", "שם פרטי"):
+            self.assertEqual(self.read(reader=self.reader("שם פרטי", other)), (0, 0, [], []))
+            self.assertEqual([b.text for b in self.blocks], ["שם  פרטי"])
 
     def test_a_crossing_line_is_never_rewritten_or_duplicated(self):
         from heocr.contract import Block, Line
@@ -267,7 +282,7 @@ class LocalRead(unittest.TestCase):
 
 @unittest.skipUnless(HAVE, "Pillow and NumPy are optional")
 class PageRead(unittest.TestCase):
-    def test_normal_layout_sees_the_original_page_and_empty_box_has_a_warning(self):
+    def test_normal_layout_sees_the_original_page_and_a_lone_symbol_is_not_a_word(self):
         from io import BytesIO
         from unittest.mock import Mock, patch
 
@@ -299,8 +314,62 @@ class PageRead(unittest.TestCase):
         self.assertTrue(calls)
         self.assertTrue(all(v < 50 for v in calls))
         self.assertEqual(doc.pages[0].signals["ocr_dark_boxes"], 1)
-        self.assertIn("ocr_dark_box_unread", doc.pages[0].flags)
-        self.assertEqual([u.scope for u in doc.unread if u.reason == "ocr_dark_box_unread"], ["part_line"])
+        self.assertNotIn("ocr_dark_box_unread", doc.pages[0].flags)
+        self.assertFalse(any(u.reason == "ocr_dark_box_unread" for u in doc.unread))
+
+    def test_misread_tables_get_the_second_reading_before_boxes_are_added(self):
+        from io import BytesIO
+        from unittest.mock import Mock, patch
+
+        from PIL import Image, ImageDraw
+
+        import heocr
+        from heocr.contract import Block, Line, Page
+        from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
+        from heocr.pdf import reader
+
+        image = Image.new("L", (1200, 900), 255)
+        pen = ImageDraw.Draw(image)
+        rows = (200, 400)
+        for y in rows:
+            pen.rectangle((800, y, 870, y + 70), fill=20)
+            pen.line((826, y + 20, 844, y + 20, 832, y + 50), fill=255, width=5)
+            pen.rectangle((420, y + 15, 770, y + 50), fill=10)
+        body = BytesIO()
+        image.save(body, "PNG", dpi=(300, 300))
+        calls = []
+        digits = iter(("1", "2"))
+
+        def recognize(page, **kwargs):
+            if kwargs.get("psm") == 7:
+                calls.append("box")
+                return OcrResult([OcrLine(next(digits), [0, 0, 20, 40], [98])])
+            words = [OcrWord("קריאה", [420, y + 15, 770, y + 50], 95) for y in rows]
+            return OcrResult([OcrLine(w.text, w.bbox, [95], words=[w]) for w in words])
+
+        def pieces(doc, index, width, height, kind, signals, text, flags, rendered, *args, **kwargs):
+            calls.append("pieces")
+            for y in rows:
+                box = [v / rendered[1] for v in (420, y + 15, 770, y + 50)]
+                line = Line("מילים מן הקריאה השנייה", box)
+                doc.blocks.append(Block("text", line.text, lines=[line], bbox=box, page=index, source="ocr",
+                                        ocr={"status": "unverified", "mean_confidence": 99}))
+            doc.pages.append(Page(index, width, height, kind, "ocr", dict(signals), {"chars_ocr": 36}, ["ocr_photo_pieces"]))
+            return 99, None
+
+        engine = Mock(lang="heb", psm=3, version="tesseract invented", route=None, failures=0)
+        engine.recognize.side_effect = recognize
+        with (patch.object(reader, "engine_for", return_value=engine),
+              patch.object(reader, "number_engine_for", return_value=None),
+              patch.object(reader, "_misread_tables", return_value=True),
+              patch.object(reader, "_ocr_photo_pieces", side_effect=pieces)):
+            doc = heocr.extract(body.getvalue(), check_numbers=False, ocr_tick_boxes=False, ocr_recover_lines=False,
+                                ocr_try_turns=False, ocr_photo_pieces=True)
+        self.assertEqual(calls, ["pieces", "box", "box"])
+        self.assertIn("ocr_pieces_for_misread_tables", doc.pages[0].flags)
+        self.assertEqual(doc.pages[0].signals["ocr_dark_boxes_read"], 2)
+        self.assertEqual([b.text for b in doc.blocks], ["1 מילים מן הקריאה השנייה", "2 מילים מן הקריאה השנייה"])
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
 
 
 if __name__ == "__main__":

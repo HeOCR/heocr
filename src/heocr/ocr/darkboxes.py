@@ -353,7 +353,7 @@ def _prefix(block, line, box, tick, text):
     return len(text) - int(tick is not None)
 
 
-def _heading(reader, image, scale):
+def _heading(reader, image, scale, seen):
     """A short Hebrew heading, with the same reading on tight and padded line crops."""
     import re
 
@@ -379,6 +379,7 @@ def _heading(reader, image, scale):
             return None
         crops.extend(ImageOps.expand(part, max(2, round(pad * part.height)), fill=255) for pad in (.10, .22))
     readings = reader.read_many(crops)
+    seen.extend(r.text for r in readings if r and r.text and sum(c.isalpha() for c in r.text) >= 3)
     result = []
     for a, b in zip(readings[::2], readings[1::2], strict=True):
         if (not a or not b or a.text != b.text or min(a.confidence or 0, b.confidence or 0) < .94
@@ -405,7 +406,38 @@ def _header(tables, box):
     return matches[0] if len(matches) == 1 else None
 
 
-def _label(blocks, first, page, box, pixels, image, scale, reader):
+def _already_read(blocks, readings):
+    """An independent line can carry the label even when its recorded box misses the fill."""
+    def key(text):
+        return "".join(c for c in text if c.isalnum()).casefold()
+
+    labels = {key(text) for text in readings if text}
+    return bool(labels) and any(key(line.text) in labels for block in blocks for line in block.lines or ())
+
+
+def _letter_row(part, scale):
+    """Require separate glyphs of comparable height on a baseline. A single icon is not a missing word."""
+    import numpy as np
+
+    from heocr.ocr.tickboxes import _blobs
+
+    mask = np.asarray(part) < 140
+    glyphs = []
+    for x, y, r, b in _blobs(mask, 1):
+        h = b - y
+        if (4 * scale <= h <= 36 * scale and .1 * h <= r - x <= 1.6 * h
+                and .1 <= mask[y:b, x:r].mean() <= .9):
+            glyphs.append((x, b, r, h))
+    if len(glyphs) > 300:  # dense texture or a panel of prose, not a short label
+        return False
+    for _, b, _, h in glyphs:
+        row = [(a, c) for a, d, c, height in glyphs if abs(d - b) <= .25 * h and .65 * h <= height <= 1.4 * h]
+        if len(row) >= 3 and max(c for a, c in row) - min(a for a, c in row) >= 1.6 * h:
+            return True
+    return False
+
+
+def _label(blocks, first, page, box, pixels, image, scale, reader, seen):
     """Recover an unoccupied label or a header. Never replace the text of a line crossing the box."""
     from PIL import Image
 
@@ -430,11 +462,11 @@ def _label(blocks, first, page, box, pixels, image, scale, reader):
     part = image.crop(tuple(pixels))
     if vertical:
         views = [part.transpose(angle) for angle in (Image.Transpose.ROTATE_90, Image.Transpose.ROTATE_270)]
-        choices = [text for view in views if (text := _heading(reader, view, scale))]
+        choices = [text for view in views if (text := _heading(reader, view, scale, seen))]
         text = choices[0] if len(choices) == 1 else None
     else:
-        text = _heading(reader, part, scale)
-    if not text or _size(text) < 3:
+        text = _heading(reader, part, scale, seen)
+    if not text or _size(text) < 3 or _already_read(here, [text]):
         return None
     if cell:
         # Only the header may change, even when its fill extends into the next row.
@@ -490,13 +522,18 @@ def recover(blocks, first, page, image, boxes, scale, ticks, numbers, reader, st
         if any(c and "redaction_box" in c.flags and c.bbox and _overlap(c.bbox, box)
                for b in blocks[first:] for row in b.cells or () for c in row):
             continue
+        seen = []
         if i < MOST_READ and reader and not stop() and (width >= 1.2 * height or height > 6 * width):
-            change = _label(blocks, first, page, box, pixels, image, scale, reader)
+            change = _label(blocks, first, page, box, pixels, image, scale, reader, seen)
             if change is not None:
                 done.add(tuple(box))
                 delta += change
                 continue
-        if not any(l.text and _overlap(l.bbox, box) for b in blocks[first:] for l in b.lines or ()) and not any(
+        if not seen or _already_read(blocks[first:], seen):
+            continue
+        if any(l.text and _overlap(l.bbox, box) for b in blocks[first:] for l in b.lines or ()) or any(
                 c and c.text and c.bbox and _overlap(c.bbox, box) for b in blocks[first:] for row in b.cells or () for c in row):
+            continue
+        if _letter_row(image.crop(tuple(pixels)), scale):
             missed.append(box)
     return len(done), delta, ticks, missed
