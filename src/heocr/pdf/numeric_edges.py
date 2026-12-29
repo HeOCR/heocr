@@ -269,13 +269,40 @@ def _lines(pieces, scale, rtl):
     yield from _reading_order(rows, h / scale, rtl)
 
 
+def _piece_flags(piece, flags, checks, scale):
+    """A cell can contain several lines. A warning about one figure belongs only on its line."""
+    from heocr.ocr.crnn import NUMBER_FLAG
+    from heocr.pdf.ocrretryfigures import UNCONFIRMED
+
+    x, y, right, bottom = piece.bbox
+
+    def covers(entry):
+        left, top, r, b = entry["bbox"]
+        return x <= (left + r) * scale / 2 <= right and y <= (top + b) * scale / 2 <= bottom
+
+    here = [entry for entry in checks if covers(entry)]
+    keep = []
+    for flag in flags:
+        if flag == UNCONFIRMED and not any(word.unconfirmed for word in piece.words):
+            continue
+        if flag == NUMBER_FLAG and checks and not here:
+            continue
+        if any(entry.get(flag) for entry in checks) and not any(entry.get(flag) for entry in here):
+            continue
+        keep.append(flag)
+    return keep
+
+
 def as_text(part: TableRows, block: Block, scale: float, unread) -> Block:
     """Keep the settled readings and their warnings. Only the cell addresses cease to apply."""
     pieces = []
-    for row, cells in zip(part.rows, block.cells):
-        for held, cell in zip(row, cells):
+    readings = (block.checks or {}).get("number_readings", [])
+    for r, (row, cells) in enumerate(zip(part.rows, block.cells)):
+        for c, (held, cell) in enumerate(zip(row, cells)):
+            checks = [e for e in readings if e.get("row") == r and e.get("column") == c and e.get("bbox")]
             for piece, text in zip(held, cell.text.split("\n", len(held) - 1)):
-                pieces.append((piece.bbox, text, cell.flags))
+                flags = _piece_flags(piece, cell.flags, checks, scale) if len(held) > 1 else cell.flags
+                pieces.append((piece.bbox, text, flags))
     lines = list(_lines(pieces, scale, block.direction == "rtl"))
     block.kind = "text"
     if all(line.direction == lines[0].direction for line in lines):
@@ -290,7 +317,7 @@ def as_text(part: TableRows, block: Block, scale: float, unread) -> Block:
     if block.checks:
         block.checks.pop("scan_table", None)
         block.checks = block.checks or None
-    for entry in (block.checks or {}).get("number_readings", []):
+    for entry in readings:
         entry.pop("row", None)
         entry.pop("column", None)
     for item in unread:

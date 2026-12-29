@@ -166,3 +166,19 @@ class TableEdgeTest(unittest.TestCase):
         self.assertTrue(columns_apart([title, table]))
         title.flags.append("outside_table_rule")
         self.assertFalse(columns_apart([title, table]))
+
+    def test_warning_on_one_piece_of_a_multiline_cell_only_follows_that_line(self):
+        from heocr.contract import Block, Cell
+        from heocr.pdf.numeric_edges import as_text
+        from heocr.pdf.ocrrows import Piece, TableRows
+
+        _, result = edge_sheet()
+        held = [Piece(line, line.words) for line in result.lines[:2]]
+        held[0].words[0].unconfirmed = True
+        part = TableRows(rows=[[held]])
+        cell = Cell("\n".join(p.text for p in held), flags=["number_readers_differ", "table_figures_unconfirmed"])
+        entry = dict(first="2011", second="2017", row=0, column=0, bbox=[v / 2 for v in held[1].bbox])
+        block = Block(kind="table", cells=[[cell]], checks={"number_readings": [entry]})
+        text = as_text(part, block, 2, [])
+        self.assertEqual([line.flags for line in text.lines], [["table_figures_unconfirmed"], ["number_readers_differ"]])
+        self.assertEqual([line.text for line in text.lines], [p.text for p in held])
