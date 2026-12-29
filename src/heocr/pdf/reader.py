@@ -6280,6 +6280,20 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     if separated.unread and not lines_unread:
         flags = flags + ["ocr_line_unread"]
     lines_unread = lines_unread + separated.unread
+    contact_unread = 0
+    if (page_class == "T5" and doc._rtl and doc.options.get("repairs", True) and engine.lang == "heocr_modern_measured"
+            and not (doc._photo or camera_jpeg or doc._hybrid or page_failed or historical or quarter_turn)
+            and hasattr(engine, "recognize_batch") and any("@" in row.text for row in untabled.lines)):
+        from heocr.ocr.contact_links import review as review_contact_links
+
+        added, contact_unread = review_contact_links(doc, engine, gray, doc.blocks[first:], untabled.lines, scale, index)
+        if added:
+            read += added
+            flags = flags + ["ocr_contact_links_recovered"]
+            signals["ocr_contact_links_recovered"] = 1
+        if contact_unread:
+            flags = flags + ["ocr_contact_link_unread"]
+            signals["ocr_contact_link_unread"] = contact_unread
     if settings.get("official_order") and doc._rtl and not (page_failed or learned_grids):
         from heocr.pdf import page_foot
 
@@ -6357,7 +6371,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
               **({"ocr_camera_line_fragments_joined": joined_camera_lines} if joined_camera_lines else {}),
               **({"number_words_reread": number_words[0], "number_words_replaced": number_words[1]} if number_words else {}),
               **({"page_number_tokens": page_numbers[0], "page_number_words_replaced": page_numbers[1]} if page_numbers else {}),
-              "status": "ocr" if found and not (short or page_failed or spots_unread or lines_unread) else "partial" if found else "unread"}, flags,
+              "status": "ocr" if found and not (short or page_failed or spots_unread or lines_unread or contact_unread) else "partial" if found else "unread"}, flags,
              ink_unread=bool(spots_read and mostly_unread), letters_added=letters_added)
     )
     if late_rows:

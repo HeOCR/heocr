@@ -1858,6 +1858,17 @@ Tables on a photo are found from the places of the pieces alone, with no ruling 
 
 Known limits: a table whose rows are as close together as the lines of one cell (no ruling lines to tell them apart) keeps one row to a line, as does a table whose cells all wrap alike; a table on a badly curled sheet, whose cells of one row stand at different heights, or with columns that lean differently across the page, may not be found; two tables side by side whose rows happen to stand at the same heights, or one wide table with a wide gap in it that a curled sheet makes look like two, can be read wrongly; and a heading line of one cell right under the table's first row can be taken for the cell's next line.
 
+### Contact links printed on a dark strip
+
+A printed web notice may show a light email address and phone number with dark link targets in between.
+The scan reader checks the gap on a single line when the light contacts are the only words the page reader found.
+It reads the dark ink at different contrast levels and requires matching printed `mailto` and `TEL` targets.
+The phone digits must agree with the light number. The email must agree with the visible address or its intact suffix after a detached dash.
+The original light text stays as read, including a damaged prefix.
+
+The output preserves the printed repetitions on the same line. A target that fails confirmation or a separate web link detected immediately above the phone can appear in `unread` with a box and the reason `ocr_contact_link_unread`.
+Check those boxes against the image. The reader does not open links.
+
 ### Short text the page layout leaves out
 
 On a scan, Tesseract's page layout can leave out a short piece of text: a figure alone in its column, a page number, one word. The same page at another size or angle may have it. So after a scan is read, heocr looks at the ink that no line or table covers. Marks as high as the page's own words, next to each other in a row and with paper around them, are cut out and read by themselves. Frames and rules are taken out first, so a value in a drawn box is found too, and faint print is judged by the page's own ink. When Tesseract took a box with a label and a figure for one doubtful letter, that letter is dropped for what is read in the box.
