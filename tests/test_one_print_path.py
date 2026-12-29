@@ -131,6 +131,38 @@ class KeptPointsTest(unittest.TestCase):
         self.assertFalse(crnn._adds_points("ָברא", "ברא"))
         self.assertFalse(crnn._adds_points("בָרא 4", "ברא 5"))
 
+    def test_detached_hebrew_folios_survive_both_line_readers(self):
+        from heocr.ocr.tesseract import OcrResult
+        from heocr.pdf.reader import _ocr_blocks
+
+        def row(top, right, left, gap):
+            words = [OcrWord(right, [30 + gap, top, 50 + gap, top + 10], 80),
+                     OcrWord(left, [10, top, 30, top + 10], 80)]
+            return OcrLine(right + " " + left, [10, top, 50 + gap, top + 10], [80, 80], words=words)
+
+        rows = [row(10, "שירים", "יב", 50), row(35, "שירים", "יב", 50), row(60, "יב", "שירים", 50)]
+        reader = Mock(sha256="0" * 64, alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת "))
+        reader.read_many.return_value = [LineReading("שירים")] * len(rows)
+        engine = SimpleNamespace(version="test", lang="heb", psm=3)
+        page = Image.new("L", (120, 90), 255)
+        for hidden in (False, True):
+            doc = _doc()
+            doc._ocr_settings, doc._photo, doc._crnn, doc._keep_points, doc.blocks = {}, False, reader, hidden, []
+            _ocr_blocks(doc, 0, engine, OcrResult(rows), 1)
+            crnn.read_page_lines(doc, doc.blocks, page, 1)
+            block, = doc.blocks
+            expected = ["שירים יב", "שירים", "יב שירים"] if hidden else ["שירים"] * 3
+            self.assertEqual([line.text for line in block.lines], expected)
+        with patch.object(crnn, "marks_onto", return_value=(["שִירים", "שִירים"], {})):
+            crnn._mark_page_lines(doc, (None, [0, 2], None, None, None), [(block, line) for line in block.lines],
+                                  page, [line.bbox for line in block.lines])
+        self.assertEqual([line.text for line in block.lines], expected)
+        doc.blocks = []
+        title = row(60, "אב", "שירים", 50)
+        title.bbox[2] = title.words[0].bbox[2] = 140
+        _ocr_blocks(doc, 0, engine, OcrResult([row(10, "שירים", "יב", 3), title]), 1)
+        self.assertFalse(any(line._scan_folio for line in doc.blocks[0].lines))
+
     def test_sentence_stops_on_scans(self):
         self.assertTrue(crnn._lost_in_scan("די!", "די."))
         self.assertTrue(crnn._lost_in_scan("מדוע? עוד", "מדוע. עוד"))

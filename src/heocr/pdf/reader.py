@@ -3162,6 +3162,28 @@ def _unsure_marks(lines) -> list[str]:
     return ["ocr_sign_unsure"] if any(line.marks_unsure for line in lines) else []
 
 
+def _detached_folios(lines) -> set[int]:
+    """A short word across a wide gap in a running head or foot may be a Hebrew page number.
+
+    The page reader can also mistake digits for letters. Check the width of the ink as well
+    as the text length, since a wide title can come back as a few letters.
+    """
+    if len(lines) < 2:
+        return set()
+    found = set()
+    for line in (min(lines, key=lambda t: t.bbox[1]), max(lines, key=lambda t: t.bbox[3])):
+        words = sorted(line.words, key=lambda word: word.bbox[0])
+        if len(words) < 2:
+            continue
+        height = line.bbox[3] - line.bbox[1]
+        for word, space in ((words[0], words[1].bbox[0] - words[0].bbox[2]),
+                            (words[-1], words[-1].bbox[0] - words[-2].bbox[2])):
+            width = word.bbox[2] - word.bbox[0]
+            if space >= 2 * height and 0 < width <= 3 * height and 1 <= len(_HEBREW_LETTER.findall(word.text)) <= 4:
+                found.add(id(line))
+    return found
+
+
 def _ocr_blocks(
     doc: Document, index: int, engine, result, render_scale: float, *, offset=(0.0, 0.0), flags=(),
     min_confidence: float | None = None, form_tables=(), margin_page: tuple[int, int] | None = None,
@@ -3196,11 +3218,13 @@ def _ocr_blocks(
         return [offset[i % 2] + value * scale for i, value in enumerate(box)]
 
     locate_numbers = _number_flags_enabled(doc)
+    folios = _detached_folios(result.lines) if doc._keep_points else set()
     remember_figures = doc._crnn is not None and not doc._photo and dpi < ocrretryfigures.RETRY_DPI
     for group in groups:
         lines = [Line(line.text, placed(line.bbox),
                       number_boxes=numberflags.number_locations(line.text, line.words, placed) if locate_numbers else None,
                       _words=tuple((word.text, word.confidence) for word in line.words) if doc._crnn is not None else (),
+                      _scan_folio=id(line) in folios,
                       _scan_digits=ocrretryfigures.located(line.words, placed) if remember_figures else (),
                       _inserted=any(word.inserted for word in line.words))
                  for line in group]

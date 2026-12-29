@@ -1463,7 +1463,8 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
     pauses = []
     for block, boxes in work:
         readings = everything[position:position + len(boxes)]
-        own_sign = [None if line._inserted else with_sign.get(position + k) for k, line in enumerate(block.lines)]
+        own_sign = [None if line._inserted or line._scan_folio else with_sign.get(position + k)
+                    for k, line in enumerate(block.lines)]
         position += len(boxes)
         original = block.text
         above = partial(_goes_on_from_english, texts=[line.text for line in block.lines], boxes=[line.bbox for line in block.lines])
@@ -1484,9 +1485,11 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
             block.flags.append(NUMBER_FLAG)
         readings = [None if line else reading for line, reading in zip(latin, readings, strict=True)]
         readings = [sign or reading for reading, sign in zip(readings, own_sign, strict=True)]
-        kept = [reading is not None and not sign and (line._inserted or _unwritable_for(reader, line.text, doc._keep_points)
-                                           or comparison_lost(line.text, reading.text)
-                                           or doc._keep_points and _lost_in_scan(line.text, reading.text))
+        kept = [reading is not None and not sign and (
+                    line._inserted or _unwritable_for(reader, line.text, doc._keep_points)
+                    or comparison_lost(line.text, reading.text)
+                    or line._scan_folio and line.text != reading.text
+                    or doc._keep_points and _lost_in_scan(line.text, reading.text))
                 for line, reading, sign in zip(block.lines, readings, own_sign, strict=True)]
         doubtful = any(reading is None and not line for line, reading in zip(latin, readings, strict=True))
         if any(kept):  # Tesseract's line stays: the model has no character for what is printed there, or cannot see it
@@ -1609,7 +1612,9 @@ def _mark_page_lines(doc, plan, lines, image, boxes) -> int:
         # carry several marks. Keep the pointed reader's corrections to words
         # and punctuation, but never let it substitute a different number.
         for i, (before, after) in enumerate(zip(texts, out, strict=True)):
-            if _POINT.search(before):
+            if lines[chosen[i]][1]._scan_folio:
+                lost = True
+            elif _POINT.search(before):
                 lost = figures(before) != figures(after) or _adds_points(before, after)
             else:
                 lost = _lost_in_scan(before, after)
