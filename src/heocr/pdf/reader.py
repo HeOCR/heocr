@@ -4968,7 +4968,8 @@ def _automatic_sheet(doc, index, engine, image, scale, width, height, page_class
 
 
 def _sheet_tables(doc, result, gray, table, rtl, stacked):
-    """What a number sheet's grid holds: ``(grid, rtl, tables, whether each has column names, two lists?, the lines outside)``.
+    """What a number sheet's grid holds: ``(grid, rtl, tables, named, beside, other, edge_lines)``.
+    ``edge_lines`` counts only whole OCR lines released by the paragraph check.
     None when the time is up."""
     from heocr.pdf import numeric_codes, numeric_grid, numeric_stacks, numeric_wraps
 
@@ -4978,8 +4979,9 @@ def _sheet_tables(doc, result, gray, table, rtl, stacked):
     held = {id(line) for line in table.lines}
     loose = [line for line in result.lines if id(line) not in held]
     # Keep released prose out of the loose lines offered to header recovery.
-    table = numeric_stacks.without_edge_prose(table)
-    table = numeric_wraps.join(table) or table
+    trimmed = numeric_stacks.without_edge_prose(table)
+    edge_lines = len(table.lines) - len(trimmed.lines)
+    table = numeric_wraps.join(trimmed) or trimmed
     lists = numeric_grid.two_lists(table) if stacked is None else [table]  # there one table takes the place of one
     beside = len(lists) > 1
     if not beside:
@@ -4995,7 +4997,8 @@ def _sheet_tables(doc, result, gray, table, rtl, stacked):
                 return None
             if headers is not None:
                 tables[k], named[k] = headers, True
-    return table, rtl, tables, named, beside, numeric_stacks.lines_beside(result.lines, table, [table] if beside else tables)
+    other = numeric_stacks.lines_beside(result.lines, table, [table] if beside else tables)
+    return table, rtl, tables, named, beside, other, edge_lines
 
 
 class _SheetWords:
@@ -5131,7 +5134,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     laid = _sheet_tables(doc, result, gray, *(refined or found), stacked)
     if laid is None:
         return False
-    table, rtl, tables, named, beside, other = laid
+    table, rtl, tables, named, beside, other, edge_lines = laid
     start = min(line.bbox[1] for line in table.lines)
     from heocr.ocr.crnn import table_document
 
@@ -5166,6 +5169,9 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         doc.blocks.append(block)
     read += _ocr_blocks(doc, index, engine, OcrResult(other), scale)
     flags = flags + ["ocr_tables", "ocr_numeric_grid"] + ["ocr_two_lists" if beside else "ocr_tables_below"] * (len(tables) > 1)
+    if edge_lines:
+        flags.append("ocr_numeric_edge_prose")
+        signals["ocr_numeric_edge_prose"] = edge_lines
     doc.options["ocr"]["numeric_grid"] = True
     doc.options["ocr"]["numeric_headers"] = settings.get("numeric_headers", True)
     if refined is not None:

@@ -159,7 +159,7 @@ class ProseAtEdgeTest(unittest.TestCase):
             table.lines[1].bbox[3] = table.lines[2].bbox[1] + 1
         doc = Mock(_ocr_settings={"numeric_headers": False})
         result = OcrResult(table.lines)
-        _, _, parts, _, _, other = _sheet_tables(doc, result, None, table, rtl, None)
+        _, _, parts, _, _, other, _ = _sheet_tables(doc, result, None, table, rtl, None)
         self.assertEqual(len(parts), 1)
         return parts[0], [line.text for line in other]
 
@@ -210,7 +210,7 @@ class ProseAtEdgeTest(unittest.TestCase):
 
 
 class PageTest(unittest.TestCase):
-    def read(self, fitted):
+    def read(self, fitted, paragraph=()):
         """Two tables of eight years on one page. ``fitted``: with the grid the table model gives, or without the model."""
         lines, rows, y = [], [], 20
         for first in (1980, 1990):
@@ -223,6 +223,10 @@ class PageTest(unittest.TestCase):
                 lines += line
                 rows.append([[Piece(cell, cell.words)] for cell in line])
             y += 60
+        for text in paragraph:
+            lines.append(line := printed(text, 200, y))
+            rows.append([[], [Piece(line, line.words)], [], []])
+            y += 34
         page = Image.new("L", (640, y), 255)
         pen = ImageDraw.Draw(page)
         for line in lines:
@@ -247,7 +251,14 @@ class PageTest(unittest.TestCase):
             doc = heocr.extract(stream.getvalue(), check_numbers=False)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
         self.assertIn("ocr_tables_below", doc.pages[0].flags)
+        self.assertEqual("ocr_numeric_edge_prose" in doc.pages[0].flags, bool(paragraph))
+        self.assertEqual(doc.pages[0].signals.get("ocr_numeric_edge_prose"), len(paragraph) or None)
         return doc.blocks
+
+    def test_only_the_released_lines_are_counted_not_the_title_between_tables(self):
+        paragraph = [ProseAtEdgeTest.first, ProseAtEdgeTest.second]
+        blocks = self.read(fitted=True, paragraph=paragraph)
+        self.assertEqual([block.text for block in blocks if block.kind == "text"], [TITLE, TITLE, *paragraph])
 
     def test_the_page_has_the_title_between_its_tables(self):
         blocks = self.read(fitted=True)
