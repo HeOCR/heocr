@@ -1581,7 +1581,14 @@ def _pointed_plan(doc, reader, image, boxes, lines, readings):
                 for line, reading in zip(lines, first, strict=True)]
         return probed[0], list(range(len(lines))), probed[1], sure, [reading and reading.text for reading in readings]
     older = pointed_lines(doc, reader, readings)
-    return None if older is None else (*older, None, None, None)
+    if older is None:
+        return None
+    pointed, chosen = older
+    if doc._keep_points:
+        # Without a positive page probe the fallback sees only the modern
+        # reader's hints. Use it on bare lines, not to erase existing points.
+        chosen = [i for i in chosen if not _POINT.search(lines[i].text)]
+    return (pointed, chosen, None, None, None) if chosen else None
 
 
 def _mark_page_lines(doc, plan, lines, image, boxes) -> int:

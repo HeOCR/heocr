@@ -152,6 +152,17 @@ class KeptPointsTest(unittest.TestCase):
         self.assertEqual(probe.call_args.args[2], [SOME, PLAIN])
         self.assertEqual(plan[3], [0.54, 0.97])
 
+    def test_fallback_only_marks_bare_lines_on_a_scan_with_hidden_text(self):
+        doc = _doc()
+        reader = SimpleNamespace(sha256=LINE_READER.sha256)
+        lines = [Line(text, [0, 0, 20, 10]) for text in (SOME, PLAIN)]
+        readings = [LineReading(SOME), LineReading(SOME)]
+        with patch.object(crnn, "probe_page", return_value=None), patch.object(crnn, "_local_pointed_reader", return_value=reader):
+            self.assertEqual(crnn._pointed_plan(doc, reader, None, [], lines, readings)[1], [0, 1])
+            doc._keep_points = True
+            self.assertEqual(crnn._pointed_plan(doc, reader, None, [], lines, readings)[1], [1])
+            self.assertIsNone(crnn._pointed_plan(doc, reader, None, [], lines[:1], readings[:1]))
+
     def test_pointed_reader_can_settle_a_stop_but_cannot_swap_figures(self):
         doc = _doc()
         doc._keep_points = True
