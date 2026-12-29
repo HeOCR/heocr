@@ -3172,9 +3172,10 @@ def _detached_folios(lines) -> set[int]:
         return set()
     found = set()
     for line in (min(lines, key=lambda t: t.bbox[1]), max(lines, key=lambda t: t.bbox[3])):
-        words = sorted(line.words, key=lambda word: word.bbox[0])
-        if len(words) < 2:
+        # Require text on both sides of the gap. A speck can look like punctuation.
+        if sum(any(ch.isalnum() for ch in word.text) for word in line.words) < 2:
             continue
+        words = sorted(line.words, key=lambda word: word.bbox[0])
         height = line.bbox[3] - line.bbox[1]
         for word, space in ((words[0], words[1].bbox[0] - words[0].bbox[2]),
                             (words[-1], words[-1].bbox[0] - words[-2].bbox[2])):

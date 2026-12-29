@@ -163,6 +163,10 @@ class KeptPointsTest(unittest.TestCase):
         _ocr_blocks(doc, 0, engine, OcrResult([row(10, "שירים", "יב", 3), title]), 1)
         self.assertFalse(any(line._scan_folio for line in doc.blocks[0].lines))
 
+        doc.blocks = []
+        _ocr_blocks(doc, 0, engine, OcrResult([row(10, "אב", ".", 50), row(60, ":", "גם", 50)]), 1)
+        self.assertFalse(any(line._scan_folio for line in doc.blocks[0].lines))
+
     def test_sentence_stops_on_scans(self):
         self.assertTrue(crnn._lost_in_scan("די!", "די."))
         self.assertTrue(crnn._lost_in_scan("מדוע? עוד", "מדוע. עוד"))
