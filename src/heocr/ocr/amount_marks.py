@@ -80,7 +80,7 @@ def conflict(image, text: str) -> str | None:
     return " and ".join(doubts) or None
 
 
-def check(doc, blocks, gray, scale, flags, signals):
+def check(doc, blocks, image, scale, flags, signals):
     """Use cell boxes while they are still in the deskewed scan's coordinates."""
     count = 0
     for block in blocks:
@@ -95,9 +95,9 @@ def check(doc, blocks, gray, scale, flags, signals):
                                                   "table_cell_garbled", "redaction_box")):
                     continue
                 x, y, r, b = (round(v * scale) for v in cell.bbox)
-                if not (0 <= x < r <= gray.width and 0 <= y < b <= gray.height and (r - x) * (b - y) <= 250_000):
+                if not (0 <= x < r <= image.width and 0 <= y < b <= image.height and (r - x) * (b - y) <= 250_000):
                     continue
-                why = conflict(gray.crop((x, y, r, b)), cell.text)
+                why = conflict(image.crop((x, y, r, b)), cell.text)
                 if why:
                     cell.flags.append(FLAG)
                     doc.unread.append(Unread(scope="block", reason=FLAG, page=block.page, bbox=cell.bbox.copy(),

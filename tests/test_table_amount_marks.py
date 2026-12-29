@@ -59,3 +59,21 @@ class AmountMarksTest(unittest.TestCase):
         self.assertIsNone(conflict(cell(), "-1.23"))  # absence is inconclusive
         self.assertIsNone(conflict(cell("-", "lead"), "1.23−"))
         self.assertIsNone(conflict(Image.new("L", (200, 80), 255), "123"))
+
+    def test_ruled_table_uses_the_scan_before_the_grid_is_masked(self):
+        from heocr.contract import Block, Cell
+        from tests.test_ocr_tables import XS, YS, px, scan, scan_png
+
+        image = scan([[None] * 3 for _ in range(3)])
+        image.paste(cell("+", "lead", height=20, ruled=False), (px(XS[1] + 10), px(YS[1] + 5)))
+        box = [XS[1], YS[1], XS[2], YS[2]]
+        table = Block(kind="table", source="ocr", page=0, bbox=[XS[0], YS[0], XS[-1], YS[-1]],
+                      flags=["ruled_table"], cells=[[Cell("1.23", bbox=box)]])
+        engine = Mock(lang="heb", psm=3, version="invented", route=None, failures=0)
+        with patch("heocr.pdf.reader.engine_for", return_value=engine), \
+             patch("heocr.pdf.reader._ocr_tables", return_value=([table], 4)):
+            doc = heocr.extract(scan_png(image), ocr_scan_tables=False, ocr_try_turns=False,
+                                ocr_photo_pieces=False, ocr_line_reader=False, check_numbers=False)
+        self.assertIn("ocr_rest_blank", doc.pages[0].flags)
+        self.assertEqual(doc.pages[0].signals.get("ocr_table_amount_marks"), 1)
+        self.assertEqual([u.bbox for u in doc.unread if u.reason == "table_cell_amount_unsure"], [box])
