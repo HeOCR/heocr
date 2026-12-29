@@ -35,8 +35,9 @@ class OnnxBllaSegmenter:
         if session is not None:
             self.session, self.sha256, self.version = session, sha256, "onnxruntime native"
             return
-        import onnxruntime as ort
+        from heocr._onnx import runtime
 
+        ort = runtime()
         options = ort.SessionOptions()
         options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
         options.intra_op_num_threads = 1

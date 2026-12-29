@@ -24,7 +24,9 @@ def digest(path):
 def export(source, output, *, int8=False):
     import numpy as np
     import onnx
-    import onnxruntime as ort
+    from heocr._onnx import runtime
+
+    ort = runtime()
     import torch
     from onnxruntime.quantization import QuantType, quantize_dynamic
     from safetensors.torch import load_file
