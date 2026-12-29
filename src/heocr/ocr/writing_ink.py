@@ -20,7 +20,9 @@ MIN_HEIGHT = 12  # pixels: a lower strip is a rule cut out as a line, not a line
 _SAMPLE = (1200, 160)  # the image is looked at in at most this size
 _INK = 0.75  # a pixel under this share of the paper's brightness around it is ink
 _RULE = 0.9  # a level run of ink this many times the height long is a rule, not a stroke
+_ROW_RULE = 0.4  # ... and in an image of several rows, one over this share of the width
 _SIDE = 0.75  # an upright run over this share of the height is the side of a box or a bar
+_FULL = 0.25  # writing covers less of an image than this share
 _TALL, _WIDE = 0.12, 0.06  # smaller pieces of ink, as shares of the height, are specks and dots
 
 
@@ -37,6 +39,24 @@ def _without_runs(ink, longest: int):
     return left
 
 
+def without_rules(image):
+    """``image`` in grey with its ruled lines painted over as paper, or None when it has none. The rules of a ledger or a
+    notebook are darker and longer than its writing, and look like lines of text of their own."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    grey = np.asarray(image.convert("L")).copy()
+    paper = np.percentile(grey, 90)
+    ink = grey < _INK * paper
+    rules = ink & ~_without_runs(ink, max(20, int(_ROW_RULE * image.width)))
+    if not rules.any():
+        return None
+    # the paler edge of a rule goes with it
+    wide = np.asarray(Image.fromarray((rules * 255).astype("uint8")).filter(ImageFilter.MaxFilter(5))) > 0
+    grey[wide] = int(paper)
+    return Image.fromarray(grey)
+
+
 def letter_places(image) -> int:
     """How many letters side by side the ink of ``image`` has room for, rules and box sides aside. Writing that runs
     together counts by its width."""
@@ -50,9 +70,12 @@ def letter_places(image) -> int:
     sample = image.convert("L")
     sample.thumbnail(_SAMPLE, Image.Resampling.BOX)
     height = sample.height
-    around = max(5, (height // 4) | 1)
-    paper = sample.filter(ImageFilter.MaxFilter(around)).filter(ImageFilter.GaussianBlur(around))
-    ink = np.asarray(sample, float) < _INK * np.maximum(1, np.asarray(paper, float))
+    for share in (4, 12):
+        around = max(5, (height // share) | 1)
+        paper = sample.filter(ImageFilter.MaxFilter(around)).filter(ImageFilter.GaussianBlur(around))
+        ink = np.asarray(sample, float) < _INK * np.maximum(1, np.asarray(paper, float))
+        if ink.mean() <= _FULL:
+            break  # else a grey field or a shadow counted as ink beside brighter paper: look at the paper more closely
     ink = _without_runs(ink, max(20, int(_RULE * height)))
     ink = _without_runs(ink.T, max(12, int(_SIDE * height))).T
     if not ink.any():

@@ -257,6 +257,9 @@ def _read_bands(doc, page, index, image, scale, first_block, first_unread, reade
     from heocr.ocr.line_crop import line_bands
 
     bands = line_bands(image)
+    plain = writing_ink.without_rules(image)
+    if plain is not None and len(rows := line_bands(plain)) >= 2:
+        bands = rows  # the rows of a ledger, not the rules between them
     if len(bands) < 2:
         return False
     readings, missed = [], []

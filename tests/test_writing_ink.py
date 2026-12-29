@@ -8,6 +8,7 @@ from PIL import Image, ImageDraw
 
 from heocr.contract import Block, Unread
 from heocr.ocr import handwriting_lines, line_router, writing_ink
+from heocr.ocr.line_crop import line_bands
 from tests.test_handwriting_lines import LineReading, StandIn, document, printed
 
 
@@ -71,6 +72,17 @@ def pen_strokes():
     return image
 
 
+def filled_ledger():
+    """Three rows of strokes between dark rules that hold more ink than the rows."""
+    image = Image.new("L", (900, 340), 255)
+    draw = ImageDraw.Draw(image)
+    for i in range(3):
+        image.paste(pen_strokes().convert("L"), (0, 8 + 110 * i))
+    for y in range(4, 340, 110):
+        draw.line((0, y, 900, y), fill=20, width=5)
+    return image
+
+
 NOT_WRITING = (empty_boxes, empty_table, ruled_lines, dotted_line, specks, bar_code)
 
 
@@ -89,6 +101,22 @@ class LetterPlacesTest(TestCase):
         joined, draw = paper()
         draw.line([(60 + 20 * i, 25 if i % 2 else 65) for i in range(35)], fill=30, width=5)
         self.assertGreaterEqual(writing_ink.letter_places(joined), 10)
+
+    def test_writing_on_a_grey_field_beside_white_paper_counts(self):
+        image = Image.new("L", (1100, 150), 255)
+        image.paste(pen_strokes().convert("L").point(lambda level: min(level, 150)), (100, 30))
+        self.assertGreaterEqual(writing_ink.letter_places(image), 10)
+
+    def test_the_rows_of_a_ledger_are_found_not_its_rules(self):
+        ledger = filled_ledger()
+        plain = writing_ink.without_rules(ledger)
+        rows = line_bands(plain)
+        self.assertEqual(len(rows), 3)
+        for i, (top, bottom) in enumerate(rows):
+            self.assertLess(top, 110 * i + 40)
+            self.assertGreater(bottom, 110 * i + 80)
+            self.assertGreaterEqual(writing_ink.letter_places(ledger.crop((0, top, ledger.width, bottom))), 10)
+        self.assertIsNone(writing_ink.without_rules(pen_strokes()))
 
     def test_the_router_can_refuse_and_its_absence_leaves_the_ink(self):
         for found, can in (((0.49, 0.0), False), ((0.5, 0.0), True), (None, True)):
@@ -160,6 +188,14 @@ class GuardTest(TestCase):
         doc.blocks.append(Block(kind="table", source="ocr", tool="tesseract", page=0, text=""))
         self.reconsider(doc, pen_strokes())
         self.assertEqual([(block.kind, block.text) for block in doc.blocks], [("text", "שלום רב לכם")])
+
+    def test_the_rows_of_a_ledger_are_read_one_by_one(self):
+        doc = document()
+        printed(doc, "", line_crop=False)
+        ledger = filled_ledger()
+        self.reconsider(doc, ledger)
+        self.assertEqual([block.text for block in doc.blocks], ["שלום רב לכם"] * 3)
+        self.assertEqual([round(block.bbox[1] // 110) for block in doc.blocks], [0, 1, 2])
 
     def test_a_warning_the_new_reading_does_not_answer_survives_it(self):
         doc = document()
