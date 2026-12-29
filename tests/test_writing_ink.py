@@ -137,15 +137,20 @@ class GuardTest(TestCase):
                 self.assertEqual(page.coverage["status"], "partial")
                 self.assertEqual(page.signals["handwriting_lines"]["veto"], "form")
 
-    def test_a_refused_reading_leaves_a_warning_only_where_there_is_ink_for_letters(self):
-        for draw, router, warned in ((pen_strokes, (0.3, 0.0), ["ocr_line_unread"]), (specks, (1.0, 0.0), [])):
-            with self.subTest(picture=draw.__name__):
+    def test_a_refused_reading_leaves_a_warning_where_something_may_be_unread(self):
+        # writing beside number boxes; print that was read; ink that print could not read; specks
+        boxes = {"ocr_digit_boxes": {"read": 9, "unsure": 0, "check_digit": []}}
+        for draw, router, text, signals, warned in (
+                (pen_strokes, (1.0, 0.0), "שלו", boxes, ["ocr_line_unread"]), (pen_strokes, (0.3, 0.0), "שלו", {}, []),
+                (pen_strokes, (0.3, 0.0), "", {}, ["ocr_line_unread"]), (specks, (1.0, 0.0), "", {}, [])):
+            with self.subTest(picture=draw.__name__, router=router, text=text):
                 doc = document()
-                page = printed(doc, "שלו", line_crop=False)
+                page = printed(doc, text, line_crop=False)
+                page.signals.update(signals)
                 doc.unread.clear()
                 self.reconsider(doc, draw(), router=router)
-                self.assertEqual(page.signals["handwriting_lines"]["veto"], "no_writing")
-                self.assertEqual([block.text for block in doc.blocks], ["שלו"])
+                self.assertEqual(page.signals["handwriting_lines"]["veto"], "form" if signals else "no_writing")
+                self.assertEqual([block.text for block in doc.blocks], [text] if text else [])
                 self.assertEqual([entry.reason for entry in doc.unread], warned)
 
     def test_writing_in_an_empty_grid_is_still_read(self):

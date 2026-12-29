@@ -172,8 +172,9 @@ def _form(page: Page, blocks) -> bool:
 
 
 def _tell_unread(doc, page: Page, first_unread: int) -> None:
-    """Report the line as unread: it has ink for letters, the handwriting reading of it was refused, and the print
-    reading that stays holds less. A warning that already says so is enough."""
+    """Report the line as unread: its handwriting reading was refused though the image can hold handwriting, or though it
+    has ink for letters and print read nothing. The print reading that stays holds less. A warning that already says so
+    is enough."""
     if any(entry.page == page.index and entry.reason in ANSWERED for entry in doc.unread[first_unread:]):
         return
     doc.unread.append(Unread(scope="line", reason="ocr_line_unread", page=page.index, bbox=[0.0, 0.0, page.width, page.height],
@@ -398,10 +399,11 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     elif why["reason"] in ("line_image_text", "line_image_router") or lines < found:
         chosen = chosen and letters >= KEPT_LETTERS * print_letters
     weak = why.pop("weak")
-    if chosen and (form or not writing_ink.can_be_handwriting(image)):
+    written_there = chosen and writing_ink.can_be_handwriting(image)
+    if chosen and (form or not written_there):
         chosen = False  # a line reader finds letters in boxes, rules and specks too: the image must speak for writing
         why["veto"] = "form" if form else "no_writing"
-        if letters > print_letters and writing_ink.letter_places(image) >= writing_ink.MIN_LETTERS:
+        if letters > print_letters and (written_there or not text and writing_ink.letter_places(image) >= writing_ink.MIN_LETTERS):
             _tell_unread(doc, page, first_unread)
     page.signals["handwriting_lines"] = {**why, "words": words, "print_words": print_words, "letters": letters,
                                          "print_letters": print_letters, "confidence": round(confidence, 4),
