@@ -203,10 +203,14 @@ such as `(A7)`.
 
 ### PowerPoint text boxes
 
-When a text shape lies wholly outside the slide, its paragraphs carry the
-`off_slide` flag. Plain text and Markdown omit those paragraphs. The JSON
-record and Word export keep them. A box that overlaps the slide even
-partly stays in all views. Missing or incomplete positions stay visible too.
+The `off_slide` flag marks paragraphs whose box and estimated text extent
+both fall entirely outside the slide. Plain text and Markdown omit those
+paragraphs. The JSON record and Word export keep them.
+
+The reader allows for text spilling past any edge before it applies rotations
+and group transforms. A partly visible box stays in all views. Automatic
+sizing, missing font sizes and other uncertain layouts also keep their text,
+so a parked label can still appear in the copy.
 
 With `--pptx-text-boxes`, paragraphs inside explicitly declared text boxes
 can receive the `textbox` role when their positions establish distinct

@@ -1,1 +1,1 @@
-- **PowerPoint.** Plain text and Markdown omit text boxes parked entirely outside the slide. The record keeps each paragraph with the `off_slide` flag, and Word export keeps its text.
+- **PowerPoint.** Plain text and Markdown omit parked labels when both the box and its possible text extent miss the slide. Text that could spill onto the slide stays visible. The record keeps omitted paragraphs with the `off_slide` flag, and Word export keeps their text.

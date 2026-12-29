@@ -369,16 +369,66 @@ def _group_transform(group, outer: Affine | None) -> Affine | None:
     return (osx * local[0], osy * local[1], osx * local[2] + otx, osy * local[3] + oty)
 
 
-def _off_slide(item: _Item, size, groups) -> bool:
-    """Only omit a text shape when its entire transformed box misses the slide.
+def _text_margin(body, styles) -> int | None:
+    """Extra reach in EMU on *each* side, or None if layout is uncertain."""
+    props = body.find(A + "bodyPr")
+    if (props is None or any(child.tag != A + "noAutofit" for child in props)
+            or props.get("vert", "horz") != "horz" or props.get("rot", "0") != "0"
+            or props.get("upright", "0") not in ("0", "false") or props.get("numCol", "1") != "1"):
+        # In particular, a shape that grows to fit can move its own edges.
+        return None
+    insets = [int(props.get(k, "91440")) for k in ("lIns", "rIns", "tIns", "bIns")]
+    if min(insets) < 0:
+        return None
+
+    # Some viewers let ink escape even with explicit overflow clipping.
+    # Don't infer a line width from the box. Allow the whole string to run
+    # unwrapped, or wrap after every character, at twice the largest em.
+    # Symmetry covers either direction, all alignments and vertical anchors.
+    # Fields, tabs, list labels and custom spacing need layout information.
+    unsupported = {A + name for name in ("fld", "buAutoNum", "buChar", "buBlip", "tabLst",
+                                          "lnSpc", "spcBef", "spcAft", "effectDag", "ln")}
+    paragraphs = body.findall(A + "p")
+    # Restrict the estimate to ordinary, top-level paragraphs. Unused list
+    # levels in the master commonly have large indents of their own.
+    defaults = [prop for style in (*body.findall(A + "lstStyle"), *styles)
+                for prop in style if prop.tag in (A + "defPPr", A + "lvl1pPr")]
+    largest = 0
+    for root in (*paragraphs, *defaults):
+        for el in root.iter():
+            if el.tag in unsupported or (el.tag == A + "effectLst" and len(el)):
+                return None
+            if any(el.get(k, "0") != "0" for k in ("lvl", "spc", "baseline", "marL", "marR", "indent")):
+                return None
+            if "sz" in el.attrib:
+                largest = max(largest, int(el.get("sz")))
+    units = len(paragraphs) + sum(1 for _ in body.iter(A + "br"))
+    for run in body.iter(A + "r"):
+        text = run.findtext(A + "t") or ""
+        font = run.find(A + "rPr")
+        if "\t" in text or font is None or int(font.get("sz", "0")) <= 0:
+            return None
+        units += len(text)
+    if not largest:
+        return None
+    # Insets can also put the text origin beyond a very small box.
+    return max(insets) + 2 * units * largest * 127  # sz is in hundredths of a point
+
+
+def _off_slide(item: _Item, size, groups, body, styles) -> bool:
+    """Only omit a text shape when its transformed text envelope misses the slide.
 
     Reading order uses unrotated boxes. For visibility, carry all four corners
     from the shape through each enclosing group's child coordinate system.
     Unknown or flattened geometry cannot prove a box is outside.
     """
     width, height = (v * 12700 for v in size)
-    if (item.flattened or item.element.tag != P + "sp" or not _positive_box(item)
+    if (item.flattened or item.placeholder or item.element.tag != P + "sp" or not _positive_box(item)
             or not all(math.isfinite(v) and v > 0 for v in (width, height))):
+        return False
+    geometry = item.element.find(P + "spPr/" + A + "prstGeom")
+    if ((geometry is not None and geometry.get("prst") != "rect")
+            or item.element.find(P + "spPr/" + A + "custGeom") is not None):
         return False
     shape = item.element.find(P + "spPr/" + A + "xfrm")
     points = []
@@ -395,14 +445,23 @@ def _off_slide(item: _Item, size, groups) -> bool:
             if min(w, h) <= 0:
                 return False
             if not points:
-                points = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+                if not groups and not rotation and x < width and y < height and x + w > 0 and y + h > 0:
+                    return False
+                margin = _text_margin(body, styles)
+                if margin is None:
+                    return False
+                # Expand before rotating, about the original shape centre.
+                left, right = x - margin, x + w + margin
+                top, bottom = y - margin, y + h + margin
+                points = [(left, top), (right, top), (right, bottom), (left, bottom)]
             else:
                 origin, span = transform.find(A + "chOff"), transform.find(A + "chExt")
                 if origin is None or span is None:
                     return False
                 u, v = int(origin.get("x")), int(origin.get("y"))
                 cw, ch = int(span.get("cx")), int(span.get("cy"))
-                if min(cw, ch) <= 0:
+                # A group can shrink the shape without scaling the font.
+                if min(cw, ch) <= 0 or w < cw or h < ch:
                     return False
                 points = [(x + (a - u) * w / cw, y + (b - v) * h / ch) for a, b in points]
             cx, cy = x + w / 2, y + h / 2
@@ -669,10 +728,11 @@ class _SlideReader:
                     role = "footer" if item.placeholder in FOOTER_TYPES else "body"
                     if id(item) in boxes:
                         role = "textbox"
+                    styles = self.deck.text_styles(self.part, item.element)
                     out += self.text_blocks(
                         body, role, heading=item.placeholder in TITLE_TYPES,
-                        flags=("off_slide",) if _off_slide(item, self.deck.size, groups) else (),
-                        styles=self.deck.text_styles(self.part, item.element),
+                        flags=("off_slide",) if _off_slide(item, self.deck.size, groups, body, styles) else (),
+                        styles=styles,
                     )
             elif item.kind == "table":
                 table = self.table(item.element)
