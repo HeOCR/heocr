@@ -51,7 +51,7 @@ class HandwritingLookTest(unittest.TestCase):
             return True
 
         with (patch("heocr.ocr.orientation.lines_run_across", return_value=across),
-              patch("heocr.handwriting_page._words_run_across", return_value=True),
+              patch("heocr.handwriting_page._words_lie", return_value=(True, [])),
               patch("heocr.api.manuscript_config", return_value=pages.guarded(None, None).config),
               patch("heocr.handwriting_page.gate", side_effect=gate),
               patch("heocr.handwriting_page.read_notebook", return_value=False),

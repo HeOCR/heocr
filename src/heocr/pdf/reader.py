@@ -3421,6 +3421,7 @@ def _rest_has_ink(image, scale: float) -> bool:
 PLAIN_REREAD_INK = 0.80  # of the ink outside every OCR line
 SKIPPED_LINES_INK = 0.10  # of the ink outside every OCR line: an image file is searched for skipped lines (DEV, 12-10)
 PLAIN_REREAD_DPI = 200
+TURN_READ_SURE = 75.0  # a list on its side is read again in the turn its words show; the words must average this much to be kept
 PLAIN_REREAD_SURE = 70.0  # a word at least this confident counts
 PLAIN_REREAD_TIMES = 1.10  # its letters and digits must come to this many times all that the page had ...
 PLAIN_REREAD_MIN = 40  # ... and to at least this many
@@ -3756,6 +3757,7 @@ def _ocr_page_routed(doc: Document, index: int, page, width, height, page_class,
                                 handwriting_first=handwriting_first, **options) == 0
     if tried.get("routed"):
         return
+    doc._hw_turned_by_words = False
     degrees = _hw_page_turn(doc, first, image, abstained, automatic, manuscript)
     hw_image = orientation.turned(image, degrees) if degrees else image
     turned = {"turned": degrees} if degrees else {}  # an upright page is reconsidered exactly as before
@@ -3779,6 +3781,27 @@ def _ocr_page_routed(doc: Document, index: int, page, width, height, page_class,
         _unquarter_records(doc, first[0], first[1], index, degrees, (image.width / scale, image.height / scale))
         doc.pages[-1].signals["hw_page_turn_degrees"] = degrees
         doc.pages[-1].flags.append("hw_page_turned")
+    elif degrees and abstained and doc._hw_turned_by_words and not time_up(doc):
+        _print_in_turn(doc, first, before, lambda signals, flags: _ocr_page_kept(
+            doc, index, page, width, height, page_class, signals, text, flags, (image, scale), turn=(degrees, hw_image, None), **options))
+
+
+def _print_in_turn(doc: Document, first, before, read) -> None:
+    """Print reads a list the segmenter turned by its words (``handwriting_page._words_turn``) again in that turn, when the
+    handwriting routes left the page to it: print had tried the turn and not found it far better, and read the page on its
+    side. ``read`` reads it. The new reading is kept only when its words average ``TURN_READ_SURE`` and it has more sure letters
+    than the first: a page of mostly wrong words is worse than a few scraps, and print is unsure of most handwriting."""
+    kept, route = (doc.blocks[first[0]:], doc.unread[first[1]:], doc.pages[first[2]:]), copy.deepcopy(doc._route)
+    del doc.blocks[first[0]:], doc.unread[first[1]:], doc.pages[first[2]:]
+    read(copy.deepcopy(before[0]), list(before[1]))
+    if (len(doc.pages) != first[2] + 1 or doc.pages[-1].route != "ocr" or time_up(doc)
+            or _mean_sureness(doc.blocks[first[0]:]) < TURN_READ_SURE
+            or _sure_letters(doc.blocks[first[0]:]) <= _sure_letters(kept[0])):
+        doc.blocks[first[0]:], doc.unread[first[1]:], doc.pages[first[2]:] = kept
+        doc._route = route
+        return
+    said = kept[2][-1].signals
+    doc.pages[-1].signals.update({name: said[name] for name in ("hw_page_auto", "hw_page_turn_degrees") if name in said})
 
 
 def _put_back(page: Page, said: tuple[dict, list]) -> None:
@@ -3915,7 +3938,6 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
     if pieces is not None and (sure >= least
                                and _letters_by_sureness(pieces[0]) * against >= _letters_by_sureness(doc.blocks[first_block:])
                                or _pointed_pieces_fuller(doc, pieces, doc.blocks[first_block:])
-                               or _doubtful_pieces_fuller(sure, pieces[0], doc.blocks[first_block:])
                                or _on_end(doc.blocks[first_block:]) >= ON_END > _on_end(pieces[0])):
         doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
     elif (pieces is not None and sure >= least and turn is None and not late_rows
@@ -3964,26 +3986,6 @@ def _pointed_pieces_fuller(doc: Document, pieces, ordinary) -> bool:
         return False
     letters = _all_letters(blocks)
     return letters * PIECES_AGAINST >= _all_letters(ordinary) and letters > _letters_by_sureness(ordinary)
-
-
-def _doubtful_pieces_fuller(sure: float, blocks, ordinary) -> bool:
-    """Whether a photo keeps a reading by pieces that averages under ``PIECES_MIN_CONFIDENCE``: small print photographed badly can
-    be read mostly right with doubt about nearly every word, where the ordinary reading finds next to nothing. The pieces have to
-    be the fuller reading twice, by sure letters and by all letters, and to look like words: misread print falls apart into single
-    letters, and mostly wrong words are worse than almost none. A table only the ordinary reading has keeps that one."""
-    if sum(block.kind == "table" for block in blocks) < sum(block.kind == "table" for block in ordinary):
-        return False
-    letters = _letters_by_sureness(blocks)
-    return (sure >= PIECES_DOUBTFUL and letters > 0 and letters * PIECES_AGAINST >= _letters_by_sureness(ordinary)
-            and _all_letters(blocks) >= _all_letters(ordinary) and _single_letters(blocks) <= PIECES_SINGLE_LETTERS)
-
-
-def _single_letters(blocks) -> float:
-    """The share of the words that are one letter, of those with any letter: Hebrew has next to none. Figures do not count."""
-    words = [count for block in blocks
-             for word in (block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row)).split()
-             if (count := sum(map(str.isalpha, word)))]
-    return words.count(1) / len(words) if words else 1.0
 
 
 def _all_letters(blocks) -> int:
@@ -4197,9 +4199,7 @@ def _ocr_page_ordinary(doc: Document, index: int, page, width, height, page_clas
     return late_rows
 
 
-PIECES_MIN_CONFIDENCE = 60.0  # pieces whose words average less only replace a reading they are fuller than twice over, or rows on end
-PIECES_DOUBTFUL = 50.0  # ... and under this only rows on end: on 96 invented small-print photos most such pieces were mostly wrong words
-PIECES_SINGLE_LETTERS = 0.1  # ... or with a larger share of single letters among their words, as junk has (0.02-0.04 where they read well)
+PIECES_MIN_CONFIDENCE = 60.0  # a reading by pieces whose words average less only replaces an ordinary one whose rows stand on end
 PIECES_SURE = 85.0  # a photo read piece by piece whose words average less is read the ordinary way too ...
 PIECES_AGAINST = 1.05  # ... and that reading is taken when it has more than this many times the sure letters, ...
 PIECES_HALF_SURE = 70.0  # ... a block's letters counting by how surely its words were read, ...
@@ -4295,6 +4295,14 @@ def _judged_by(block) -> float | None:
     """Tesseract's average confidence in a block's words, also where a line model wrote their text."""
     found = block.ocr or {}
     return found.get("mean_confidence", found.get("layout_confidence"))
+
+
+def _mean_sureness(blocks) -> float:
+    """Tesseract's average confidence over the blocks' letters and digits; those of a block without one count as unsure."""
+    read = [(_letters_digits(block.text if block.kind != "table" else " ".join(cell.text for row in block.cells for cell in row)),
+             _judged_by(block) or 0) for block in blocks]
+    letters = sum(count for count, _ in read)
+    return sum(count * sure for count, sure in read) / letters if letters else 0.0
 
 
 def _sure_letters(blocks) -> int:

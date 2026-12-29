@@ -1,1 +1,0 @@
-- **A line of a scan is no longer given twice.** The step that adds lines the first reading skipped (since 0.4.25) could add a line that had been read, when its two boxes stood at slightly different heights. Of the two readings of such a line, the one Tesseract is clearly surer of stays, or the one with words that the other lacks.
