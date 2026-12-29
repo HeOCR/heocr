@@ -264,7 +264,7 @@ class OcrRouteTest(unittest.TestCase):
                 ("no scan", PdfPage(lines=lines_block(HEBREW)), True, False)):
             with self.subTest(name), mock.patch.object(ocrfound, "recover_found_lines", side_effect=one_unread) as find:
                 doc = heocr.extract(make_pdf([page, PdfPage(lines=lines_block(HEBREW))]), tesseract=FAKE, force_ocr=forced)  # a Hebrew document
-                self.assertEqual(find.call_count, int(looked))
+                self.assertEqual(find.called, looked)  # a page left with little text is read twice; its record is of one reading
                 entries = [u for u in doc.unread if u.reason == "ocr_line_unread"]
                 self.assertEqual(len(entries), int(looked))
                 self.assertEqual("ocr_line_unread" in doc.pages[0].flags, looked)
@@ -534,7 +534,8 @@ class OcrRouteTest(unittest.TestCase):
             with self.subTest(threshold=threshold), mock.patch.object(reader, "DAMAGED_AGREES", threshold), \
                     mock.patch.object(reader, "_ocr_page", wraps=reader._ocr_page) as read:
                 doc = self.read_damaged_layer([*HEBREW[:-1], HEBREW[-1] + " 763"], number=" 763")
-                self.assertEqual([call.args[5] for call in read.call_args_list], [expected])
+                self.assertEqual(read.call_args_list[0].args[5], expected)  # the scan's reading left little text here: read once more
+                self.assertEqual([call.args[5] for call in read.call_args_list[1:]], ["T4"] if expected == "T5" else [])
                 self.assertEqual([page.route for page in doc.pages], ["ocr"])
                 self.assertIn("763", doc.text)
 
