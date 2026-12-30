@@ -15,6 +15,7 @@ CROSSES = 0.9  # of the way across, at least
 FILLED = 0.7  # of those bands hold ink
 LONG_PT = 14.0  # a shorter line can be a "1" or a dash in a tight cell
 EDGE_PT = 1.5
+MARK_WIDTH_PT = 7.0  # about 2.5 mm across, wider than a small printed letter
 
 
 def _spans(row) -> list[tuple[int, int]]:
@@ -26,6 +27,25 @@ def _spans(row) -> list[tuple[int, int]]:
             spans.append((start, x))
             start = None
     return spans
+
+
+def broad_mark(crop, scale: float) -> bool:
+    """A tick, cross or scribble spreads sideways in a cell. Look at the original ink, before padding or resizing for OCR.
+
+    A gap of white paper separates printed letters. Require an unbroken span across at least a third of the
+    shorter side. A tall narrow sign can be wide enough in a large font, so check its aspect ratio too.
+    """
+    from heocr.ocr.regions import INK_LEVEL
+
+    across = max(MARK_WIDTH_PT * scale, min(crop.size) / 3)
+    ink = crop.convert("L").point(lambda value: 255 if value < INK_LEVEL else 0)
+    for left, right in _spans(ink.getprojection()[0]):
+        width = right - left
+        if width >= across:
+            _, top, _, bottom = ink.crop((left, 0, right, ink.height)).getbbox()
+            if width >= 0.6 * (bottom - top):
+                return True
+    return False
 
 
 def _upright_lines(ink, scale: float, at_side: bool) -> list[tuple[int, int, int, int]]:

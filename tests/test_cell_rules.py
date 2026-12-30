@@ -86,6 +86,24 @@ class CellRules(unittest.TestCase):
         draw.line((150, 20, 100, 80), fill=30, width=4)
         self.assertFalse(self.empty(image), "cross")
 
+    def test_wide_marks_are_measured_before_cell_ocr_at_the_scan_resolution(self):
+        from heocr.pdf.cellrules import broad_mark
+
+        for scale in (2, 4):
+            with self.subTest(scale=scale):
+                def made(*strokes):
+                    image = Image.new("L", (40 * scale, 20 * scale), 245)
+                    for stroke in strokes:
+                        ImageDraw.Draw(image).line([(x * scale, y * scale) for x, y in stroke], fill=35, width=scale)
+                    return broad_mark(image, scale)
+
+                self.assertFalse(made())
+                self.assertFalse(made([(18, 10), (22, 10)], [(20, 8), (20, 12)]))  # printed plus
+                self.assertFalse(made([(10, 14), (10, 6), (14, 6)], [(17, 6), (21, 6), (21, 14)]))
+                self.assertFalse(made([(16, 18), (23, 2)]))  # a tall slash
+                self.assertTrue(made([(12, 10), (17, 15), (26, 4)]))
+                self.assertTrue(made([(13, 4), (25, 16)], [(13, 16), (25, 4)]))
+
     def test_a_blank_cell_holds_no_lines(self):
         self.assertFalse(self.empty(self.cell()[0]))
 

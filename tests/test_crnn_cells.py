@@ -14,13 +14,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 import heocr
 from heocr import models
 from heocr.ocr import crnn
 from heocr.ocr.tesseract import OcrLine, OcrWord
-from tests.test_ocr_tables import FAKE, LEVELS, TEXTS, scan, scanned_pdf
+from tests.test_ocr_tables import FAKE, LEVELS, TEXTS, px, scan, scanned_pdf
 
 
 class FakeSession:
@@ -533,19 +533,28 @@ class CellReadingTest(unittest.TestCase):
         self.assertIn(("12", "17", False), [(e["first"], e["second"], e["used"]) for e in table.checks["number_readings"]])
         self.assertTrue(all(reading["model"] != "crnn" for reading in cell.readings or ()))
 
-    def test_a_sign_the_line_reader_does_not_confirm_is_flagged(self) -> None:
-        # What OCR makes of pen marks (x, a letter); a dash, two dots and figures are what tables print.
-        for sign, flagged in (("x", True), ("ה", True), ("-", False), ("..", False), ("7", False), ("מנהל", False)):
+    def test_short_reading_needs_a_broad_mark_when_the_line_reader_is_silent(self) -> None:
+        # Same reading and confidence, different ink. Use the middle cell of a synthetic grid.
+        for sign, wide, flagged in (("x", True, True), ("x", False, False), ("ה", True, True), ("ה", False, False),
+                                   ("אב", False, False), ("+", False, False), ("-", True, False), ("..", True, False),
+                                   ("7", True, False), ("מנהל", True, False)):
+            image = scan(LEVELS)
+            draw = ImageDraw.Draw(image)
+            draw.rectangle((px(240), px(345), px(360), px(375)), fill=255)
+            radius = 10 if wide else 2
+            for slope in (-1, 1):
+                draw.line((px(300 - radius), px(360 - radius * slope), px(300 + radius), px(360 + radius * slope)),
+                          fill=80, width=3)
             cells = {str(k): sign if text == "מנהל" else text for k, text in TEXTS.items()}
             Path(os.environ["FAKE_CELLS"]).write_text(json.dumps(cells), encoding="utf-8")
-            with self.subTest(sign), mock.patch("heocr.ocr.crnn.CrnnReader") as constructor:
+            with self.subTest(sign=sign, wide=wide), mock.patch("heocr.ocr.crnn.CrnnReader") as constructor:
                 reader = constructor.return_value
                 many_from_one(reader)
                 reader.recognize.return_value = None  # it saw nothing it could read
                 reader.settles_words = False  # This stub cannot reread the other cells for decimal points.
                 reader.version = "onnxruntime test"
                 reader.sha256 = "0" * 64
-                doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE, crnn_model="local.onnx", crnn_sha256="0" * 64)
+                doc = heocr.extract(scanned_pdf(image), tesseract=FAKE, crnn_model="local.onnx", crnn_sha256="0" * 64)
                 (table,) = [b for b in doc.blocks if b.kind == "table"]
                 cell = table.cells[1][1]
                 self.assertEqual(cell.text, sign)
