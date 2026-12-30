@@ -159,6 +159,7 @@ def extract(
     pdf_wide_lists: bool = True,
     pdf_tagged_headings: bool = False,
     docx_fields: bool = True,
+    literal_labels: bool = False,
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
     force_ocr: bool = False,
@@ -200,6 +201,9 @@ def extract(
     content, never from the file name, and the file name is not recorded.
     With ``xlsx_visible_only=True``, the text and Markdown views omit hidden
     Excel sheets, rows and columns. The record still contains their values.
+
+    ``literal_labels=True`` keeps the original DOCX and PPTX Markdown view,
+    with literal list labels and only explicitly designated headings.
 
     ``repairs=False`` turns every repair rule off (``heocr.repairs``): the output is then
     the extracted text, byte for byte.
@@ -1084,6 +1088,7 @@ def extract(
         return doc
     if os.environ.get("HEOCR_NOTEBOOK_DIAGNOSTICS") == "1":
         doc._hw_diagnostics = {}
+    doc._literal_labels = literal_labels and kind.format in ("docx", "pptx")
     doc._docx_fields = docx_fields and kind.format == "docx"
     doc._hybrid = hybrid
     if ocr and form_acceptance and kind.format in ("pdf", *IMAGE_FORMATS):

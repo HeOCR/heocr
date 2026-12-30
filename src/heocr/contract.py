@@ -224,6 +224,7 @@ class Block:
     _xlsx_hidden_comment: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _cell_repairs: Any = field(default=None, repr=False, compare=False)  # PDF tables: repairs made in cells, logged by the reader
     _scan_signature: Any = field(default=None, repr=False, compare=False)  # a scan table's ink, for heocr.pdf.scanlinks
+    _pptx_list_intro: bool = field(default=False, repr=False, compare=False, kw_only=True)
 
     def to_dict(self, index: int) -> dict[str, Any]:
         out: dict[str, Any] = {"id": f"b{index}", "kind": self.kind, "role": self.role}
@@ -378,6 +379,7 @@ class Document:
     # Layout roles can reorder the structured record. Keep the original
     # blocks for the plain text view, without adding an extra payload.
     _plain_blocks: tuple[Block, ...] | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _literal_labels: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _pptx_text_boxes: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _pptx_hidden_slides: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _xlsx_merge_spans: bool = field(default=False, repr=False, compare=False, kw_only=True)
