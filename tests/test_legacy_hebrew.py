@@ -51,6 +51,16 @@ class LegacyHebrew(unittest.TestCase):
         self.assertIn("legacy_chars", check(group, western_back))
         self.assertEqual("".join(a.text for a in reversed(group)), PROSE)
 
+    def test_short_title_never_borrows_the_body_map(self):
+        for title in ("ספרים", "ס פ ר י ם"):
+            group = atoms(western(PROSE)) + atoms(western(title), font=2, y=30)
+            self.assertTrue(check(group, western_back)["legacy_layer_unusable"])
+
+    def test_dotted_leaders_are_not_a_latin_word(self):
+        group = atoms(western(PROSE) + "Æ" * 80)
+        self.assertIn("legacy_chars", check(group, western_back))
+        self.assertEqual("".join(a.text for a in reversed(group)), PROSE + "." * 80)
+
     def test_symbol_font_is_not_dos_hebrew(self):
         self.assertEqual(check(atoms("•" * 30), self.fail), {})
 

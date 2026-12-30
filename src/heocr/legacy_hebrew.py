@@ -21,6 +21,10 @@ MAPPINGS = {
     for codec in codecs
 }
 CODES = frozenset().union(*MAPPINGS.values())
+# The high-bit duplicates of space, punctuation and digits in Mac Hebrew.
+# Their positions differ from Windows points. Require the characteristic
+# punctuation repertoire as well as the independently checked alphabet.
+MAC_SYMBOLS = dict(zip(bytes(range(0xA0, 0xC0)).decode("mac_roman"), " !\"#$%₪')(*+,-./0123456789:;<=>?"))
 _COMMON = frozenset("של את על עם או אל לא כל גם זה יש אם עד כי בין כך הם אשר היה עוד אחד אין יותר מתוך כבר לפי הוא היא ישראל בית כמו רק אחרי שני שנה שנים היו לפני".split())
 _FINAL = frozenset("ךםןףץ")
 _MIN_CODES = 12
@@ -36,18 +40,20 @@ def suspect(text: str) -> str | None:
     total = sum(n for c, n in counts.items() if c.isalpha() or c in CODES)
     if total < _MIN_CODES:
         return None
-    hits, name = max((sum(counts[c] for c in mapping), name) for name, mapping in MAPPINGS.items())
-    if name == "hebrew/mac_roman":
-        # A Mac Hebrew word separator looks like a DOS letter in another
-        # Western mapping. Count it as spacing in this hypothesis.
-        total -= counts["†"]
-    if hits < max(_MIN_CODES, _MIN_SHARE * total) or len(counts.keys() & MAPPINGS[name].keys()) < _MIN_DISTINCT:
-        return None
-    mapping = MAPPINGS[name]
-    runs = re.findall("[{}]+".format(re.escape("".join(mapping))), text)
-    if not any(len(w) >= 4 for w in runs) or sum(len(w) for w in runs if len(w) >= 2) < hits * _MIN_SHARE:
-        return None
-    return name
+    for name, mapping in MAPPINGS.items():
+        hits = sum(counts[c] for c in mapping)
+        if hits < _MIN_CODES or len(counts.keys() & mapping.keys()) < _MIN_DISTINCT:
+            continue
+        # Mac Hebrew spaces, digits and dotted leaders can outnumber the
+        # letters. Some look like DOS letters under a different encoding.
+        other = sum(n for c, n in counts.items() if c not in mapping and (c.isalpha() or c in CODES)
+                    and not (name == "hebrew/mac_roman" and c in MAC_SYMBOLS))
+        if hits < _MIN_SHARE * (hits + other):
+            continue
+        runs = re.findall("[{}]+".format(re.escape("".join(mapping))), text)
+        if any(len(w) >= 4 for w in runs) and sum(len(w) for w in runs if len(w) >= 2) >= hits * _MIN_SHARE:
+            return name
+    return None
 
 
 def convincing(words: list[str]) -> bool:
