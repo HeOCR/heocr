@@ -1,0 +1,1 @@
+- **Faster reading order on dense scans.** The reader checks the same possible line swaps with fewer temporary arrays. On long Hebrew prose pages with a clear gutter, it also puts a displaced run of right-column lines back between its original neighbours before continuing down the left column.

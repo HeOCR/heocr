@@ -152,16 +152,18 @@ def best_order(before, after, rounds: int = 60) -> list[int]:
         placed, chain = p[np.ix_(order, order)], follows[np.ix_(order, order)]
         total = np.zeros((n + 1, n + 1))
         total[1:, 1:] = placed.cumsum(0).cumsum(1)
+        # links[i, j] joins the piece before cut i to the one after cut j.
+        # The outside edges of the page have no neighbour. Pad those once
+        # so every possible swap can use slices instead of full index grids.
+        links = np.zeros((n + 1, n + 1), dtype=chain.dtype)
+        links[1:, :n] = chain
+        adjacent = links.diagonal()
         best = (1e-3, 0, 0, 0)
         for b in range(1, n):  # the runs [a, b) and [b, c) change places
-            a, c = np.broadcast_arrays(np.arange(b)[:, None], np.arange(b + 1, n + 1)[None])
-            gain = -2 * (total[b, c] - total[a, c] - total[b, b] + total[a, b])
-
-            def link(i, j, there):
-                return np.where(there, chain[np.clip(i, 0, n - 1), np.clip(j, 0, n - 1)], 0)
-
-            old = link(a - 1, a, a > 0) + chain[b - 1, b] + link(c - 1, c, c < n)
-            new = link(a - 1, np.full_like(a, b), a > 0) + chain[c - 1, a] + link(np.full_like(a, b - 1), c, c < n)
+            # Rows enumerate a < b, columns enumerate c > b, as in the tie break below.
+            gain = -2 * (total[b, b + 1:] - total[:b, b + 1:] - total[b, b] + total[:b, b, None])
+            old = adjacent[:b, None] + adjacent[b] + adjacent[b + 1:]
+            new = links[:b, b, None] + links[b + 1:, :b].T + links[b, b + 1:]
             gain = gain + AFTER * (new - old)
             k = int(gain.argmax())
             if gain.flat[k] > best[0]:
@@ -251,6 +253,51 @@ def _spanning_headings(pieces, order, height):
             break  # positions refer to the original permutation
 
 
+def _finish_right_column(lines, pieces, order, height):
+    """Restore a run of right-column lines stranded after the left column starts.
+
+    Require the input to be two separate, aligned Hebrew prose columns already
+    in right-to-left order. A spanning line or a return just for a footer is
+    not evidence of a broken column.
+    """
+    if height <= 0:
+        return
+    middle = (min(line.bbox[0] for line in lines) + max(line.bbox[2] for line in lines)) / 2
+    split = next((i for i, line in enumerate(lines) if line.bbox[2] < middle), len(lines))
+    right, left = lines[:split], lines[split:]
+    if min(len(right), len(left)) < 8 or abs(right[0].bbox[1] - left[0].bbox[1]) > 2 * height:
+        return
+    left_edge = max(line.bbox[2] for line in left)
+    right_edge = min(line.bbox[0] for line in right)
+    if not left_edge <= middle <= right_edge or right_edge - left_edge < height:
+        return
+    first = next(i for i, k in enumerate(order) if pieces[k].number >= split)
+    late = [k for k in order[first:] if pieces[k].number < split]
+    if not late or pieces[order[first]].number != split:
+        return
+    # Only move one continuous interval of whole source lines, in downward
+    # order. Keep the network's other decisions, including within each side.
+    start, end = min(late), max(late)
+    if not start or end - start + 1 != len(late) or pieces[start - 1].number == pieces[start].number:
+        return
+    if pieces[end].number == pieces[end + 1].number:
+        return
+    run = lines[pieces[start].number:pieces[end].number + 1]
+    bottom = min(max(line.bbox[3] for line in side) for side in (right, left))
+    if sum(line.bbox[1] < bottom - 3 * height for line in run) < 3:
+        return
+    if any(a.bbox[1] > b.bbox[1] for a, b in zip(run, run[1:])):
+        return
+    for side in (right, left):
+        if sum(len(line.words) >= 3 and sum("א" <= c <= "ת" for c in line.text) >= 10 for line in side) < 8:
+            return
+    # The original neighbours must still be together at the insertion point.
+    at = order.index(start - 1) + 1
+    if at >= len(order) or order[at] != end + 1:
+        return
+    order[at:] = [*range(start, end + 1), *(k for k in order[at:] if not start <= k <= end)]
+
+
 def in_order(lines, path: str):
     """The lines in reading order, cut where they run on over a space between columns; None when they stay as they are."""
     lines_ = [line for line in lines if line.words]
@@ -266,6 +313,7 @@ def in_order(lines, path: str):
     if LAST.get("least", 1.0) < UNSURE:
         return None
     _spanning_headings(pieces, order, height)
+    _finish_right_column(lines, pieces, order, height)
     runs: list[list] = []  # pieces of one line that follow one another are one line again
     for k in order:
         piece = pieces[k]

@@ -53,6 +53,26 @@ class SplitLineCountsTest(unittest.TestCase):
         self.assertEqual(sum(len(line.number_readings) for line in out), 1)
 
 
+class NeighbourSwapTest(unittest.TestCase):
+    def test_each_pair_of_adjacent_runs_can_swap_in_one_round(self):
+        # No preference between distant pieces. Only the links in the
+        # desired sequence earn a reward, including at either page edge.
+        from itertools import combinations
+
+        n = 6
+        initial = list(range(n))
+        for a, b, c in combinations(range(n + 1), 3):
+            target = initial[:a] + initial[b:c] + initial[a:b] + initial[c:]
+            after = np.full((n, n), -4.0)
+            after[target[:-1], target[1:]] = 4.0
+            with self.subTest(cuts=(a, b, c)):
+                self.assertEqual(ordernet.best_order(np.zeros_like(after), after, rounds=1), target)
+
+    def test_tied_scores_leave_the_input_order_unchanged(self):
+        scores = np.zeros((7, 7))
+        self.assertEqual(ordernet.best_order(scores, scores), list(range(7)))
+
+
 class OrderNetworkTest(unittest.TestCase):
     def setUp(self):
         self.path = ORDER_MODEL
