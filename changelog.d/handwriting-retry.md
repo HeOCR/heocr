@@ -1,0 +1,1 @@
+- **HeOCR can recover handwritten pages that first looked like weak print.** On image-only pages, the manuscript reading gets another chance when many lines agree. If handwriting may still be missing, a page notice in the unread list names the option for forcing a handwriting reading. Check the page against the original before relying on that reading.

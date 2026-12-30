@@ -3702,6 +3702,7 @@ def _ocr_page_routed(doc: Document, index: int, page, width, height, page_class,
     gated = {}
     judged_manuscript = (manuscript is not None and "form_registration" not in signals
                          and handwriting_page.with_page_reader(doc, manuscript, handwriting_page.gate, image, gated))
+    initial_gate = gated.get("hw_page_auto", {})
     if diagnostics is not None:
         from heocr.handwriting_notebook import probe
 
@@ -3771,12 +3772,12 @@ def _ocr_page_routed(doc: Document, index: int, page, width, height, page_class,
                              and handwriting_page.with_page_reader(doc, manuscript, handwriting_page.gate, hw_image, gated))
     if tried and not degrees and doc.pages[-1] is tried["page"]:  # the page stands as it did when they were asked
         _put_back(tried["page"], tried["said"])
-        return
-    if judged:
-        handwriting_page.reconsider(doc, hw_image, scale, first, before, text.chars_total, **turned)
-    if judged_manuscript:
-        handwriting_page.reconsider_manuscript(doc, hw_image, scale, first, before, text.chars_total, gated["hw_page_auto"],
-                                               **turned)
+    else:
+        if judged:
+            handwriting_page.reconsider(doc, hw_image, scale, first, before, text.chars_total, **turned)
+        if judged_manuscript:
+            handwriting_page.reconsider_manuscript(doc, hw_image, scale, first, before, text.chars_total, gated["hw_page_auto"],
+                                                   **turned)
     if degrees and len(doc.pages) == first[2] + 1 and doc.pages[-1].signals.get("hw_page_auto", {}).get("routed"):
         _unquarter_records(doc, first[0], first[1], index, degrees, (image.width / scale, image.height / scale))
         doc.pages[-1].signals["hw_page_turn_degrees"] = degrees
@@ -3784,6 +3785,9 @@ def _ocr_page_routed(doc: Document, index: int, page, width, height, page_class,
     elif degrees and abstained and doc._hw_turned_by_words and not time_up(doc):
         _print_in_turn(doc, first, before, lambda signals, flags: _ocr_page_kept(
             doc, index, page, width, height, page_class, signals, text, flags, (image, scale), turn=(degrees, hw_image, None), **options))
+    if manuscript is not None and automatic and match is None:
+        handwriting_page.retry_manuscript(doc, image, hw_image, scale, first, before, text.chars_total,
+                                           initial_gate, gated.get("hw_page_auto", {}))
 
 
 def _print_in_turn(doc: Document, first, before, read) -> None:
