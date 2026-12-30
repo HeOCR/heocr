@@ -48,3 +48,20 @@ class TurnedLayoutTest(unittest.TestCase):
         words = list(xml.iter(A + "String"))
         self.assertEqual([w.get("CONTENT") for w in words], list("אבגדהו"))
         self.assertLess(alto_box(words[0])[1], alto_box(words[1])[1])
+
+    def test_one_thin_line_keeps_its_text_and_the_rest_of_the_page(self):
+        from heocr.contract import Line
+
+        doc, _ = raster()
+        for right in (4.0, 3.12):
+            doc.blocks[0].lines = [
+                Line("א ב ג", [3, 2, right, 6]),
+                Line("סוף", [1, 10, 40, 22]),
+            ]
+            xml = ET.fromstring(doc.to_alto())
+            html = ET.fromstring(doc.to_hocr())
+            words = list(xml.iter(A + "String"))
+            self.assertEqual([w.get("CONTENT") for w in words], ["א", "ב", "ג", "סוף"])
+            self.assertEqual([alto_box(w) for w in words[:3]], [alto_box(next(xml.iter(A + "TextLine")))] * 3)
+            self.assertEqual([bbox(w) for w in html.findall(".//*[@class='ocrx_word']")],
+                             [alto_box(w) for w in words])

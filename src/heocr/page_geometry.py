@@ -140,6 +140,17 @@ def _spans(block):
         yield label + block.text, block.bbox, block.direction
 
 
+def _extent(start, end, scale, limit):
+    low, high = max(0, round(start * scale)), min(limit, round(end * scale))
+    if high > low:
+        return low, high
+    # A real sliver can disappear in rounding. Use its one enclosing pixel.
+    if max(start, 0) < min(end, limit / scale):
+        pixel = min(limit - 1, max(0, int(start * scale)))
+        return pixel, pixel + 1
+    raise ValueError("Invalid HeOCR line coordinates")
+
+
 def _lines(block, page, width, height, image, turn=0):
     # The record is already in source coordinates. Split lines and fit words
     # in the frame used for recognition, then undo that turn on each box.
@@ -162,16 +173,17 @@ def _lines(block, page, width, height, image, turn=0):
         for i, part in enumerate(parts):
             if not part.strip():
                 continue
-            rect = (
-                max(0, round(x * sx)),
-                max(0, round((y + i * dy) * sy)),
-                min(width, round(r * sx)),
-                min(height, round((y + (i + 1) * dy) * sy)),
-            )
-            if rect[0] >= rect[2] or rect[1] >= rect[3]:
-                raise ValueError("Invalid HeOCR line coordinates")
+            left, right = _extent(x, r, sx, width)
+            top, bottom = _extent(y + i * dy, y + (i + 1) * dy, sy, height)
+            rect = left, top, right, bottom
             base = direction or _direction(part, "rtl")
-            words = _word_boxes(part, rect, image, base)
+            tokens = part.split()
+            if right - left < len(tokens):
+                # Fewer pixels than words. Keep the line position for each
+                # token rather than inventing boundaries outside the line.
+                words = [(token, rect) for token in tokens]
+            else:
+                words = _word_boxes(part, rect, image, base)
             if turn:
                 rect = tuple(box_before_turn(rect, turn, source_size))
                 words = [(word, tuple(box_before_turn(bounds, turn, source_size))) for word, bounds in words]
