@@ -41,6 +41,7 @@ from html.parser import HTMLParser
 from urllib.parse import unquote_to_bytes
 
 from heocr import repairs
+from heocr.html_source import BOMS, archive_root, html_start
 from heocr.contract import Block, Cell, Document, Unread, cap_span
 from heocr.docx.numformat import hebrew_numeral, latin_letter, roman
 
@@ -103,25 +104,25 @@ class _Truncated(Exception):
 # -- decoding --------------------------------------------------------------------
 
 
-def decode(body: bytes) -> tuple[str, str, list[str]]:
+def decode(body: bytes, charset: str | None = None) -> tuple[str, str, list[str]]:
     """(text, evidence, flags): the page's characters, and how its encoding was decided."""
-    for bom, name in ((codecs.BOM_UTF8, "utf-8"), (codecs.BOM_UTF16_LE, "utf-16-le"), (codecs.BOM_UTF16_BE, "utf-16-be")):
+    for bom, name in BOMS:
         if body.startswith(bom):
             return _decoded(body[len(bom) :], name, f"encoding {name} from the BOM", [])
     flags: list[str] = []
     match = _META_CHARSET.search(body[:4096])
-    if match:
-        label = match.group(1).decode("ascii", "replace").strip().lower()
+    if charset or match:
+        label = (charset or match.group(1).decode("ascii", "replace")).strip().lower()
         flags = ["html_visual_order_encoding"] if label in _VISUAL else []
         name = _ENCODINGS.get(label, label)
         if name.startswith("utf-16"):
             name = "utf-8"  # a UTF-16 declaration in a page read as bytes means UTF-8 (WHATWG)
         try:
             name = codecs.lookup(name).name
-        except LookupError:
+            source = "MIME" if charset else "<meta>"
+            return _decoded(body, name, f"encoding {name} from {source} ({label})", flags)
+        except (LookupError, UnicodeError, ValueError, TypeError):
             flags.append("encoding_declaration_unknown")
-        else:
-            return _decoded(body, name, f"encoding {name} from <meta> ({label})", flags)
     try:
         return body.decode("utf-8"), "encoding utf-8 (no usable declaration; valid UTF-8)", flags
     except UnicodeDecodeError:
@@ -875,7 +876,11 @@ def _body_letters(blocks: list[Block]) -> int:
 
 def read_html(body: bytes, doc: Document) -> None:
     """Fill ``doc`` with the blocks of an HTML page."""
-    text, evidence, flags = decode(body)
+    charset = None
+    if not html_start(body) and (root := archive_root(body)):
+        body, charset = root
+        doc.flags.append("html_archive_root")
+    text, evidence, flags = decode(body, charset)
     doc.format_evidence = f"{doc.format_evidence}; {evidence}"
     doc.flags.extend(flags)
     if len(text) > MAX_HTML_CHARS:

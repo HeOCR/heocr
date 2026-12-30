@@ -12,6 +12,8 @@ import struct
 import zipfile
 from dataclasses import dataclass
 
+from heocr.html_source import archive_root, html_start
+
 
 @dataclass(frozen=True)
 class FileKind:
@@ -42,7 +44,6 @@ _IMAGES = (
     (b"BM", "bmp"),
     (b"\x00\x00\x00\x0cjP  \r\n\x87\n", "jp2"),
 )
-_HTML = re.compile(rb"\A(?:\xef\xbb\xbf)?\s*(?:<\?xml[^>]{0,200}\?>\s*)?(?:<!--.*?-->\s*)*<(?:!doctype\s+html|html[\s>]|head[\s>]|body[\s>])", re.I | re.S)
 
 
 def identify(body: bytes) -> FileKind:
@@ -62,8 +63,10 @@ def identify(body: bytes) -> FileKind:
             return FileKind(kind, f"{kind} magic bytes")
     if body[:4] == b"RIFF" and body[8:12] == b"WEBP":
         return FileKind("webp", "RIFF WEBP header")
-    if _HTML.match(body[:4096]):
+    if html_start(body):
         return FileKind("html", "HTML start tag")
+    if archive_root(body) is not None:
+        return FileKind("html", "MHTML browser snapshot")
     if b"%PDF-" in body[:1024]:  # after junk: only once no format's own signature starts the file
         return FileKind("pdf", "%PDF- header in the first 1024 bytes")
     if _email_headers(body):
