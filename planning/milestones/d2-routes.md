@@ -70,6 +70,7 @@
 | **D2e21** | Expose opt-in CRNN word and letter confidence for proofreading. Compare review signals on public development line pairs. | D2e20 |
 | **D2e22** | Recognize a single printed line in a standalone raster crop, with a bounded print-kind probe, manual model overrides and located unread reporting. Keep page routing for page-shaped inputs. | D2e19 |
 | **D2e23** | Detect collapsed font mappings and fall back to page OCR. Retry wholly missed lines in PDF image regions, and test page order across native and scanned pages with the synthetic PDF problems suite. | D2e, D2f |
+| **D2e23a** | Keep one reading of a passage covered by overlapping image regions, preferring native text at the same position. | D2e23 |
 | **D2e26** | Preserve numeric list boundaries and order on Hebrew scans where positioned digits and the printed comma spacing agree. The repair is opt-in. | D2e20, D2e25 |
 | **D2e27** | Resolve disputed clause markers, dates and separators on modern scan prose using a bounded reread of positioned OCR words. Require matching anchors and confirmation from page and crop OCR, or two crop readers for a partial clause marker. | D2e20, D2e25 |
 | **D2e28** | Separate stacked line boxes and reconnect same-row fragments on modern Hebrew scans. Restore word breaks where both readers agree on the letters and the ink agrees with the positioned word boxes. | D2e20, D2e23 |

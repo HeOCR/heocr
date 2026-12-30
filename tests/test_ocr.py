@@ -717,6 +717,17 @@ class OcrRouteTest(unittest.TestCase):
         self.assertEqual(kinds[0], "region")
         self.assertTrue(all("reading_order_region_placed" in b.flags for b in doc.blocks if "from_image_region" in b.flags))
 
+    def test_overlapping_image_crops_match_a_single_reading(self):
+        def read(images):
+            return heocr.extract(make_pdf([PdfPage(lines=lines_block(HEBREW), images=images)]), tesseract=FAKE)
+
+        one = read([(50, 100, 495, 300)])
+        both = read([(50, 100, 495, 300), (50, 100, 495, 300)])
+        self.assertTrue(any(b.source == "ocr" for b in one.blocks))
+        self.assertEqual(both.text, one.text)
+        self.assertEqual(both.markdown, one.markdown)
+        self.assertEqual(both.pages[0].coverage["chars_ocr"], one.pages[0].coverage["chars_ocr"])
+
     def test_t6_regions_go_to_region_ocr(self) -> None:
         page = PdfPage(lines=lines_block(HEBREW), images=[(50, 100, 495, 300), (500, 20, 4, 4)])
         doc = heocr.extract(make_pdf([page]), tesseract=FAKE)
