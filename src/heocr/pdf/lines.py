@@ -99,6 +99,8 @@ class Atom:
     digit_glyph: tuple | None = None
     digit_options: str = ""
     layer_text: str = ""  # with ``repaired``: the digit the text layer gave (font_digit_glyphs, font_digits_by_ocr)
+    actual_text: str | None = None  # logical replacement declared by the marked span
+    invisible: bool = False  # text render mode 3
 
     @property
     def cx(self) -> float:

@@ -56,7 +56,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     text_rows,
     unrotate_box,
 )
-from heocr.pdf import numberflags, ocrfound, ocrmerged, ocrretryfigures, ocrspots, regiontext
+from heocr.pdf import actual_text, numberflags, ocrfound, ocrmerged, ocrretryfigures, ocrspots, regiontext
 from heocr.pdf.across_columns import tables_without_columns
 from heocr.pdf.column_lists import cells_from_text, lists_in_columns, put_list
 from heocr.pdf.pdfium_lock import PDFIUM
@@ -368,6 +368,7 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
             rotated = angle >= 0 and abs(math.sin(frame.angle(angle))) > ROTATED_SIN and not ch.isspace()
             if place != scaled:
                 scaled, scale = place, _upright_scale(raw, textpage, index)
+                declared = actual_text.declaration(raw, obj) if repair and mode in (0, 3) else None
                 run = (place, ctypes.cast(raw.FPDFTextObj_GetFont(obj), ctypes.c_void_p).value or 0)
             em = size * scale
             tall = not rotated and TALL_BOX_EM * em < box[3] - box[1] <= WRONG_SIZE_EM * em
@@ -375,7 +376,8 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
             # Keep the ligature letters at the same position, as PDFium does for mapped ligatures.
             for char in characters:
                 atom = Atom(char, *box, size or 1.0, index, repaired, font, after_space=follows_space,
-                            type_size=em if tall else 0.0, run=run, column_em=em if tight else 0.0)
+                            type_size=em if tall else 0.0, run=run, column_em=em if tight else 0.0,
+                            actual_text=declared, invisible=mode == 3)
                 if digit is not None:
                     atom.unsure_digit, atom.digit_glyph, atom.digit_options = digit.unsure, digit.glyph, digit.options
                     if digit.shown:
@@ -1110,6 +1112,7 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
         lines: list[Line] = []
         bullets: Counter = Counter()
         inline_brackets: Counter = Counter()
+        marked_order: Counter = Counter()
         eths = sum(1 for line in group for atom in line.atoms if atom.repaired == repairs.LATIN1_ETH_NUN.rule_id)
         shifted = Counter(
             (_shifted_code(doc, atom), atom.text) for line in group for atom in line.atoms if atom.repaired == repairs.CP1255_SHIFTED_FONT.rule_id
@@ -1124,6 +1127,11 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
         for line in group:
             text = line.text
             if doc.options.get("repairs", True):
+                restored = actual_text.restore(line)
+                if restored != text:
+                    marked_order[(text, restored)] += 1
+                    text = restored
+                    line.flags.append("pdf_actual_text_order")
                 text, changes = repairs.symbol_font_bullet(text)
                 if changes:
                     bullets.update(changes)
@@ -1162,6 +1170,7 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
         )
         block_repairs = _logged(bullets, eths, by_ocr, shifted, digits)
         block_repairs += repairs.record(repairs.PDF_INLINE_BRACKETS, inline_brackets)
+        block_repairs += repairs.record(repairs.PDF_ACTUAL_TEXT_ORDER, marked_order)
         bbox = [
             min(line.bbox[0] for line in group),
             min(line.bbox[1] for line in group),
