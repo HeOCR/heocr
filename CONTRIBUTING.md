@@ -11,7 +11,7 @@
 
 Questions are welcome in the issue itself. To report a bug, describe what you ran, what you expected and what heocr printed. Use an invented document, never a real one (see "Test data").
 
-HeOCR is built by one person who directs AI coding agents. A person reviews every pull request and decides on data, rights, evaluation and releases.
+HeOCR is a community project that makes heavy use of AI coding agents. A person reviews every pull request, and people decide on data, rights, evaluation and releases.
 
 ## Licences
 
