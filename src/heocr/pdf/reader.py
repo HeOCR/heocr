@@ -6136,7 +6136,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if any("table_cells_ink_unread" in t.flags for t in t_blocks):
             flags = flags + ["table_cells_ink_unread"]
     auto_pointed = (_auto_pointed_scan(doc, page, signals, flags, width, height, scanned=scanned, camera_jpeg=camera_jpeg,
-                                       photo_turn=photo_turn, rectified=rectified) and not page_failed and not time_up(doc))
+                                       photo_turn=photo_turn, rectified=rectified) and not page_failed)
     if historical is None and settings.get("line_v6") is not None:
         from heocr.ocr.line_models import read_page_lines as route_page_lines
 
