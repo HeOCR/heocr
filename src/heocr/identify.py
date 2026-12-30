@@ -102,10 +102,14 @@ def _zip_kind(body: bytes) -> FileKind:
             mimetype = ""
             if "mimetype" in names:
                 info = archive.getinfo("mimetype")
-                if info.file_size <= 256:
+                if info.flag_bits & 1 and "META-INF/container.xml" in names:
+                    return FileKind("epub", "EPUB container with encrypted mimetype")
+                if info.file_size <= 256 and not info.flag_bits & 1:
                     mimetype = archive.read("mimetype").decode("ascii", "replace").strip()
     except (zipfile.BadZipFile, OSError, ValueError) as exc:
         return FileKind("unknown", f"ZIP signature but unreadable archive: {type(exc).__name__}")
+    if mimetype == "application/epub+zip" or ("META-INF/container.xml" in names and not mimetype):
+        return FileKind("epub", "EPUB package")
     for part, kind in _OOXML_PARTS:
         if part in names:
             return FileKind(kind, f"ZIP container with {part}")

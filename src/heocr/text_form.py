@@ -174,6 +174,8 @@ def apply_to_document(doc, form: str) -> None:
         block.text, index = apply_with_map(block.text, form)
         if block.label:
             block.label = apply(block.label, form)
+        if block.links:
+            block.links = _move_spans(block.links, index)
         block.note_refs = _move_refs(block.note_refs, index)
         block.bidi_runs = _move_spans(block.bidi_runs, index)
         for line in block.lines or ():
@@ -205,6 +207,8 @@ def _cell(cell, form: str) -> None:
     cell.text, index = apply_with_map(old, form)
     cell.number_boxes = _move_boxes(cell.number_boxes, old, cell.text, index)
     cell.bidi_runs = _move_spans(cell.bidi_runs, index)
+    if cell.links:
+        cell.links = _move_spans(cell.links, index)
     cell.note_refs = _move_refs(cell.note_refs, index)
     cell.list_label_spans = _move_spans(cell.list_label_spans, index)
     if cell.readings:
