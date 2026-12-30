@@ -461,4 +461,4 @@ When a kept OCR layer is short for its scan's ink, the rest of the scan is read 
 
 What is **no loss** is counted in `coverage`, not listed here: an image region whose text is already in the layer (`image_regions_text_in_layer`), a blank one (`image_regions_blank`), the scan under a kept OCR layer (`image_regions_layer_scan`), and a repeated image (`image_regions_repeated`).
 
-On scanned numeric grids, the page flag and signal `ocr_table_years` report how many year cells changed after two agreeing crop readings (`reread`) and how many need review (`unsure`). A changed cell carries `table_year_reread` with the prior reading in the block repairs. An unresolved cell keeps its text and carries `table_year_unsure` with a matching unread entry. The sequence alone supplies no replacement.
+On scanned numeric grids, the page flag and count in `ocr_table_years` identify breaks in consecutive years. The affected cell carries `table_year_unsure` and a matching unread entry. The text stays unchanged.

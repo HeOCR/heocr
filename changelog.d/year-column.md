@@ -1,1 +1,1 @@
-Check an isolated break in consecutive years on a scanned number sheet against the print and flag unresolved cells for review.
+A year that breaks a run of consecutive years in a scanned table is marked for checking.

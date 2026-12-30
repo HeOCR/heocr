@@ -1,13 +1,9 @@
-"""Invented numeric columns. Neither reader sees a suggested year."""
+"""Only invented year columns."""
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
-
-from PIL import Image
 
 from heocr.contract import Block, Cell
 from heocr.ocr.table_years import FLAG, breaks, check
-from heocr.ocr.tesseract import OcrUnavailable
 
 
 def grid(values):
@@ -16,41 +12,24 @@ def grid(values):
 
 
 class TableYears(unittest.TestCase):
-    def run_check(self, a, b, confidence=97, repairs=True):
+    def test_mark_only_once_and_leave_text_alone(self):
         block = grid([2010, 2011, 2022, 2013])
-        numbers = Mock()
-        if isinstance(a, Exception):
-            numbers.recognize.side_effect = a
-        else:
-            word = SimpleNamespace(text=a, confidence=confidence)
-            numbers.recognize.return_value = SimpleNamespace(lines=[SimpleNamespace(words=[word])])
-        reader = Mock()
-        reader.read_many.return_value = [SimpleNamespace(text=b)]
-        doc = SimpleNamespace(_crnn=reader, _deadline=None, unread=[], options={"repairs": repairs})
+        cell = block.cells[2][0]
+        doc = SimpleNamespace(_deadline=None, unread=[])
         flags, signals = [], {}
-        check(doc, [block], numbers, Image.new("L", (100, 100), 255), 1, flags, signals)
-        self.assertEqual(reader.read_many.call_args.args[0][0].size, (80, 20))
-        self.assertIn("ocr_table_years", flags)
-        return block, block.cells[2][0], doc.unread
-
-    def test_independent_agreement(self):
-        block, cell, unread = self.run_check("2012", "2012")
-        self.assertEqual(cell.text, "2012")
-        self.assertEqual(block.repairs[0]["from"], "2022")
-        self.assertFalse(unread)
-
-    def test_no_inference_from_order(self):
-        for args in [("2012", "2017"), ("2022", "2022"), ("2012", "2012", 20),
-                     (OcrUnavailable(), "2012"), ("2012", "2012", 98, False)]:
-            block, cell, unread = self.run_check(*args)
-            self.assertEqual(cell.text, "2022")
-            self.assertFalse(block.repairs)
-            self.assertIn(FLAG, cell.flags)
-            self.assertEqual(unread[0].bbox, cell.bbox)
+        for _ in range(2):
+            check(doc, [block], flags, signals)
+        self.assertEqual(cell.text, "2022")
+        self.assertFalse(block.repairs)
+        self.assertIsNone(block.checks)
+        self.assertEqual(cell.flags, [FLAG])
+        self.assertEqual([entry.bbox for entry in doc.unread], [cell.bbox])
+        self.assertEqual(flags, ["ocr_table_years"])
+        self.assertEqual(signals, {"ocr_table_years": 1})
 
     def test_descending_and_missing_digit(self):
         hit, = breaks(grid([2008, 200, 2006, 2005]).cells)
-        self.assertEqual(hit[-1], 2007)
+        self.assertEqual(hit[-1].text, "200")
 
     def test_abstentions(self):
         for middle in ["(4)2011", "2011*", "2011", "20.1", "", "201", "20119", "+2012"]:

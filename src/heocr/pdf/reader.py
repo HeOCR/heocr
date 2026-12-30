@@ -5232,7 +5232,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         doc.blocks.append(block)
     read += _ocr_blocks(doc, index, engine, OcrResult(other), scale)
     flags = flags + ["ocr_tables", "ocr_numeric_grid"] + ["ocr_two_lists" if beside else "ocr_tables_below"] * (len(tables) > 1)
-    table_years.check(table_doc, doc.blocks[first:], numbers, gray, scale, flags, signals)
+    table_years.check(doc, doc.blocks[first:], flags, signals)
     amount_marks.check(doc, doc.blocks[first:], gray, scale, flags, signals)
     if edge_lines:
         flags.append("ocr_numeric_edge_prose")
