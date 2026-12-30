@@ -38,9 +38,24 @@ def _labelled(block: "Block") -> str:
 
 
 def _table_text(block: "Block") -> str:
+    # These readers store vertical continuations explicitly. Only the
+    # horizontal positions covered by a span are absent from the row.
+    office = block.tool in ("heocr.docx", "heocr.xlsx", "heocr.pptx")
     rows = []
     for row in block.cells or []:
-        rows.append(" | ".join(" ".join(cell.text.split("\n")) for cell in row))
+        fields = []
+        pending = 0
+        for cell in row:
+            text = cell.text.replace("\n", " ")
+            if text and pending:
+                # Delay padding until a value needs it. A merged title alone
+                # or a span at the end of a row gets no trailing separators.
+                text = " | " * pending + text
+                pending = 0
+            fields.append(text)
+            if office:
+                pending += cell.colspan - 1
+        rows.append(" | ".join(fields))
     return "\n".join(rows)
 
 

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import heocr
 from heocr.cli import main
+from tests.synth.docx import Docx, table
 from tests.synth.xlsx import Sheet, Workbook, c, row
 from tests.test_xlsx import _box
 
@@ -100,3 +101,21 @@ class ExcelCommentTest(unittest.TestCase):
         self.assertIn("``[two`s!A1]`` again", comments)
         self.assertIn("``[two`s!C9]`` empty", comments)
         self.assertEqual(1, comments.count("בדיקה"))
+
+
+class PlainColumnsTest(unittest.TestCase):
+    def test_word_spans_only_add_fields_before_a_later_value(self):
+        doc = heocr.extract(Docx(body=[table([
+            [("title", {"span": 5})],
+            [("first", {"span": 2}), "", ("last", {"span": 2})],
+            [("end", {"span": 4}), ""],
+        ])]).build())
+        self.assertEqual(doc.text.splitlines(), ["title", "first |  |  | last", "end | "])
+
+    def test_excel_vertical_continuation_keeps_the_full_width(self):
+        doc = heocr.extract(Workbook(sheets=[Sheet("Sheet", merges=["A1:B2"], rows=[
+            row(1, [c("A1", inline="wide"), c("C1", 12)]),
+            row(2, [c("C2", 23)]),
+            row(3, [c("A3", 1), c("B3", 2), c("C3", 3)]),
+        ])]).build())
+        self.assertEqual(doc.text.splitlines()[1:], ["wide |  | 12", " |  | 23", "1 | 2 | 3"])

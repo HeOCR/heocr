@@ -46,6 +46,10 @@ workbook's sheet order and the sheet's start column. Word footnotes, slide
 speaker notes and spreadsheet comments have separate roles in the record.
 In both text and Markdown, each Excel comment starts with its sheet and cell
 address, for example `[Budget!B3]`.
+In plain text, Word, PowerPoint and Excel tables use empty fields between
+bars to keep values after a merged cell in their logical columns. A merged
+heading at the end of a row needs no extra bars. For a rectangular grid or
+values containing literal bars, use the CSV export.
 The record retains explicit bidi directions and logical signed numbers.
 See [Office text direction](record.md#office-text-direction) for the fields.
 
