@@ -10,6 +10,7 @@ from pathlib import Path
 
 from heocr import cli, extract
 from heocr.identify import identify
+from tests.synth.pdf import PdfPage, TextLine, make_pdf
 
 
 def saved_message():
@@ -51,3 +52,10 @@ class EmailGuidance(unittest.TestCase):
         self.assertEqual(identify(b"Meeting notes\n" + saved_message()).format, "text")
         self.assertEqual(identify(b"From: here\nDate: today\nSubject: lunch\n\nSoup").format, "text")
         self.assertEqual(identify(b"<html><body>" + saved_message()).format, "html")
+
+    def test_pdf_behind_mail_headers_is_still_read(self):
+        pdf = make_pdf([PdfPage(lines=[TextLine("הסדנה תתקיים בחצר", 500, 700)])])
+        headers = saved_message().partition(b"\r\n\r\n")[0] + b"\r\n\r\n"
+        self.assertLess(len(headers), 1000)
+        self.assertEqual(identify(headers + pdf).format, "pdf")
+        self.assertEqual(extract(headers + pdf, ocr=False).text, extract(pdf, ocr=False).text)

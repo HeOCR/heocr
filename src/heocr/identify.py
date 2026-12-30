@@ -64,10 +64,10 @@ def identify(body: bytes) -> FileKind:
         return FileKind("webp", "RIFF WEBP header")
     if _HTML.match(body[:4096]):
         return FileKind("html", "HTML start tag")
-    if _email_headers(body):
-        return FileKind("eml", "email headers with MIME-Version or Message-ID")
     if b"%PDF-" in body[:1024]:  # after junk: only once no format's own signature starts the file
         return FileKind("pdf", "%PDF- header in the first 1024 bytes")
+    if _email_headers(body):
+        return FileKind("eml", "email headers with MIME-Version or Message-ID")
     if b"\x00" not in body[:65536]:
         try:
             body[:65536].decode("utf-8")
