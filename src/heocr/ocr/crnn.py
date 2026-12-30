@@ -479,6 +479,37 @@ def _check_point_changes(words, second: str) -> None:
             word["check_points"] = True
 
 
+def _vote_points(first: LineReading, wider: LineReading, shifted: LineReading) -> LineReading:
+    """Keep the first reading unless both other views agree on a flagged word's pointing."""
+    if (first.text != first.scored or not first.words or not wider.words or not shifted.words
+            or not len(first.words) == len(wider.words) == len(shifted.words)):
+        return first
+    words, pieces = [], []
+    offset = start = 0
+    for word, wide, moved in zip(first.words, wider.words, shifted.words, strict=True):
+        original = word["text"]
+        chosen = word
+        if word.get("check_points"):
+            # Compare the model's emitted words. Even punctuation and the placements of spaces stay put.
+            bare = _REVIEW_MARK.sub("", original)
+            if (bare == _REVIEW_MARK.sub("", wide["text"]) == _REVIEW_MARK.sub("", moved["text"])
+                    and unicodedata.normalize("NFD", wide["text"]) == unicodedata.normalize("NFD", moved["text"])
+                    and unicodedata.normalize("NFD", wide["text"]) != unicodedata.normalize("NFD", original)):
+                # Use the winning view's aligned scores. Its offsets belong to a different line.
+                chosen = dict(wide, alternative=original, check_points=True)
+        space = first.text[start:word["start"]]
+        pieces.extend((space, chosen["text"]))
+        offset += len(space)
+        end = offset + len(chosen["text"])
+        words.append(dict(chosen, start=offset, end=end))
+        offset, start = end, word["end"]
+    pieces.append(first.text[start:])
+    text = "".join(pieces)
+    if text == first.text:
+        return first
+    return first._replace(text=text, scored=text, words=words, left=text if first.left == first.text else first.left)
+
+
 class CrnnReader:
     """A local SHA-256-pinned CRNN model with a dynamic-width, batch-one interface."""
 
@@ -702,6 +733,8 @@ class CrnnReader:
         crops = list(crops)
         results: list[LineReading | None] = [None] * len(crops)
         read = 0
+        review = word_confidence and self._reviews_points()
+        wider, pending = {}, []
         for group, frames, tags in self._run_many(crops, convention_evidence):
             readings = [self._read(line, word_confidence=word_confidence, alternatives=alternatives, gated=gated)
                         for line in frames]
@@ -709,32 +742,53 @@ class CrnnReader:
                 readings = self.pointing_prior.reread(self, frames, readings, tags)
             for i, line, reading in zip(group, frames, readings, strict=True):
                 results[i] = self._with_high(reading, crops[i], line)
-            if word_confidence and self._reviews_points():
-                self._check_points(crops, group, readings, convention_evidence)
+            if review:
+                # Keep the warning pass's original batches. A line with all its points already
+                # flagged needs the wider view only for the vote, in a separate batch below.
+                chosen = []
+                for i in group:
+                    line = results[i]
+                    if line and line.words:
+                        if any(_pointed_word(w["text"]) and not w.get("check_points") for w in line.words):
+                            chosen.append(i)
+                        elif any(w.get("check_points") for w in line.words) and line.text == line.scored:
+                            pending.append(i)
+                for i, second in self._point_views(crops, chosen, convention_evidence).items():
+                    line = results[i]
+                    _check_point_changes(line.words, second.text)
+                    if line.text == line.scored and any(w.get("check_points") for w in line.words):
+                        wider[i] = second
             read += len(group)
+            if review and read == len(crops):
+                wider.update(self._point_views(crops, sorted(pending), convention_evidence))
+                shifted = self._point_views(crops, sorted(wider), convention_evidence, shift=True)
+                for i, third in shifted.items():
+                    results[i] = _vote_points(results[i], wider[i], third)
             if progress is not None:
                 progress(read)
         return results
 
-    def _check_points(self, crops, group, readings, evidence):
-        """Review scored pointed words only. The second read supplies no text or scores to the result."""
+    def _point_views(self, crops, indices, evidence, *, shift=False):
+        """Score a wider or shifted view directly, without launching a review of the new scores."""
+        if not indices:
+            return {}
 
-        chosen = [(i, reading.words) for i, reading in zip(group, readings, strict=True)
-                  if reading and reading.words and any(_pointed_word(w["text"]) and not w.get("check_points")
-                                                       for w in reading.words)]
-        if not chosen:
-            return
-        wider = [crops[i].resize((round(crops[i].width * 1.04), crops[i].height), Image.Resampling.LANCZOS)
-                 for i, _ in chosen]
-        hints = [evidence[i] for i, _ in chosen] if evidence is not None else None
+        def view(crop):
+            if not shift:
+                return crop.resize((round(crop.width * 1.04), crop.height), Image.Resampling.LANCZOS)
+            moved = Image.new("L", crop.size, 255)
+            moved.paste(crop, (1, 0))
+            return moved
+
+        hints = [evidence[i] for i in indices] if evidence is not None else None
+        out = {}
         try:
-            # No word scores here, so the check cannot recurse.
-            again = self.read_many(wider, alternatives=False, convention_evidence=hints, gated=False)
+            for group, frames, _ in self._run_many([view(crops[i]) for i in indices], hints):
+                for i, line in zip(group, frames, strict=True):
+                    out[indices[i]] = self._read(line, word_confidence=True, alternatives=False, gated=False)
         except ValueError:
-            return  # An optional second inference must not cost us the original reading.
-        for (_, words), second in zip(chosen, again, strict=True):
-            if second:
-                _check_point_changes(words, second.text)
+            return {}  # An optional inference must not cost us the first reading.
+        return out
 
     def frames_many(self, crops, *, convention_evidence=None, progress=None) -> list:
         """Each line's frames as log-probabilities over the model's classes (blank first), left to right as the image runs:

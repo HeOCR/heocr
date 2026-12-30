@@ -1,1 +1,1 @@
-- **Point out words whose vowel marks need a second look.** When you ask the pointed reader for word scores, it can flag uncertain pointing without changing the text.
+- **The pointed reader looks a second time at doubtful vowel marks.** When you request word scores, a word whose pointing changed stays flagged for review and keeps the first reading as an alternative.

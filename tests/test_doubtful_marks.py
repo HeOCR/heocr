@@ -6,7 +6,7 @@ from unittest.mock import Mock
 from PIL import Image
 
 from heocr.contract import Line, _is_word_confidence
-from heocr.ocr.crnn import CrnnReader, _check_point_changes, _REVIEW_READER
+from heocr.ocr.crnn import CrnnReader, LineReading, _check_point_changes, _REVIEW_READER, _vote_points
 
 try:
     import numpy as np
@@ -56,14 +56,14 @@ class ReviewPoints(unittest.TestCase):
         del word["check_points"]
         self.assertEqual(out, other)
 
-    def test_wider_crop_changes_only_review_status(self):
-        self.reader._run_many = Mock(side_effect=[self.frames(), self.frames(mark=4)])
+    def test_disagreement_without_majority_changes_only_review_status(self):
+        self.reader._run_many = Mock(side_effect=[self.frames(), self.frames(mark=4), self.frames()])
         progress = []
         out, = self.reader.read_many([self.crop], word_confidence=True, convention_evidence=["גן"], progress=progress.append)
         self.assertEqual(progress, [1])
         self.assertEqual(out.text, "גַן")
         self.assertTrue(out.words[0]["check_points"])
-        second, evidence = self.reader._run_many.call_args.args
+        second, evidence = self.reader._run_many.call_args_list[1].args
         self.assertEqual(second[0].size, (104, 40))
         self.assertEqual(evidence, ["גן"])
 
@@ -80,3 +80,73 @@ class ReviewPoints(unittest.TestCase):
         out, = self.reader.read_many([self.crop], word_confidence=True)
         self.assertEqual(out.text, "גַן")
         self.assertNotIn("check_points", out.words[0])
+
+    def test_two_matching_views_keep_the_original_as_an_alternative(self):
+        for first in (self.frames(), self.frames(competitor=4)):
+            self.crop.putpixel((0, 0), 0)
+            self.reader._run_many = Mock(side_effect=[first, self.frames(mark=4), self.frames(mark=4)])
+            out, = self.reader.read_many([self.crop], word_confidence=True, convention_evidence=["גן"])
+            self.assertEqual(out.text, "גֶן")
+            self.assertEqual(out.scored, out.text)
+            self.assertTrue(_is_word_confidence(out.words, out.text))
+            self.assertTrue(out.words[0]["check_points"])
+            self.assertEqual(out.words[0]["alternative"], "גַן")
+            moved, hints = self.reader._run_many.call_args.args
+            self.assertEqual(hints, ["גן"])
+            self.assertEqual(moved[0].size, self.crop.size)
+            self.assertEqual([moved[0].getpixel((i, 0)) for i in range(2)], [255, 0])
+
+    def test_shift_failure_keeps_word_and_warning(self):
+        self.reader._run_many = Mock(side_effect=[self.frames(), self.frames(mark=4), ValueError("shift failed")])
+        out, = self.reader.read_many([self.crop], word_confidence=True)
+        self.assertEqual(out.text, "גַן")
+        self.assertTrue(out.words[0]["check_points"])
+
+    def test_no_shift_for_unflagged_line(self):
+        self.reader._run_many = Mock(side_effect=[self.frames(), self.frames()])
+        out, = self.reader.read_many([self.crop], word_confidence=True)
+        self.assertEqual(self.reader._run_many.call_count, 2)
+        self.assertNotIn("check_points", out.words[0])
+
+
+class VoteRecord(unittest.TestCase):
+    @staticmethod
+    def line(text, score=80):
+        words = []
+        pos = 0
+        for value in text.split():
+            start = text.index(value, pos)
+            pos = start + len(value)
+            words.append(dict(start=start, end=pos, text=value, confidence=score, letter_confidences=[score] * len(value),
+                              letter_margins=[50] * len(value), letter_blank_confidences=[10] * len(value)))
+        return LineReading(text, left=text, scored=text, words=words)
+
+    def test_length_changes_realign_all_words_and_keep_unflagged_scores(self):
+        first = self.line("  סֵפֶר,  זֶרַע מַיִם!")
+        first.words[0].update(check_points=True, alternative="סֵפָר,")
+        first.words[2]["check_points"] = True
+        wider = self.line("סֵפֶּר, זֵרַע מַים!", 94)
+        moved = self.line("סֵפֶּר, זֵרַע מַים!", 97)
+        result = _vote_points(first, wider, moved)
+        self.assertEqual(result.text, "  סֵפֶּר,  זֶרַע מַים!")
+        self.assertEqual(result.text, result.left)
+        self.assertEqual(result.text, result.scored)
+        self.assertTrue(_is_word_confidence(result.words, result.text))
+        self.assertEqual([w["confidence"] for w in result.words], [94, 80, 94])
+        record = Line(text=result.text, bbox=[0, 0, 100, 20], words=result.words, _word_source=result.scored)
+        record._align_words()
+        words = record.to_dict()["words"]
+        for i in (0, 2):
+            self.assertTrue(words[i]["check_points"])
+            self.assertEqual(words[i]["alternative"], first.words[i]["text"])
+        self.assertNotIn("check_points", words[1])
+
+    def test_keep_letters_punctuation_splits_canonical_order_and_repairs(self):
+        first = self.line("שֶׁל, גַן")
+        first.words[0]["check_points"] = True
+        for other in ("שָׁר, גַן", "שָׁל. גַן", "שָׁל,גַן", "שֶׁל, גַן"):
+            view = self.line(other)
+            self.assertIs(_vote_points(first, view, view), first)
+        edited = first._replace(text="שֶׁל גַן")
+        view = self.line("שָׁל, גַן")
+        self.assertIs(_vote_points(edited, view, view), edited)
