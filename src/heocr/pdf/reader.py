@@ -5130,6 +5130,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     direction of a table that another reading of the page found, with several rows of print in one of its rows: the page
     holds a table then, whose names may be long, and its columns run the way they did there. ``inked`` is the page in its
     colours, to take stamps out of: their rings and strokes can hide figures, or make text look like a sheet."""
+    from heocr.ocr import amount_marks
     from heocr.pdf import numeric_grid, numeric_stacks, numeric_wraps
 
     dpi = round(scale * 72)
@@ -5231,6 +5232,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         doc.blocks.append(block)
     read += _ocr_blocks(doc, index, engine, OcrResult(other), scale)
     flags = flags + ["ocr_tables", "ocr_numeric_grid"] + ["ocr_two_lists" if beside else "ocr_tables_below"] * (len(tables) > 1)
+    amount_marks.check(doc, doc.blocks[first:], gray, scale, flags, signals)
     if edge_lines:
         flags.append("ocr_numeric_edge_prose")
         signals["ocr_numeric_edge_prose"] = edge_lines
@@ -6365,6 +6367,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         if page_foot.order_blocks(doc.blocks, first):
             flags = flags + ["ocr_page_foot_last"]
+    if grids and not (page_failed or rectified):
+        from heocr.ocr import amount_marks
+
+        # The copy for reading prose has the ruled tables painted out.
+        amount_marks.check(doc, doc.blocks[first:], image, scale, flags, signals)
     small_lists = [(table, given) for table in small_lists if (given := cells_from_text(doc.blocks, first, table, scale))]
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)
