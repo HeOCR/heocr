@@ -6391,6 +6391,17 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         if page_foot.order_blocks(doc.blocks, first):
             flags = flags + ["ocr_page_foot_last"]
     small_lists = [(table, given) for table in small_lists if (given := cells_from_text(doc.blocks, first, table, scale))]
+    # Use the same upright coordinates as the OCR. Never send a masked column back to a reader.
+    if (doc._rtl and settings.get("auto_numeric") and settings.get("scan_tables") and _ordinary_reading(doc)
+            and page_class in OCR_CLASSES and "few_text_marks" not in signals
+            and not (doc._photo or camera_jpeg or hybrid or page_failed or learned_grids or small_lists or panels or time_up(doc))):
+        from heocr.pdf import page_columns
+
+        rows = {id(block): table for block, table in zip(row_blocks, unruled, strict=True)} if unruled else {}
+        if page_columns.order(doc.blocks, first, image, scale, rows):
+            flags = flags + ["ocr_columns_apart"]
+            if rows and not any("unruled_table" in block.flags for block in doc.blocks[first:]):
+                flags = [flag for flag in flags if flag != "unruled_tables"]
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)
         _unrotate_records(doc, first_block, first_unread, index, deskew, center)

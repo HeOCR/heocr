@@ -1,0 +1,1 @@
+- **Keep the two columns of a printed scan in reading order.** When a clear gap separates two columns of Hebrew prose, heocr finishes the right column before the left. It keeps the whole page’s OCR, including vowel marks and numbers, and can separate sentences that were paired as rows of an unruled table.
