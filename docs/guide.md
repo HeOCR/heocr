@@ -817,6 +817,12 @@ nothing and the head is sure, the two are joined with `basis: scan_link`; its lo
 one table (logit −12 or less), the join is undone and `checks.scan_table.rule_join_vetoed` names the rules' basis.
 It is on by default since 0.4.16.
 
+On ordinary Hebrew scans, a long white gap between two columns of running text can also guide reading order.
+heocr keeps the text it read on the whole page and places the right column before the left, between the heading
+and the notes. The page flag `ocr_columns_apart` marks a change. Tables inside a column move as a unit.
+A plain unruled table across the gap can become two text blocks when each cell is a long line of prose.
+A ruling, a checked number or an ambiguous boundary keeps such a table intact.
+
 ### Historical print with router v2
 
 ```sh

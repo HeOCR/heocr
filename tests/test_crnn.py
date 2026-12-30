@@ -166,7 +166,7 @@ class CrnnTest(unittest.TestCase):
         self.assertTrue(figures_differ("סעיף", "סעיף 5"))
         self.assertFalse(figures_differ("2 מתוך 40, 15%", "15% מתוך 40 2"))
 
-    def read_lines(self, pairs, inserted=(), sure=80.0, checks=None, flags=(), image=None):
+    def read_lines(self, pairs, inserted=(), sure=80.0, checks=None, flags=(), image=None, column=False):
         """A block of OCR lines, each Tesseract's reading with the line model's, after ``read_page_lines``."""
         lines = [Line(text, [10, 20 * i, 90, 20 * i + 12], _words=tuple((word, sure + i) for word in text.split()),
                       _inserted=i in inserted) for i, (text, _) in enumerate(pairs)]
@@ -175,9 +175,14 @@ class CrnnTest(unittest.TestCase):
         reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789.,:/-% "))
         reader.read_many.return_value = [reading if reading is None else LineReading(reading, tuple((f, 0.97) for f in figures(reading)))
                                          for _, reading in pairs]
-        doc = SimpleNamespace(_crnn=reader, _deadline=None, unread=[], options={})
+        doc = SimpleNamespace(_crnn=reader, _deadline=None, unread=[], options={}, _reading_columns=column)
         read_page_lines(doc, [block], image or Image.new("L", (100, 220), 255), 1.0)
         return block, doc
+
+    def test_a_column_does_not_change_the_order_of_dates(self):
+        pairs = [("3.5.2019 .7", None), ("1820—1834", "1820—1834")]
+        image = Image.new("L", (100, 220), 255)
+        self.assertEqual(self.read_lines(pairs, image=image, column=True)[0], self.read_lines(pairs, image=image)[0])
 
     def test_a_dialogue_dash_needs_a_stroke_and_the_same_opening_word(self):
         image = Image.new("L", (100, 220), 255)
