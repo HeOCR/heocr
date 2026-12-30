@@ -74,3 +74,26 @@ class SlideVisibilityTest(unittest.TestCase):
         self.assertFalse(any(b.text for b in doc.blocks if b.slide == 5))
         self.assertIn("image_no_text_found", [u.reason for u in doc.unread])
         self.assertEqual(engine.recognize.call_count, len(slides))
+
+    def test_title_parked_above_layout_is_reported_but_not_printed(self):
+        layout = shape([], (30, -100, 500, 30), ph="ctrTitle")
+        inherited = shape([para("קישור פנימי")], ph="ctrTitle")
+        on_edge = shape([para("כותרת בקצה")], (20, -10, 200, 50), ph="ctrTitle")
+        slides = [
+            Slide([inherited, shape([para("בוקר טוב")], (70, 100, 400, 70))], notes=[para("הערות")]),
+            Slide([on_edge]),
+        ]
+        doc = extract(Deck(slides=slides, layout_shapes=[layout]))
+        self.assertEqual(body(doc), ["בוקר טוב", "כותרת בקצה"])
+        self.assertEqual([u.reason for u in doc.unread], ["off_slide_title"])
+        for view in (doc.text, doc.markdown):
+            self.assertNotIn("קישור פנימי", view)
+            self.assertIn("הערות", view)
+
+    def test_uncertain_or_rotated_layout_title_stays(self):
+        title = shape([para("כותרת")], ph="title")
+        layout = shape([], (30, -100, 500, 30), ph="title")
+        for template in ([], [layout.replace("<a:xfrm>", '<a:xfrm rot="5400000">')],
+                         [shape([], (30, -35, 500, 30), ph="title")]):
+            doc = extract(Deck(slides=[Slide([title])], layout_shapes=template))
+            self.assertEqual(body(doc), ["כותרת"])

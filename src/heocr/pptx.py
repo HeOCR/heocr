@@ -622,7 +622,14 @@ class _SlideReader:
             return []
         tree = root.find(P + "cSld/" + P + "spTree")
         items = self.deck.items(self.part, tree) if tree is not None else []
-        blocks = self.items(items, detect_text_boxes=self.doc._pptx_text_boxes)
+        visible = []
+        for item in items:
+            if self._parked_title(item):
+                self.doc.unread.append(Unread(scope="block", reason="off_slide_title",
+                                              detail=f"slide {self.number}: title above the slide in its layout"))
+            else:
+                visible.append(item)
+        blocks = self.items(visible, detect_text_boxes=self.doc._pptx_text_boxes)
         blocks += self.notes()
         for block in blocks:
             if hidden:
@@ -668,6 +675,30 @@ class _SlideReader:
                 if item.flattened:
                     block.flags.append("group_depth_flattened")
         return out
+
+    def _parked_title(self, item: _Item) -> bool:
+        """An inherited navigation title at least a box height above the canvas."""
+        if item.placeholder not in TITLE_TYPES or not _positive_box(item):
+            return False
+        _, top, _, bottom = item.box
+        if bottom > -(bottom - top) or item.element.find(P + "spPr/" + A + "xfrm") is not None:
+            return False
+        visual, ph = _nv(item.element)
+        if visual is not None and visual.get("hidden") in ("1", "true"):
+            return False
+        body = item.element.find(P + "txBody")
+        if body is None or not any((t.text or "").strip() for t in body.iter(A + "t")):
+            return False
+        if len(body.findall(A + "p")) != 1 or body.find(".//" + A + "br") is not None:
+            return False
+        layout = self.deck.template(self.deck.rel(self.part, "slideLayout"))
+        tree = layout.find(P + "cSld/" + P + "spTree") if layout is not None else None
+        for sp in tree.findall(P + "sp") if tree is not None else []:
+            _, other = _nv(sp)
+            if other is not None and _placeholder_key(other) == _placeholder_key(ph) and _xfrm(sp) == item.box:
+                transform = sp.find(P + "spPr/" + A + "xfrm")
+                return transform is not None and transform.get("rot", "0") == "0"
+        return False
 
     def table(self, frame) -> Block | None:
         tbl = frame.find(A + "graphic/" + A + "graphicData/" + A + "tbl")
