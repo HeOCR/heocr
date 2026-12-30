@@ -57,6 +57,15 @@ class CellRules(unittest.TestCase):
         draw.line((6, 0, -2, 300), fill=30, width=3)
         self.assertTrue(self.empty(image, at_side=True))
 
+    def test_a_clipped_character_midway_along_a_side_is_ink(self):
+        image, draw = self.cell(20, 120)
+        draw.line((1, 180, 1, 280), fill=30, width=4)
+        for turn in range(4):
+            with self.subTest(turn=turn):
+                self.assertFalse(self.empty(image, at_side=True))
+                self.assertFalse(self.empty(image))
+            image = image.transpose(Image.Transpose.ROTATE_90)
+
     def test_other_ink_beside_a_line_keeps_the_cell(self):
         for colour in (30, 170):  # 170: too light for the ink test, darker than the paper
             image, draw = self.cell()

@@ -80,9 +80,12 @@ def _upright_lines(ink, scale: float, at_side: bool) -> list[tuple[int, int, int
             continue
         if across / count * height < LONG_PT * scale:
             continue
-        if across < CROSSES * count and not (  # nor does it lean out of the image at its side
-                (line[0][0] == 0 or beside(line[0][1])) and (line[-1][0] == count - 1 or beside(line[-1][1]))):
-            continue
+        if across < CROSSES * count:
+            # A leaning rule can leave the crop at the side. An isolated stroke halfway along that side,
+            # clear of both ends, can instead be a clipped character.
+            first, last = line[0], line[-1]
+            if not ((first[0] == 0 and beside(last[1])) or (last[0] == count - 1 and beside(first[1]))):
+                continue
         if at_side and not beside(sorted(middle for _, middle, _ in line)[len(line) // 2]):
             continue
         boxes += [box for _, _, box in line]
