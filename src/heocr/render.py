@@ -38,9 +38,24 @@ def _labelled(block: "Block") -> str:
 
 
 def _table_text(block: "Block") -> str:
+    # These readers store vertical continuations explicitly. Only the
+    # horizontal positions covered by a span are absent from the row.
+    office = block.tool in ("heocr.docx", "heocr.xlsx", "heocr.pptx")
     rows = []
     for row in block.cells or []:
-        rows.append(" | ".join(" ".join(cell.text.split("\n")) for cell in row))
+        fields = []
+        pending = 0
+        for cell in row:
+            text = cell.text.replace("\n", " ")
+            if text and pending:
+                # Delay padding until a value needs it. A merged title alone
+                # or a span at the end of a row gets no trailing separators.
+                text = " | " * pending + text
+                pending = 0
+            fields.append(text)
+            if office:
+                pending += cell.colspan - 1
+        rows.append(" | ".join(fields))
     return "\n".join(rows)
 
 
@@ -56,12 +71,21 @@ def _note_line(block: "Block", body: str) -> str:
     return f"[{block.note_id}] {body}" if block.note_id else body
 
 
+def _copy_blocks(doc, blocks):
+    if doc.format in ("xlsx", "xls", "ods"):
+        from heocr.xlsx_views import copy_blocks
+
+        return copy_blocks(blocks, doc._xlsx_visible_only)
+    return blocks
+
+
 def to_text(doc: "Document") -> str:
     parts: list[str] = []
     gaps: list[str] = []  # what comes before each part: a joined paragraph is set apart by an empty line
     previous_page: int | None = None
     previous_joined = False
     blocks = doc._plain_blocks if doc._plain_blocks is not None else doc.blocks
+    blocks = _copy_blocks(doc, blocks)
     for block, joined in view_blocks(doc, blocks):
         if block.role not in _INLINE_ROLES:
             continue
@@ -155,7 +179,8 @@ def to_markdown(doc: "Document") -> str:
     parts: list[str] = []
     previous_page: int | None = None
     joined = joined_tables(doc)
-    for block, _ in view_blocks(doc, doc.blocks):
+    blocks = _copy_blocks(doc, doc.blocks)
+    for block, _ in view_blocks(doc, blocks):
         if block.role not in _INLINE_ROLES:
             continue
         if block.page is not None and block.page != previous_page:
@@ -172,13 +197,17 @@ def to_markdown(doc: "Document") -> str:
         if md:
             parts.append(md)
     for role, title in _SECTIONS:
-        items = [b for b in doc.blocks if b.role == role]
+        items = [b for b in blocks if b.role == role]
         if not items:
             continue
         parts.append(f"---\n\n**{title}**")
         previous_note = None
         for b in items:
             md = _md_block(b)
+            if role == "comment" and b.tool == "heocr.xlsx" and b.note_id:
+                # A sheet name can itself contain Markdown, including backticks.
+                fence = "`" * (1 + max((len(run) for run in re.findall(r"`+", b.note_id)), default=0))
+                md = f"{fence}[{b.note_id}]{fence} {md}"
             if role in ("footnote", "endnote") and b.note_id:
                 if b.note_id == previous_note:
                     # A note's next paragraph goes on, indented, under the note's one definition: Markdown shows only one
@@ -193,6 +222,6 @@ def to_markdown(doc: "Document") -> str:
         if item.reason == "number_possibly_missed":  # an opt-in flag on a reading, in the record only: the views do not change
             continue
         where = f" page {item.page + 1}" if item.page is not None else ""
-        detail = f": {item.detail}" if item.detail else ""
+        detail = f": {item.detail}" if item.detail and not (doc._xlsx_visible_only and item._xlsx_hidden_sheet) else ""
         parts.append(f"<!-- heocr: unread{where} ({item.reason}){detail} -->")
     return "\n\n".join(parts) + "\n" if parts else ""

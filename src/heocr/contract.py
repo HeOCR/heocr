@@ -219,6 +219,9 @@ class Block:
     half: str | None = None  # a PDF spread split in two (D4c): "right" or "left", the page it belongs to
     slide: int | None = None  # PPTX (D4e): the slide's number as shown, from 1
     _parallel_note: bool = field(default=False, repr=False, compare=False, kw_only=True)  # keep a translated paragraph together in the margin
+    # Positions in the compact Excel grid, including axes covered entirely by a merge.
+    _xlsx_hidden_axes: tuple[set[int], set[int]] | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _xlsx_hidden_comment: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _cell_repairs: Any = field(default=None, repr=False, compare=False)  # PDF tables: repairs made in cells, logged by the reader
     _scan_signature: Any = field(default=None, repr=False, compare=False)  # a scan table's ink, for heocr.pdf.scanlinks
 
@@ -340,6 +343,7 @@ class Unread:
 
     scope: str
     reason: str
+    _xlsx_hidden_sheet: bool = field(default=False, repr=False, compare=False, kw_only=True)
     page: int | None = None
     detail: str | None = None
     bbox: list[float] | None = None  # the unread region, in the page's coordinates
@@ -377,6 +381,7 @@ class Document:
     _pptx_text_boxes: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _pptx_hidden_slides: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _xlsx_merge_spans: bool = field(default=False, repr=False, compare=False, kw_only=True)
+    _xlsx_visible_only: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _xlsx_split_tables: bool = field(default=False, repr=False, compare=False, kw_only=True)
     # Run-time only, never serialized: OCR settings and the engine found for this document.
     _ocr_settings: dict[str, Any] | None = field(default=None, repr=False, compare=False)

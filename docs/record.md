@@ -214,6 +214,22 @@ With `--pptx-text-boxes`, paragraphs inside explicitly declared text boxes
 can receive the `textbox` role when their positions establish distinct
 side-by-side boxes. The recorded paragraph text and slide order stay intact.
 
+### Excel visibility
+
+Plain text and Markdown label hidden and very hidden sheets and count hidden
+rows and columns in each copied table. Counts cover positions in the extracted
+grid, so empty rows and columns already left out do not count.
+
+`--xlsx-visible-only` or `heocr.extract(..., xlsx_visible_only=True)` omits
+hidden sheets and their contents, hidden rows and columns, and comments on
+hidden cells from these two views. It reports how many sheets, populated
+values and comments were omitted, counting a cell at an intersection once.
+A merged value belongs to its top-left cell. Hiding that cell leaves any
+visible part of the merge empty. Visible formulas can still display results
+based on hidden data. The option is for copying, not redaction. The record,
+including JSON, retains all cells and visibility flags, as do the underlying
+tables used by other exports.
+
 ### Excel tables between empty rows
 
 With `--xlsx-split-tables` or `heocr.extract(..., xlsx_split_tables=True)`, each block of rows between empty rows of a sheet is a table block of its own (flag `split_at_empty_rows`), with the columns that block uses. A merged range that covers rows on both sides of a gap keeps them together. By default a sheet is one table block with its empty rows left out.
