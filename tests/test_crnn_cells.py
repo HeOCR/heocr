@@ -533,9 +533,8 @@ class CellReadingTest(unittest.TestCase):
         self.assertIn(("12", "17", False), [(e["first"], e["second"], e["used"]) for e in table.checks["number_readings"]])
         self.assertTrue(all(reading["model"] != "crnn" for reading in cell.readings or ()))
 
-    def test_a_sign_the_line_reader_does_not_confirm_is_flagged(self) -> None:
-        # What OCR makes of pen marks (x, a letter); a dash, two dots and figures are what tables print.
-        for sign, flagged in (("x", True), ("ה", True), ("-", False), ("..", False), ("7", False), ("מנהל", False)):
+    def test_line_reader_silence_alone_does_not_flag_short_cells(self) -> None:
+        for sign in ("x", "ה", "אב", "+", "-", "..", "7", "מנהל"):
             cells = {str(k): sign if text == "מנהל" else text for k, text in TEXTS.items()}
             Path(os.environ["FAKE_CELLS"]).write_text(json.dumps(cells), encoding="utf-8")
             with self.subTest(sign), mock.patch("heocr.ocr.crnn.CrnnReader") as constructor:
@@ -549,8 +548,9 @@ class CellReadingTest(unittest.TestCase):
                 (table,) = [b for b in doc.blocks if b.kind == "table"]
                 cell = table.cells[1][1]
                 self.assertEqual(cell.text, sign)
-                self.assertEqual("table_cell_unconfirmed" in cell.flags, flagged)
-                self.assertEqual(any((entry.detail or "").startswith("row 1, column 1: a sign or two") for entry in doc.unread), flagged)
+                self.assertNotIn("table_cell_unconfirmed", cell.flags)
+                self.assertFalse(any(entry.reason == "table_cell_unconfirmed" and entry.bbox == cell.bbox
+                                     for entry in doc.unread))
 
     def test_with_a_crnn_model_the_cells_are_read_by_it(self) -> None:
         with mock.patch("heocr.ocr.crnn.CrnnReader") as constructor:
