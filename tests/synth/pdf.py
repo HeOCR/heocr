@@ -119,6 +119,8 @@ class TextLine:
     single_object: bool = False  # the LTR glyphs share one native text object
     colour: tuple[float, float, float] | None = None  # fill colour, each part 0 to 1; None is black
     tag: tuple[str, int] | None = None  # structure element that holds the line: (type, number); lines with one number share it
+    actual_text: str | None = None  # logical replacement for this marked span
+    invisible: bool = False  # render mode 3 on this line alone
 
 
 @dataclass
@@ -201,8 +203,11 @@ def make_pdf(pages: list[PdfPage], *,
                 content.append("Q")
             if opened:
                 content.append("EMC")
-            opened = line.tag is not None
-            if line.tag is not None:
+            opened = line.tag is not None or line.actual_text is not None
+            if line.actual_text is not None:
+                replacement = line.actual_text.encode("utf-16-be").hex()
+                content.append(f"/Span << /ActualText <FEFF{replacement}> >> BDC")
+            elif line.tag is not None:
                 kind, number = line.tag
                 elements.setdefault(number, (kind, []))[1].append(marked)
                 content.append(f"/{kind} << /MCID {marked} >> BDC")
@@ -215,14 +220,13 @@ def make_pdf(pages: list[PdfPage], *,
             clipped = line.clip is not None
             if clipped:
                 content.append("q " + (line.clip if isinstance(line.clip, str) else "{:g} {:g} {:g} {:g} re W n".format(*line.clip)))
+            mode = 3 if page.invisible or line.invisible else 0
             if line.single_object and not line.rtl:
                 glyphs = "".join(f"{codes[ch]:02X}" for ch in line.text)
-                mode = 3 if page.invisible else 0
                 content.append(f"BT {mode} Tr /F1 {line.size:g} Tf 1 0 0 1 {line.x:g} {line.y:g} Tm <{glyphs}> Tj ET")
                 continue
             if line.reflected:
                 glyphs = "".join(f"{codes[ch]:02X}" for ch in line.text)
-                mode = 3 if page.invisible else 0
                 content.append(f"BT {mode} Tr /F1 {line.size:g} Tf -1 {line.lean:g} {line.lean:g} 1 {line.x:g} {line.y:g} Tm <{glyphs}> Tj ET")
                 continue
             order = layout(line.text, line.rtl)
@@ -249,7 +253,6 @@ def make_pdf(pages: list[PdfPage], *,
             if page.stream_order == "logical":
                 placed.sort(key=lambda item: item[0])
             sequence = [(ch, px) for _, ch, px in placed]
-            mode = 3 if page.invisible else 0
             for k, (ch, px) in enumerate(sequence):
                 if line.vertical:
                     # Text space x runs down the page (matrix 0 -1 1 0): each glyph goes where its visual

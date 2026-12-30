@@ -98,6 +98,14 @@ PDF_BIDI_PUNCTUATION = Rule(
              "angle quotes and set signs are read by the side their glyph points to: turned round in a right-to-left "
              "run, as shown in a left-to-right one.",
 )
+PDF_ACTUAL_TEXT_ORDER = Rule(
+    rule_id="pdf_actual_text_order",
+    reason="A logical PDF replacement can overlap its original line or have reversed character boxes.",
+    example=("גן ילדים 2761,", "גן ילדים 1672,"),
+    formats=("pdf",),
+    evidence="An overlapping ActualText agrees exactly with the independent Hebrew line, or an isolated "
+             "integer and its separator are reversed together in a wholly reversed replacement.",
+)
 PDF_INLINE_BRACKETS = Rule(
     rule_id="pdf_inline_brackets",
     reason="PDF inverse bidi can separate a closing bracket from its Latin identifier.",
@@ -524,7 +532,7 @@ def cp1255_letter(code: int) -> str | None:
 
 RULES: dict[str, Rule] = {
     rule.rule_id: rule
-    for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, TURNED_BRACKET_PAIR, PDF_BIDI_PUNCTUATION, PDF_INLINE_BRACKETS, PDF_CELL_DATE_ORDER,
+    for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, TURNED_BRACKET_PAIR, PDF_BIDI_PUNCTUATION, PDF_INLINE_BRACKETS, PDF_ACTUAL_TEXT_ORDER, PDF_CELL_DATE_ORDER,
                  LATIN_WRAP_BRACKETS, HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_BOUNDARY_PUNCTUATION, OCR_HEBREW_ELLIPSIS,
                  OCR_ADMIN_MARKS, OCR_BULLET_COLON, OCR_UNDERLINED_COMMA, OCR_SLANTED_QUOTES, OCR_CONTACT_FIELDS, OCR_CONTACT_SEPARATORS,
                  OCR_DETACHED_HEH, OCR_LATIN_PARENTHESES, OCR_PAIRED_QUOTES, OCR_REPEATED_HEADING, OCR_HEADING_LETTERS,

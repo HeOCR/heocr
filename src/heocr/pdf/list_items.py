@@ -26,7 +26,7 @@ With ``wide`` (the default of ``extract``, ``pdf_wide_lists``) these are lists t
   lack the space after it (``2.text``). The markers of a sequence start at one edge, so a number that a wrapped
   sentence happens to put at the start of a line does not count;
 - a line under an item that starts at the marker's own edge, when the line before it is full (typed clauses have no
-  hanging indent).
+  hanging indent). Adjacent numbered records can also repeat the same hanging indent for short field lines.
 
 A sequence ends where more than two lines of other text, or a table, stand between two markers: numbered headings with
 their sections between them are not a list. A line with dot leaders (a table of contents) is never an item.
@@ -34,6 +34,7 @@ their sections between them are not a list. A line with dot leaders (a table of 
 
 from dataclasses import replace
 import re
+from statistics import median
 
 from heocr.contract import Block, Document, Line
 from heocr.pdf.document_roles import _split_safe
@@ -43,11 +44,12 @@ _PAREN = re.compile(r"^\((\d{1,3})\)\s+(?=\S)")
 _ALPHABET = "אבגדהוזחטיכלמנסעפצקרשת"  # no final forms: a final letter is never a list marker
 _LETTER = re.compile(rf"^([{_ALPHABET}])[.)]\s+(?=\S)")
 _LETTERS = re.compile(rf"^(\(?)([{_ALPHABET}]{{1,2}})([.)])\s+(?=\S)")
-_BULLET = re.compile(r"^([•●▪◦■□➢✓✔❖◆♦➤►‣⁃∙])\s*(?=\S)")
+_BULLETS = "•●▪◦■◼□➢✓✔❖◆♦➤►‣⁃∙"
+_BULLET = re.compile(rf"^([{_BULLETS}])\s*(?=\S)")
+_RTL_PAREN = re.compile(rf"^([1-9][0-9]?|[{_ALPHABET}])\(\s+(?=[א-ת])")
 _CLOSE = re.compile(r"^(\d{1,3}[.)])(?=[^\W\d_])")  # no space: only as the next number of a list
 _LATIN = re.compile(r"^([a-z])[.)]\s+(?=\S)")
 _SMALL_BULLET = re.compile(r"^(o)\s+(?=[^\Wa-z_])")
-_BULLETS = "•●▪◦■□➢✓✔❖◆♦➤►‣⁃∙"
 _WORD = re.compile(r"[^\W\d_]{2}")
 _LEADER = re.compile(r"\.{5}|(?:\. ){5}|…{2}")  # a table of contents
 _LOOSE = 2  # lines of other text that may stand between two items of a sequence; numbered headings have more
@@ -101,7 +103,7 @@ def _numeral(letters: str) -> int | None:
     return tens + ones if 10 <= tens < 100 and ones < 10 and tens + ones not in (15, 16) else None
 
 
-def _wide_marker(text: str):
+def _wide_marker(text: str, rtl: bool = False):
     """As :func:`_marker`, and bullets, letters in parentheses and numerals of two letters. The path of a letter
     holds its value as a numeral; a single letter's place in the alphabet is a second one."""
     if _LEADER.search(text):
@@ -111,6 +113,12 @@ def _wide_marker(text: str):
         if _WORD.search(rest) and not any(c in _BULLETS for c in rest):
             return m.group(1), (0,), "small bullet" if m.group(1) == "o" else "bullet", rest
         return None
+    # A mirrored closing parenthesis can arrive as an opening one. Keep its
+    # spelling and require a sequence with the same marker and starting edge.
+    if rtl and (m := _RTL_PAREN.match(text)):
+        token = m.group(1)
+        value, kind = (int(token), "num(") if token.isdigit() else (_numeral(token), "letter(")
+        return token + "(", (value,), kind, text[m.end():]
     if (m := _LETTERS.match(text)) and (value := _numeral(m.group(2))) is not None:
         if m.group(1) and m.group(3) == ".":
             return None
@@ -135,7 +143,18 @@ def _sequences(lines: list[tuple[Line, bool, int]], loose: dict[int, int] | None
     the sequences of at least two numbers or letters of one kind and one starting edge that count on, on a page or over
     to the next one. ``2.1.`` right under ``2.`` counts on too. ``loose`` counts, for each line, the lines
     before it that belong to no item: a sequence breaks where more than ``_LOOSE`` of them stand between two markers."""
-    found = [(line, rtl, page, m) for line, rtl, page in lines if (m := _wide_marker(line.text))]
+    found = [(line, rtl, page, m) for line, rtl, page in lines if (m := _wide_marker(line.text, rtl))]
+    # Numbered notes below a table can arrive as ordinary body blocks. Only
+    # extend the marker vocabulary at the page's usual text size or larger.
+    pages = {page for _, _, page, m in found if m[0].endswith("(") or m[0] == "◼"}
+    if pages:
+        heights = {page: [] for page in pages}
+        for line, _, page in lines:
+            if page in pages:
+                heights[page].append(line.bbox[3] - line.bbox[1])
+        minimum = {page: 0.9 * median(sizes) for page, sizes in heights.items()}
+        found = [(line, rtl, page, m) for line, rtl, page, m in found
+                 if not (m[0].endswith("(") or m[0] == "◼") or line.bbox[3] - line.bbox[1] >= minimum[page]]
     lists: list[dict] = []
     member: set[int] = set()
     for line, rtl, page, (_, path, style, _) in found:
@@ -190,11 +209,45 @@ def _full(line: Line, after: Line, block: Block, rtl: bool) -> bool:
     return (line.bbox[0] - x0 if rtl else x1 - line.bbox[2]) <= word + _FULL * (x1 - x0)
 
 
-def _pieces(block: Block, accepted: dict[int, tuple] | None = None):
+def _hanging_records(blocks: list[Block], safe: list[bool], accepted: dict[int, tuple]) -> set[int]:
+    """Adjacent numbered records with a common hanging indent can have short field lines.
+
+    Require the same layout on both sides of a block break. A lone numbered
+    heading followed by ordinary paragraphs still spends the loose-line budget.
+    """
+    whole: set[int] = set()
+    previous = None
+    for block, ok in zip(blocks, safe, strict=True):
+        before, previous = previous, None
+        if not ok or block.direction != "rtl" or len(block.lines) < 3:
+            continue
+        first, *rest = block.lines
+        mark = accepted.get(id(first))
+        if not mark or mark[2] != "num" or len(mark[1]) != 1:
+            continue
+        edge, inset = first.bbox[2], rest[0].bbox[2]
+        pitch = first.bbox[3] - first.bbox[1]
+        if (edge - inset < pitch
+                or any(abs(line.bbox[2] - inset) >= _INDENT or _wide_marker(line.text, True) for line in rest)
+                or any(not 0 < b.bbox[1] - a.bbox[1] <= _TIGHT * pitch for a, b in zip(block.lines, rest))):
+            continue
+        number = mark[1][0]
+        previous = block, number, edge, inset
+        if before:
+            prior, last, x, y = before
+            if (block.page == prior.page and number == last + 1
+                    and 0 <= first.bbox[1] - prior.lines[-1].bbox[3] <= 4 * pitch
+                    and abs(edge - x) <= _EDGE and abs(inset - y) < _INDENT):
+                whole.update((id(first), id(prior.lines[0])))
+    return whole
+
+
+def _pieces(block: Block, accepted: dict[int, tuple] | None = None, whole=()):
     lines = block.lines or []
     rtl = block.direction == "rtl"
     marks = [_marker(line.text) if accepted is None else accepted.get(id(line)) for line in lines]
-    found = [m for m in marks if m]
+    if lines and id(lines[0]) in whole and marks[0]:
+        return [("item", lines, marks[0])]
     heights = sorted(line.bbox[3] - line.bbox[1] for line in lines)
     pitch = heights[len(heights) // 2] or 1.0
     out: list[tuple[str, list[Line], tuple | None]] = []
@@ -229,8 +282,8 @@ def _build(block: Block, lines: list[Line], flags: list[str], **kw) -> Block:
                    flags=[*block.flags, *flags], checks=None, repairs=[], **kw)
 
 
-def _split(block: Block, depth_rank: list[int], accepted: dict[int, tuple] | None = None) -> list[Block] | None:
-    pieces = _pieces(block, accepted)
+def _split(block: Block, depth_rank: list[int], accepted: dict[int, tuple] | None = None, whole=()) -> list[Block] | None:
+    pieces = _pieces(block, accepted, whole)
     if not any(kind == "item" for kind, _, _ in pieces):
         return None
     out: list[Block] = []
@@ -277,18 +330,19 @@ def _wide(blocks: list[Block], safe: list[bool]) -> list[Block]:
     accepted = _sequences(lines)
     if not accepted:
         return blocks
+    whole = _hanging_records(blocks, safe, accepted)
     loose: dict[int, int] = {}
     count = 0
     for block, ok in zip(blocks, safe, strict=True):
         if not ok:  # a table between two numbered headings
             count += len(block.cells or block.lines or [block]) if block.role == "body" else 0
             continue
-        for kind, piece, _ in _pieces(block, accepted):
+        for kind, piece, _ in _pieces(block, accepted, whole):
             for line in piece:
                 loose[id(line)] = count
                 count += kind == "text"
     accepted = _sequences(lines, loose)
-    return [piece for block, ok in zip(blocks, safe, strict=True) for piece in (ok and _split(block, [], accepted) or [block])]
+    return [piece for block, ok in zip(blocks, safe, strict=True) for piece in (ok and _split(block, [], accepted, whole) or [block])]
 
 
 def mark(doc: Document, wide: bool = True) -> bool:
