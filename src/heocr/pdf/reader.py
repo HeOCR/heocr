@@ -5131,6 +5131,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     holds a table then, whose names may be long, and its columns run the way they did there. ``inked`` is the page in its
     colours, to take stamps out of: their rings and strokes can hide figures, or make text look like a sheet."""
     from heocr.ocr import amount_marks
+    from heocr.pdf import numeric_margins
     from heocr.pdf import numeric_grid, numeric_stacks, numeric_wraps
 
     dpi = round(scale * 72)
@@ -5211,6 +5212,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     elif edge_lines and table_doc is not doc and _line_model_reads(table_doc):
         other = _edge_numbers(table_doc, gray, (refined or found)[0], table, other)
     read = 0
+    margin_rows = 0
     for k, table in enumerate(tables):
         # A lower table can hold words of a line that starts in the title above it.
         top = start if beside else table.bbox[1] if k else min(line.bbox[1] for line in table.lines)
@@ -5229,10 +5231,15 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
             block.flags.append("ocr_numeric_lattice")
         if named[k]:
             block.flags.append("ocr_numeric_headers")
-        doc.blocks.append(block)
+        size = len(block.cells)
+        doc.blocks.extend([block] if beside or stacked is not None else numeric_margins.separate(block))
+        margin_rows += size - len(block.cells)
     read += _ocr_blocks(doc, index, engine, OcrResult(other), scale)
     flags = flags + ["ocr_tables", "ocr_numeric_grid"] + ["ocr_two_lists" if beside else "ocr_tables_below"] * (len(tables) > 1)
     amount_marks.check(doc, doc.blocks[first:], gray, scale, flags, signals)
+    if margin_rows:
+        flags.append("ocr_numeric_margins")
+        signals["ocr_numeric_margins"] = margin_rows
     if edge_lines:
         flags.append("ocr_numeric_edge_prose")
         signals["ocr_numeric_edge_prose"] = edge_lines
