@@ -575,7 +575,7 @@ class _MergeLayout:
     spans: dict[tuple[int, int], tuple[int, int]]
 
 
-def _export_layout(cells, merges):
+def _export_layout(cells, merges, *, split):
     rows = sorted({r for r, _ in cells})
     cols = sorted({c for _, c in cells})
     axes = _merge_axes(cells, merges, rows, cols)
@@ -584,7 +584,15 @@ def _export_layout(cells, merges):
     spans, _, skipped = _merge_spans(cells, merges, *axes)
     if skipped:
         return None
-    # The same axis map applies to every row, including the data under a wide heading.
+    # A gap before a restored heading changes its address too. Keep source
+    # coordinates on these tables only. Never extend a distant sparse cell
+    # into an unbounded rectangle or pay for gaps across split tables.
+    height, width = axes[0][-1] + 1, axes[1][-1] + 1
+    if (not split and rows[0] >= 0 and cols[0] >= 0 and height <= 1_048_576 and width <= MAX_COLUMNS
+            and height * width <= MAX_SHEET_CELLS and height * width <= 8 * len(axes[0]) * len(axes[1])):
+        source_spans = {(axes[0][i], axes[1][j]): span for (i, j), span in spans.items()}
+        return _MergeLayout(rows, cols, height, width, source_spans)
+    # Keep the bounded full spans even when absolute placement would be unsafe.
     return _MergeLayout([bisect.bisect_left(axes[0], r) for r in rows],
                         [bisect.bisect_left(axes[1], c) for c in cols],
                         len(axes[0]), len(axes[1]), spans)
@@ -844,7 +852,7 @@ class _Book:
                 if state != "visible":
                     table.flags.append("hidden_sheet")
                 if part_merges and not (expand or dropped_cells or dropped_merges):
-                    table._xlsx_layout = _export_layout(part_cells, part_merges)
+                    table._xlsx_layout = _export_layout(part_cells, part_merges, split=len(parts) > 1)
                 if len(parts) > 1:
                     table.flags.append("split_at_empty_rows")
                 blocks.append(table)

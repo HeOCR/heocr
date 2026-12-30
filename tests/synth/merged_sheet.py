@@ -4,12 +4,13 @@ from io import BytesIO
 from zipfile import ZipFile
 
 
-def workbook(merges=("A1:C2", "D1:F1"), *, rtl=True):
+def workbook(merges=("A1:C2", "D1:F1"), *, rtl=True, far=False):
     ns = "http://schemas.openxmlformats.org"
     sheet = ns + "/spreadsheetml/2006/main"
     rel = ns + "/officeDocument/2006/relationships"
     root = ns + "/package/2006/relationships"
     refs = "".join(f'<mergeCell ref="{ref}"/>' for ref in merges)
+    last = "XFD3" if far else "G3"
     out = BytesIO()
     with ZipFile(out, "w") as z:
         z.writestr("[Content_Types].xml", f'<Types xmlns="{ns}/package/2006/content-types">'
@@ -24,6 +25,6 @@ def workbook(merges=("A1:C2", "D1:F1"), *, rtl=True):
                    '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>מחסן</t></is></c>'
                    '<c r="D1" t="inlineStr"><is><t>עלות</t></is></c></row>'
                    '<row r="3"><c r="A3" t="inlineStr"><is><t>ארגזים</t></is></c>'
-                   '<c r="C3"><v>14</v></c><c r="D3"><v>72</v></c><c r="G3"><v>27</v></c></row>'
+                   f'<c r="C3"><v>14</v></c><c r="D3"><v>72</v></c><c r="{last}"><v>27</v></c></row>'
                    f'</sheetData><mergeCells count="{len(merges)}">{refs}</mergeCells></worksheet>')
     return out.getvalue()
