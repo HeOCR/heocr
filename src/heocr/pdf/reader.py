@@ -2014,7 +2014,12 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
                 found_flags.append("table_rejected_crosses_text")
         return in_tables, in_lines, line_ink, body_flags, selection_safe, unruled, all_tables, found_flags
 
+    first_native = len(doc.blocks)
     in_tables, in_lines, line_ink, body_flags, selection_safe, unruled, all_tables, found_flags = read_parts()
+    if rules[0] and not text.invisible and not halves and "text_layer_is_ocr" not in flags:
+        from heocr.pdf.centred_titles import remember
+
+        remember(doc.blocks[first_native:], rules[0], width, height)
     # A page with a text layer keeps the rules' order: the order network joined two columns line by line on such
     # pages. It orders pages read by OCR only.
     table_flags += [f for f in found_flags if f not in table_flags]

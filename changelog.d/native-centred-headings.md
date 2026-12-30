@@ -1,0 +1,1 @@
+- **Centred, underlined Hebrew titles in native PDFs can now appear as headings.** With document roles enabled, the reader looks for a line drawn under the full title and prose below it. The heading can wrap onto a second line. The plain text keeps its original wording and order.

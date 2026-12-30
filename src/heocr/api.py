@@ -1165,6 +1165,11 @@ def extract(
 
             doc.options["pdf_tagged_headings"] = True
             mark_tagged_headings(doc, body)
+        if document_roles:
+            from heocr.pdf.centred_titles import mark as mark_centred_titles
+
+            if mark_centred_titles(doc):
+                doc.options["document_roles"] = True
     failed = call_failures(doc)
     if form_fields:
         from heocr.pdf.form_fields import mark
