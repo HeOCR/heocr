@@ -136,3 +136,9 @@ For 0.4.17, preserve a paragraph’s outline level and numbering when it starts
 with a manual page break. Keep the explicit page inventory and avoid marking
 continuations as extra headings. Compare paired native and resaved DOCX inputs
 and check that the corresponding PDF text layers read as before.
+
+## D4o — Searchable PDF copies
+
+Save a PDF or picture with selectable, invisible text at recorded positions using
+the existing PDFium dependency. Preserve the source page images and usable text
+layers. Check Hebrew selection, search positions and pixel fidelity separately.
