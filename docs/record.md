@@ -103,10 +103,13 @@ Each block has an `id` (`b0`, `b1`, …), a `kind`, a `role`, a `source`, a `too
   beam. With heocr-reader-pointed v2.0 and no pointing prior, a pointed word
   may carry `check_points: true`. Ask the proofreader to compare its niqqud
   with the print. A competing mark scored close, or a slightly wider reading
-  changed the marks while keeping the word's letters. The extra pass runs
-  only on scored lines with pointed words to check. It never replaces the
-  text, alternative or scores. An absent flag gives no assurance of accuracy,
-  especially when all points were omitted.
+  changed the marks while keeping the word's letters. Only flagged words
+  can change. When the wider view and a shifted view agree on different
+  pointing for the same letters and punctuation, the word keeps the flag
+  and carries the first reading as its `alternative`. The displayed word's
+  scores come from the wider view. The line confidence still describes the
+  first pass. An absent flag gives no assurance of accuracy, especially when
+  all points were omitted.
   Repairs retain scores only for words they leave intact. Tesseract
   fallbacks, table cells, and lines with no scored words omit the array.
 
