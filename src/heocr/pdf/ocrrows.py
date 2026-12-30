@@ -1206,6 +1206,10 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
     if flat and not layout:
         taken = {id(line) for table in out for line in table.lines}
         taken.update(id(piece.line) for group in lists or () for piece in group)
-        out.extend(_headed_rows(_rows([p for p in pieces if id(p.line) not in taken]), height,
-                                rtl, GUTTER_HEIGHTS * height, boxes))
+        remaining = _rows([p for p in pieces if id(p.line) not in taken])
+        out.extend(_headed_rows(remaining, height, rtl, GUTTER_HEIGHTS * height, boxes))
+        if rtl and not (out or sides or lists or twins):
+            from heocr.pdf.numbered_rates import numbered_rates
+
+            out = numbered_rates(remaining, height, scale, boxes, rulings)
     return out

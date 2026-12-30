@@ -1,0 +1,1 @@
+- **Keep wrapped entries with their prices on scans.** Recognize numbered descriptions above aligned prices when a printed rule and matching column headings identify the schedule.
