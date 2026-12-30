@@ -78,6 +78,17 @@ class OcrLayerTablesTest(unittest.TestCase):
         self.assertEqual((entry.scope, entry.page, entry.bbox), ("block", 0, table.cells[2][1].bbox))
         self.assertTrue(entry.detail.startswith("row 3, cell 2:"))
 
+    def test_a_blank_answer_struck_out_with_a_pen_is_unread_ink(self) -> None:
+        from PIL import ImageDraw
+
+        image = form()
+        y = TOP + 3.5 * ROW
+        ImageDraw.Draw(image).line((px(XS[1] + 5), px(y + 1), px(XS[2] - 5), px(y - 1)), fill=60, width=4)
+        doc = heocr.extract(layered(image), ocr=False)
+        (table,) = [b for b in doc.blocks if b.kind == "table"]
+        self.assertEqual((table.cells[3][1].text, table.cells[3][1].flags), ("", ["layer_empty_with_ink"]))
+        self.assertEqual(len([u for u in doc.unread if u.reason == "table_cell_ink_unread"]), 1)
+
     def test_an_omitted_zero_is_unread_ink_with_its_cell_box(self) -> None:
         missed = [list(row) for row in ROWS]
         missed[4][1] = None

@@ -1,0 +1,1 @@
+- **A pen mark in a scanned table's cell is less often taken for sure text.** OCR makes a letter or a sign of a tick, a cross or a scribble. A cell read as one or two such characters that the line reader does not confirm keeps its text and now carries `table_cell_unconfirmed`, with an entry in `unread`. Figures, a dash and `..` are left as they were.
