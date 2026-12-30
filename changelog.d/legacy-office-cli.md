@@ -1,0 +1,1 @@
+- **Missing LibreOffice on the command line.** The message gives the `--soffice` option and suggests a matching file format you can save a copy in.

@@ -11,6 +11,7 @@ from pathlib import Path
 from heocr import __version__
 from heocr.api import DEFAULT_MODEL, PHOTO_PREPROCESS_MODES, _source_bytes, extract
 from heocr.contract import MAX_PAGES
+from heocr.convert import CONVERSIONS, SOFFICE_NOT_FOUND
 from heocr.handwriting import HandwritingConfig
 from heocr.handwriting_page import SEGMENTERS as HW_PAGE_SEGMENTERS, HandwritingPageConfig
 from heocr.models import missing_readers
@@ -749,7 +750,12 @@ def _main(argv: list[str] | None = None) -> int:
                           "could not be confirmed (table_figures_unconfirmed)", file=sys.stderr)
             for item in doc.unread:
                 where = f"page {item.page + 1}: " if item.page is not None else ""
-                detail = f" ({item.detail})" if item.detail else ""
+                message = item.detail
+                if item.reason == "converter_unavailable" and message == f"format {doc.format}; {SOFFICE_NOT_FOUND}":
+                    target = CONVERSIONS[doc.format][1]
+                    message = (f"format {doc.format}; LibreOffice not found. Install LibreOffice or use --soffice PATH "
+                               f"to point to its executable. You can also save a copy as .{target} and read that copy.")
+                detail = f" ({message})" if message else ""
                 print(f"heocr: unread: {where}{item.reason}{detail}", file=sys.stderr)
     return status
 
