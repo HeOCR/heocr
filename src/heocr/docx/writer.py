@@ -16,7 +16,8 @@ It holds what ``Document.text`` holds, in the same order, laid out the way a Wor
   would show them as one.
 - **Pages:** a page break between a PDF's pages (or a deck's slides), on the first paragraph of the
   next page (``w:pageBreakBefore``).
-- **Notes, comments, headers and footers** in their own sections after the body, each under its title,
+- **Page headers and footers** in first-page stories on their source sections. Unplaced material,
+  notes and comments follow the body, each under its title,
   starting on a new page. The titles are Hebrew when most of the body's letters are Hebrew
   (``HEBREW_TITLES``), else English, as in ``Document.text``.
 
@@ -33,6 +34,7 @@ from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape, quoteattr
 
 from heocr.contract import MAX_SPAN
+from heocr.docx.stories import Margins, Stories, margins
 from heocr.docx.widths import Layout, layout, numeric
 from heocr.paragraphs import view_blocks
 # The roles in the body flow, and the sections after it with their titles, as ``Document.text`` has them.
@@ -380,11 +382,42 @@ def _document_rtl(doc: "Document") -> bool:
     return bool(_RTL_LETTER.search(joined)) or not _LTR_LETTER.search(joined)
 
 
-def _section(rtl: bool, wide: bool) -> str:
+def _margin_paragraph(block: "Block", rtl: bool, field: int | None) -> str:
+    text = _labelled(block)
+    pieces = []
+    for line in text.split("\n"):
+        run = _runs(line, rtl, points=9)
+        if field is not None and not block.label and line == str(field):
+            run = f'<w:fldSimple w:instr=" PAGE ">{run}</w:fldSimple>'
+        pieces.append(run)
+    bidi = "<w:bidi/>" if rtl else '<w:bidi w:val="0"/>'
+    return (f'<w:p><w:pPr>{bidi}<w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>'
+            + "<w:r><w:br/></w:r>".join(pieces) + "</w:p>")
+
+
+def _references(stories: Stories, page: Margins, rtl: bool) -> str:
+    # Only the first physical page of this section owns these blocks. Explicit
+    # empty counterparts prevent inheriting a previous section's first story.
+    refs = []
+    for kind, tag in (("header", "hdr"), ("footer", "ftr")):
+        blocks = getattr(page, kind)
+        number = page.number if page.number_role == kind else None
+        body = "".join(_table(b, rtl, near)[0] if b.kind == "table" else _margin_paragraph(b, near, number)
+                       for b, near in zip(blocks, _around(blocks, [""] * len(blocks), rtl)))
+        stories.placed.update(map(id, blocks))
+        rid = stories.add(kind, f'<w:{tag} xmlns:w="{_W}">{body or "<w:p/>"}</w:{tag}>')
+        refs.append(f'<w:{kind}Reference w:type="first" r:id="{rid}"/>')
+    return "".join(refs)
+
+
+def _section(rtl: bool, wide: bool, stories: Stories, page: Margins | None) -> str:
     size = 'w:w="16838" w:h="11906" w:orient="landscape"' if wide else 'w:w="11906" w:h="16838"'
+    refs = _references(stories, page, rtl) if page else ""
     return (
-        f'<w:sectPr><w:pgSz {size}/>'
+        f'<w:sectPr>{refs}<w:pgSz {size}/>'
         '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>'
+        + (f'<w:pgNumType w:start="{page.number}"/>' if page and page.number is not None else "")
+        + ("<w:titlePg/>" if page else "")
         + ("<w:bidi/>" if rtl else "")
         + "</w:sectPr>"
     )
@@ -399,7 +432,7 @@ def _finish_section(parts: list[str], section: str) -> None:
                      + section + "</w:pPr></w:p>")
 
 
-def _body(doc: "Document") -> str:
+def _body(doc: "Document", stories: Stories) -> str:
     from heocr.table_export import joined_tables  # it imports this module
 
     rtl = _document_rtl(doc)
@@ -409,6 +442,8 @@ def _body(doc: "Document") -> str:
     page_break = False
     joined = joined_tables(doc)  # a table that goes on over the page is written once, where it starts
     body = [whole for block, _ in view_blocks(doc, doc.blocks) if block.role in _INLINE_ROLES and (whole := joined.get(id(block), block)) is not None]
+    page_margins = margins(doc, body)
+    current = None
     around = _around(body, [""] * len(body), rtl)
     for block, near in zip(body, around):
         where = block.page if block.page is not None else block.slide
@@ -420,9 +455,13 @@ def _body(doc: "Document") -> str:
         table, landscape = _table(block, rtl, near, landscape=True) if block.kind == "table" else ("", False)
         if not table and (block.kind == "table" or not _labelled(block)):
             continue
-        if parts and (wide or landscape):
-            _finish_section(parts, _section(rtl, wide))
+        incoming = page_margins.pop(block.page, None)
+        if parts and (wide or landscape or incoming or (current and page_break)):
+            _finish_section(parts, _section(rtl, wide, stories, current))
+            current = None
             page_break = False
+        if incoming:
+            current = incoming
         wide = landscape
         if table:
             if page_break and parts:
@@ -431,7 +470,9 @@ def _body(doc: "Document") -> str:
         else:
             parts.extend(_block(block, rtl, page_break and bool(parts), around=near))
         page_break = False
-    return _with_sections(doc, rtl, parts, wide)
+    # Register the final page before collecting any still unplaced blocks.
+    section = _section(rtl, wide, stories, current)
+    return _with_sections(doc, rtl, parts, stories, section, wide or bool(current))
 
 
 def _mostly_hebrew(doc: "Document") -> bool:
@@ -446,26 +487,30 @@ def _mostly_hebrew(doc: "Document") -> bool:
     return hebrew > 0 and hebrew * 2 > hebrew + len(_LTR_LETTER.findall(joined))
 
 
-def _with_sections(doc: "Document", rtl: bool, parts: list[str], wide: bool) -> str:
+def _with_sections(doc: "Document", rtl: bool, parts: list[str], stories: Stories,
+                   sect: str, separate: bool) -> str:
     first = True
     hebrew = _mostly_hebrew(doc)
+    remaining = [b for b in doc.blocks if b.role not in _INLINE_ROLES and id(b) not in stories.placed]
+    numbers_only = all(b.role in ("header", "footer") and b.text.strip().isdigit() and not b.label for b in remaining)
     for role, title in _SECTIONS:
         if hebrew:
             title = HEBREW_TITLES[role]
-        items = [b for b in doc.blocks if b.role == role]
+        items = [b for b in remaining if b.role == role]
         written: list[str] = []
         prefixes = [f"[{b.note_id}] " if b.note_id and b.kind != "table" else "" for b in items]
         for block, prefix, near in zip(items, prefixes, _around(items, prefixes, rtl)):
             written.extend(_block(block, rtl, False, prefix, near))
         if written:
             # The sections start on a page of their own, after the body, and follow one another on it.
-            if wide:
-                _finish_section(parts, _section(rtl, wide))
-            parts.append(_paragraph(title, rtl, style="heocrSection", page_break=first and bool(parts) and not wide))
-            wide = False
+            if separate and not numbers_only:
+                _finish_section(parts, sect)
+                sect = _section(rtl, False, stories, None)
+            new_page = first and bool(parts) and not separate and not numbers_only
+            parts.append(_paragraph(title, rtl, style="heocrSection", page_break=new_page))
+            separate = False
             parts.extend(written)
             first = False
-    sect = _section(rtl, wide)
     if not parts:
         parts.append(_paragraph("", rtl))
     # Word shows two tables with nothing between them as one: an empty paragraph keeps them apart.
@@ -550,13 +595,16 @@ _DOCUMENT_RELS = (
 
 def parts(doc: "Document") -> dict[str, str]:
     """The package's parts, by name, in the order they are written."""
+    stories = Stories()
+    main = _body(doc, stories)
     return {
-        "[Content_Types].xml": _CONTENT_TYPES,
+        "[Content_Types].xml": _CONTENT_TYPES.replace("</Types>", "".join(stories.overrides) + "</Types>"),
         "_rels/.rels": _ROOT_RELS,
-        "word/document.xml": _body(doc),
-        "word/_rels/document.xml.rels": _DOCUMENT_RELS,
+        "word/document.xml": main,
+        "word/_rels/document.xml.rels": _DOCUMENT_RELS.replace("</Relationships>", "".join(stories.relationships) + "</Relationships>"),
         "word/styles.xml": _styles(),
         "word/settings.xml": _settings(),
+        **stories.xml,
     }
 
 
