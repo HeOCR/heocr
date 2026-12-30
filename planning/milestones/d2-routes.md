@@ -82,13 +82,13 @@
 | **D2e29a** | Confirm printed full stops on detached clause numbers and at the ends of Hebrew paragraphs with the existing bounded crop review. | D2e27, D2e29 |
 | **D2e30** | Add an opt-in local pointing prior for the convention-aware printed line reader. Preserve base letters and accept competing niqqud only within the line crop's CTC evidence. Evaluate biblical, modern and liturgical development lines separately. | D2e20 |
 | **D2e31** | Read raster documents with sustained niqqud with the pointed model when no model is named and it is installed; keep the suggestion when it is not. Check that plain modern, old-print and handwriting development panels do not move and that pointed development pages improve. | D2e30 |
+| **D2e31a** | Offer heocr-reader-fullypointed v1.0 after the existing pointed-print checks. Keep the default reader for detection. | D2e31 |
 | **D2e32** | Expose a public opt-in Tesseract runner hook for embedding applications, preserving command layout, local output files and stock error handling. Verify with offline synthetic fixtures (#409). | D2e |
 | **D2e33** | Use CC0 Hebrew TRAIN frequencies for the bundled handwriting word prior (i18). Keep the v1 interface, character model, recognition weights and beam settings. | D2e |
 | **D2e34** | Prefer an installed, SHA-256-verified heocr-reader-pointed v1.1 on the pointed route. Preserve the v1.0 download, print fallback and confidence limit. | D2e31 |
 | **D2e35** | Pin the published heocr-reader-pointed v1.1 download. Keep v1.0 usable by exact name and from existing offline caches. | D2e34 |
 | **D2e35a** | Fetch the pinned pointed v1.1 reader on first use, with the same offline and deadline policy as table cells. | D2e35 |
 | **D2e35b** | Use installed Dicta scores on pointed v1.1 lines, with a confidence vote for ambiguous liturgical marks. | D2e35a |
-| **D2e35c** | Offer heocr-reader-fullypointed v1.0 after the existing pointed-print checks. Keep the default reader for detection. | D2e35b |
 | **D2e36** | Use a verified installed specialist for modern table cells while keeping the page reader for surrounding prose. | D2e35 |
 | **D2e36a** | Check a possible clipped final nun against its neighbouring vav at the bottom of a ruled cell. | D2e36 |
 | **D2e37** | Use positioned page words to recover contact field order and email separators on modern Hebrew scans. | D2e36 |
