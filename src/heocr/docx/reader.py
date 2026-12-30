@@ -756,7 +756,13 @@ class _Reader:
         for note in ElementTree.fromstring(xml).findall(W + tag):
             if note.get(W + "type") in ("separator", "continuationSeparator", "continuationNotice"):
                 continue
-            out.extend(self.blocks(note, role, note_id=note.get(W + "id")))
+            key = note.get(W + "id")
+            parts = self.blocks(note, role, note_id=key)
+            if not parts and key and role in ("footnote", "endnote"):
+                # An empty note can still print a number. Reserve its position
+                # for the plain view without inventing a paragraph in the record.
+                parts = [Block(kind="text", role=role, note_id=key, flags=["empty_note"])]
+            out.extend(parts)
         return out
 
     def _section(self, section) -> None:
@@ -828,6 +834,14 @@ def read_docx(body: bytes, doc: Document) -> None:
             Page(index, 0, 0, "T1" if index in occupied else "empty", "office_xml", flags=["explicit_page_breaks"])
             for index in range(doc.page_count)
         )
+    if any("empty_note" in b.flags for b in blocks):
+        called = {(r["kind"], r["id"]) for b in blocks for r in b.note_refs or []}
+        called.update((r["kind"], r["id"]) for b in blocks for row in b.cells or []
+                      for cell in row for r in cell.note_refs or [])
+        plain = tuple(b for b in blocks if "empty_note" not in b.flags or (b.role, b.note_id) in called)
+        blocks = [b for b in blocks if "empty_note" not in b.flags]
+        if len(plain) != len(blocks):
+            doc._plain_blocks = plain
     doc.blocks.extend(blocks)
     if not blocks:
         doc.flags.append("no_text")

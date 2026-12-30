@@ -199,7 +199,12 @@ such as `(A7)`.
 - A Word `note_refs` entry has a `kind`, the linked note's `id` and an
   `offset` in the block or cell text. The offset can equal the text length
   for a reference at the end. The note body has the same `note_id` and
-  its own note role.
+  its own note role. Plain text inserts the recorded key in brackets at
+  that offset, before flattening a table cell or adding a list label.
+  A footnote uses `[1]`, an endnote `[e1]`. The same key introduces the
+  note once, even across several paragraphs. These are the identifiers
+  used by Markdown. Word can display a different sequence or a custom mark.
+  The block and cell text in the record do not gain any digits.
 
 ### PowerPoint text boxes
 
