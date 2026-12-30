@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape, quoteattr
 
 from heocr.contract import MAX_SPAN
+from heocr.docx.widths import Layout, layout, numeric
 from heocr.paragraphs import view_blocks
 # The roles in the body flow, and the sections after it with their titles, as ``Document.text`` has them.
 from heocr.render import _INLINE_ROLES, _SECTIONS, with_redactions
@@ -43,7 +44,6 @@ if TYPE_CHECKING:  # pragma: no cover
 FONT = "Arial"
 SIZE = 24  # half-points: 12 pt
 HEADING_SIZES = (36, 32, 28, 26, 24, 24)  # Heading 1..6, half-points
-TEXT_WIDTH = 9026  # twips: A4 (11906) less two 2.54 cm margins (1440 each)
 LIST_INDENT = 360  # twips
 
 _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -205,12 +205,14 @@ def _run_content(text: str) -> str:
     return "".join(parts)
 
 
-def _runs(text: str, rtl_paragraph: bool, bold: bool = False) -> str:
+def _runs(text: str, rtl_paragraph: bool, bold: bool = False, points: int = 12) -> str:
     out = []
     for piece, rtl in _script_runs(_clean(text), rtl_paragraph):
         props = []
         if bold:
             props.append("<w:b/><w:bCs/>")
+        if points != 12:
+            props.append(f'<w:sz w:val="{points * 2}"/><w:szCs w:val="{points * 2}"/>')
         if rtl:
             props.append("<w:rtl/>")
         rpr = f"<w:rPr>{''.join(props)}</w:rPr>" if props else ""
@@ -218,7 +220,7 @@ def _runs(text: str, rtl_paragraph: bool, bold: bool = False) -> str:
     return "".join(out)
 
 
-def _paragraph(text: str, rtl: bool, *, style: str | None = None, page_break: bool = False, indent: int = 0, bold: bool = False) -> str:
+def _paragraph(text: str, rtl: bool, *, style: str | None = None, page_break: bool = False, indent: int = 0, bold: bool = False, points: int = 12) -> str:
     ppr = []
     if style:
         ppr.append(f"<w:pStyle w:val={quoteattr(style)}/>")
@@ -228,7 +230,7 @@ def _paragraph(text: str, rtl: bool, *, style: str | None = None, page_break: bo
     ppr.append("<w:bidi/>" if rtl else '<w:bidi w:val="0"/>')
     if indent:
         ppr.append(f'<w:ind w:start="{indent}"/>')
-    return f"<w:p><w:pPr>{''.join(ppr)}</w:pPr>{_runs(text, rtl, bold)}</w:p>"
+    return f"<w:p><w:pPr>{''.join(ppr)}</w:pPr>{_runs(text, rtl, bold, points)}</w:p>"
 
 
 # -- tables --------------------------------------------------------------------
@@ -285,8 +287,8 @@ def _grid(rows: list[list["Cell"]]) -> list[list[tuple[str, "Cell | None", int]]
     return out
 
 
-def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, restart: bool, ocr: bool = False) -> str:
-    tcpr = [f'<w:tcW w:w="{width * span}" w:type="dxa"/>']
+def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, restart: bool, ocr: bool, fit: Layout) -> str:
+    tcpr = [f'<w:tcW w:w="{width}" w:type="dxa"/>']
     if span > 1:
         tcpr.append(f'<w:gridSpan w:val="{span}"/>')
     if kind == "continue":
@@ -294,40 +296,45 @@ def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, 
     elif restart:
         tcpr.append('<w:vMerge w:val="restart"/>')
     text = cell.text if cell is not None and kind == "cell" else ""
+    if fit.fixed and numeric(text):
+        tcpr.append("<w:noWrap/>")
+        if fit.points == 7:
+            tcpr.append("<w:tcFitText/>")
     if ocr:
-        paragraphs = "".join(_paragraph(line, rtl if (d := _ocr_rtl(line)) is None else d) for line in text.split("\n"))
+        paragraphs = "".join(_paragraph(line, rtl if (d := _ocr_rtl(line)) is None else d, points=fit.points) for line in text.split("\n"))
     else:
-        paragraphs = "".join(_paragraph(line, _is_rtl(line, None, rtl)) for line in text.split("\n"))
+        paragraphs = "".join(_paragraph(line, _is_rtl(line, None, rtl), points=fit.points) for line in text.split("\n"))
     return f"<w:tc><w:tcPr>{''.join(tcpr)}</w:tcPr>{paragraphs}</w:tc>"
 
 
-def _table(block: "Block", default_rtl: bool, around: bool | None = None) -> str:
+def _table(block: "Block", default_rtl: bool, around: bool | None = None, *, landscape: bool = False) -> tuple[str, bool]:
     rows = _grid(with_redactions(block).cells or [])
     if not rows or not any(rows):
-        return ""
+        return "", False
     texts = " ".join(c.text for row in block.cells or [] for c in row)
     if block.source == "ocr":
         rtl = _ocr_rtl(texts, whole=True)
         rtl = default_rtl if rtl is None and around is None else around if rtl is None else rtl
     else:
         rtl = _is_rtl(texts, block.direction, default_rtl)
-    columns = max(sum(span for _, _, span in row) for row in rows)
-    columns = max(columns, 1)
-    width = max(TEXT_WIDTH // columns, 1)
-    tblpr = '<w:tblStyle w:val="TableGrid"/>' + ("<w:bidiVisual/>" if rtl else "") + '<w:tblW w:w="0" w:type="auto"/><w:tblLook w:val="04A0"/>'
-    grid = "".join(f'<w:gridCol w:w="{width}"/>' for _ in range(columns))
+    fit = layout(rows, allow_landscape=landscape)
+    columns = len(fit.widths)
+    tblpr = ('<w:tblStyle w:val="TableGrid"/>' + ("<w:bidiVisual/>" if rtl else "")
+             + fit.properties() + '<w:tblLook w:val="04A0"/>')
+    grid = "".join(f'<w:gridCol w:w="{width}"/>' for width in fit.widths)
     body = []
     for row in rows:
         cells = []
         used = 0
         for kind, cell, span in row:
             restart = kind == "cell" and cell is not None and min(max(cell.rowspan, 1), MAX_SPAN) > 1
-            cells.append(_cell_xml(kind, cell, span, width, rtl, restart, block.source == "ocr"))
+            width = sum(fit.widths[used:used + span])
+            cells.append(_cell_xml(kind, cell, span, width, rtl, restart, block.source == "ocr", fit))
             used += span
         if used < columns:  # a short row: empty cells fill it, so every row has the grid's columns
-            cells.append(_cell_xml("cell", None, columns - used, width, rtl, False))
+            cells.append(_cell_xml("cell", None, columns - used, sum(fit.widths[used:]), rtl, False, False, fit))
         body.append(f"<w:tr>{''.join(cells)}</w:tr>")
-    return f"<w:tbl><w:tblPr>{tblpr}</w:tblPr><w:tblGrid>{grid}</w:tblGrid>{''.join(body)}</w:tbl>"
+    return f"<w:tbl><w:tblPr>{tblpr}</w:tblPr><w:tblGrid>{grid}</w:tblGrid>{''.join(body)}</w:tbl>", fit.landscape
 
 
 # -- blocks --------------------------------------------------------------------
@@ -345,7 +352,7 @@ def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = ""
     if block.kind == "figure":
         return []
     if block.kind == "table":
-        table = _table(block, default_rtl, around)
+        table, _ = _table(block, default_rtl, around)
         if not table:
             return []
         # A table cannot carry the break: an empty paragraph does (heocr's reader drops empty paragraphs).
@@ -373,11 +380,31 @@ def _document_rtl(doc: "Document") -> bool:
     return bool(_RTL_LETTER.search(joined)) or not _LTR_LETTER.search(joined)
 
 
+def _section(rtl: bool, wide: bool) -> str:
+    size = 'w:w="16838" w:h="11906" w:orient="landscape"' if wide else 'w:w="11906" w:h="16838"'
+    return (
+        f'<w:sectPr><w:pgSz {size}/>'
+        '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>'
+        + ("<w:bidi/>" if rtl else "")
+        + "</w:sectPr>"
+    )
+
+
+def _finish_section(parts: list[str], section: str) -> None:
+    # sectPr describes the section ending here. A table cannot carry it.
+    if parts[-1].startswith("<w:p>"):
+        parts[-1] = parts[-1].replace("</w:pPr>", section + "</w:pPr>", 1)
+    else:
+        parts.append('<w:p><w:pPr><w:spacing w:line="20" w:lineRule="exact" w:after="0"/>'
+                     + section + "</w:pPr></w:p>")
+
+
 def _body(doc: "Document") -> str:
     from heocr.table_export import joined_tables  # it imports this module
 
     rtl = _document_rtl(doc)
     parts: list[str] = []
+    wide = False
     previous: int | None = None
     page_break = False
     joined = joined_tables(doc)  # a table that goes on over the page is written once, where it starts
@@ -388,12 +415,23 @@ def _body(doc: "Document") -> str:
         if previous is not None and where is not None and where != previous:
             page_break = True
         previous = where if where is not None else previous
-        # The break waits for a block that writes something: a figure or an empty block does not take it.
-        xml = _block(block, rtl, page_break and bool(parts), around=near)
-        if xml:
-            parts.extend(xml)
+        if block.kind == "figure":
+            continue
+        table, landscape = _table(block, rtl, near, landscape=True) if block.kind == "table" else ("", False)
+        if not table and (block.kind == "table" or not _labelled(block)):
+            continue
+        if parts and (wide or landscape):
+            _finish_section(parts, _section(rtl, wide))
             page_break = False
-    return _with_sections(doc, rtl, parts)
+        wide = landscape
+        if table:
+            if page_break and parts:
+                parts.append(_paragraph("", rtl, page_break=True))
+            parts.append(table)
+        else:
+            parts.extend(_block(block, rtl, page_break and bool(parts), around=near))
+        page_break = False
+    return _with_sections(doc, rtl, parts, wide)
 
 
 def _mostly_hebrew(doc: "Document") -> bool:
@@ -408,7 +446,7 @@ def _mostly_hebrew(doc: "Document") -> bool:
     return hebrew > 0 and hebrew * 2 > hebrew + len(_LTR_LETTER.findall(joined))
 
 
-def _with_sections(doc: "Document", rtl: bool, parts: list[str]) -> str:
+def _with_sections(doc: "Document", rtl: bool, parts: list[str], wide: bool) -> str:
     first = True
     hebrew = _mostly_hebrew(doc)
     for role, title in _SECTIONS:
@@ -421,15 +459,13 @@ def _with_sections(doc: "Document", rtl: bool, parts: list[str]) -> str:
             written.extend(_block(block, rtl, False, prefix, near))
         if written:
             # The sections start on a page of their own, after the body, and follow one another on it.
-            parts.append(_paragraph(title, rtl, style="heocrSection", page_break=first and bool(parts)))
+            if wide:
+                _finish_section(parts, _section(rtl, wide))
+            parts.append(_paragraph(title, rtl, style="heocrSection", page_break=first and bool(parts) and not wide))
+            wide = False
             parts.extend(written)
             first = False
-    sect = (
-        '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
-        '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>'
-        + ("<w:bidi/>" if rtl else "")
-        + "</w:sectPr>"
-    )
+    sect = _section(rtl, wide)
     if not parts:
         parts.append(_paragraph("", rtl))
     # Word shows two tables with nothing between them as one: an empty paragraph keeps them apart.
