@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 from collections import Counter
+from hashlib import sha256
 import posixpath
 import re
 import zipfile
@@ -204,6 +205,9 @@ class _Reader:
         self.rels = pkg.rels(main)
         # Relationship ids of the part being read: images resolve through them.
         self.part_rels = {rid: target for rid, _, target in self.rels}
+        self.running: dict[tuple[str, str], str] = {}
+        self.used_parts: set[str] = set()
+        self.even_headers: bool | None = None
         self.styles = Styles.parse(self._part("styles"))
         self.numbering = Numbering.parse(self._part("numbering"))
         # The body page explicit breaks have reached (0-based). Natural flow is not
@@ -246,7 +250,13 @@ class _Reader:
         out: list[Block] = []
         for child in self._children(container):
             tag = child.tag
-            if tag == W + "p":
+            if paged and tag == W + "sectPr":
+                self._section(child)
+            elif tag == W + "p":
+                if paged:
+                    section = child.find(W + "pPr/" + W + "sectPr")
+                    if section is not None:
+                        self._section(section)
                 out.extend(self.paragraph(child, role, note_id, shaded, paged))
             elif tag == W + "tbl":
                 out.append(self.table(child, role, note_id, paged))
@@ -703,18 +713,47 @@ class _Reader:
             out.extend(self.blocks(note, role, note_id=note.get(W + "id")))
         return out
 
+    def _section(self, section) -> None:
+        # An omitted reference inherits its own slot, even when that slot was
+        # switched off in the preceding section. Only then apply visibility.
+        for kind in ("header", "footer"):
+            for ref in section.findall(W + kind + "Reference"):
+                variant = ref.get(W + "type", "default")
+                if variant not in ("first", "even", "default"):
+                    continue
+                rid = ref.get(R + "id") or ref.get("{" + STRICT_REL.rstrip("/") + "}id")
+                target = self.part_rels.get(rid)
+                if target:
+                    self.running[kind, variant] = target
+        for (_, variant), target in self.running.items():
+            if variant == "first" and not toggle(section, "titlePg"):
+                continue
+            if variant == "even":
+                if self.even_headers is None:
+                    settings = self._part("settings")
+                    self.even_headers = bool(settings and toggle(ElementTree.fromstring(settings), "evenAndOddHeaders"))
+                if not self.even_headers:
+                    continue
+            self.used_parts.add(target)
+
     def headers_footers(self) -> list[Block]:
         out: list[Block] = []
         seen: set[str] = set()
+        copies = set()
         for kind in ("header", "footer"):
             for _, typ, target in self.rels:
-                if typ != REL_TYPE + kind or target in seen:
+                if typ != REL_TYPE + kind or target in seen or target not in self.used_parts:
                     continue
                 seen.add(target)
                 xml = self.pkg.read(target)
                 self._use_part(target)
                 if xml:
-                    out.extend(self.blocks(ElementTree.fromstring(xml), kind))
+                    # Some producers copy an inherited part to a new name.
+                    # Identical XML can still point to different pictures.
+                    key = kind, sha256(xml).digest(), tuple(sorted(self.part_rels.items()))
+                    if key not in copies:
+                        copies.add(key)
+                        out.extend(self.blocks(ElementTree.fromstring(xml), kind))
         return out
 
 

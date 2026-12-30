@@ -44,6 +44,8 @@ Word paragraphs and tables follow the document flow. PowerPoint follows the
 slide list, then positions text shapes within each slide. Excel follows the
 workbook's sheet order and the sheet's start column. Word footnotes, slide
 speaker notes and spreadsheet comments have separate roles in the record.
+Word headers and footers appear once at the end. First-page and even-page
+variants are included only when enabled in a section that uses them.
 The record retains explicit bidi directions and logical signed numbers.
 See [Office text direction](record.md#office-text-direction) for the fields.
 
