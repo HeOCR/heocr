@@ -73,6 +73,7 @@ class ObjectStats:
     painted_whitespace: bool = False
     image_boxes: list[list[float]] = field(default_factory=list)  # top-left origin, points
     image_digests: list[str] = field(default_factory=list)  # each image box's stream digest (repeated images)
+    text_over_image: bool = False  # at least one text object painted after an image
 
 
 def _image_digest(obj) -> str:
@@ -185,6 +186,8 @@ def object_stats(page, max_objects: int = 20000) -> ObjectStats:
                 stats.outlines += _outlines(raw, obj.raw, VECTOR_TEXT_PATHS - stats.outlines)
             elif kind == raw.FPDF_PAGEOBJ_TEXT:
                 stats.text_objects += 1
+                if stats.images:
+                    stats.text_over_image = True
                 size = raw.FPDFTextObj_GetText(obj.raw, textpage, None, 0)
                 if size <= 2:
                     continue
