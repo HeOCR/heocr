@@ -38,6 +38,23 @@ def declaration(raw, obj) -> str | None:
     return text
 
 
+def _edge_space(text: str, declared: str, visual: str) -> str:
+    """A final space can fall outside the line, leaving the comma against the next word."""
+    label = declared.removesuffix(" ")
+    if label == declared or visual != label[::-1] or len(re.findall("[0-9]+", text)) != 1:
+        return text
+    # Require the entire Hebrew label, punctuation included, and a single
+    # backwards integer. A bare number or a partial declaration is ambiguous.
+    match = re.fullmatch(r"([א-ת]{2,}(?: [א-ת]{2,})+ )([0-9]{3,6})([,;:])", label)
+    if not match:
+        return text
+    prefix, number, sep = match.groups()
+    shown = prefix + number[::-1] + sep
+    if shown not in text or label in text:
+        return text
+    return text.replace(shown, label, 1)
+
+
 def restore(line: BuiltLine) -> str:
     """Use a logical replacement only where its relation to the line is unambiguous."""
     text = line.text
@@ -54,7 +71,14 @@ def restore(line: BuiltLine) -> str:
             other.append(atom)
     for atoms in runs.values():
         declared = atoms[0].actual_text
-        if not declared or len(atoms) != len(declared) or declared in text:
+        if not declared or declared in text:
+            continue
+        if len(atoms) == len(declared) - 1 and declared.endswith(" ") and not any(a.invisible for a in atoms):
+            visual = "".join(a.text for a in sorted(atoms, key=lambda a: a.cx))
+            repaired = _edge_space(text, declared, visual)
+            if repaired != text:
+                return repaired
+        if len(atoms) != len(declared):
             continue
         visual = "".join(a.text for a in sorted(atoms, key=lambda a: a.cx))
         if atoms[0].invisible and visual == declared and len(runs) == 1 and other:
