@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import unicodedata
-from io import BytesIO
+from io import BytesIO, StringIO
 from itertools import count
 from pathlib import Path
 from threading import Lock
@@ -12,10 +12,12 @@ from threading import Lock
 import click
 import heocr
 from heocr.models import resolve
+from lxml import etree
 from ocrd import Processor
 from ocrd.decorators import ocrd_cli_options, ocrd_cli_wrap_processor
 from ocrd.processor import OcrdPageResult
 from ocrd_models.ocrd_page import (
+    OcrdPage,
     OrderedGroupType,
     ReadingOrderType,
     RegionRefIndexedType,
@@ -163,6 +165,23 @@ def _join(region):
         region.set_TextEquiv([TextEquivType(Unicode=text)])
 
 
+class _InterchangePage(OcrdPage):
+    """Use the default PAGE namespace for readers that look up literal tag names."""
+
+    def export(self, outfile, *args, **kwargs):
+        # OCR-D adds its ID and metadata after recognition. Keep its serializer
+        # and change only namespace bindings, never prefixes inside user text.
+        buffer = StringIO()
+        self._pcgts.export(buffer, *args, **kwargs)
+        root = etree.fromstring(buffer.getvalue().encode(), etree.XMLParser(resolve_entities=False, no_network=True))
+        page_ns = etree.QName(root).namespace
+        nsmap = {None: page_ns, **{k: v for k, v in root.nsmap.items() if v != page_ns}}
+        result = etree.Element(root.tag, attrib=root.attrib, nsmap=nsmap)
+        result.text = root.text
+        result.extend(root)
+        outfile.write(etree.tostring(result, encoding="unicode"))
+
+
 class HeOcrRecognize(Processor):
     @property
     def executable(self):
@@ -271,7 +290,7 @@ class HeOcrRecognize(Processor):
                     for child in region.get_AllRegions(classes=["Text"])
                 ):
                     self._region(region, image, transform, new_id)
-        return OcrdPageResult(pcgts)
+        return OcrdPageResult(_InterchangePage(pcgts, pcgts.etree, pcgts.mapping, pcgts.revmap))
 
 
 @click.command()
