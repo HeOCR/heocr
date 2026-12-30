@@ -189,6 +189,10 @@ def to_markdown(doc: "Document") -> str:
         previous_note = None
         for b in items:
             md = _md_block(b)
+            if role == "comment" and b.tool == "heocr.xlsx" and b.note_id:
+                # A sheet name can itself contain Markdown, including backticks.
+                fence = "`" * (1 + max((len(run) for run in re.findall(r"`+", b.note_id)), default=0))
+                md = f"{fence}[{b.note_id}]{fence} {md}"
             if role in ("footnote", "endnote") and b.note_id:
                 if b.note_id == previous_note:
                     # A note's next paragraph goes on, indented, under the note's one definition: Markdown shows only one

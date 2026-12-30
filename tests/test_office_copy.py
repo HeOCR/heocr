@@ -84,3 +84,19 @@ class ExcelVisibilityTest(unittest.TestCase):
             text = dest.read_text(encoding="utf-8")
             self.assertNotIn("private-", text)
             self.assertIn("Hidden sheets omitted", text)
+
+
+class ExcelCommentTest(unittest.TestCase):
+    def test_comments_keep_their_sheet_and_cell_in_both_views(self):
+        book = Workbook(sheets=[
+            Sheet("א", rows=[row(1, [c("A1", 1)])], comments={"A1": "בדיקה"}),
+            Sheet("two`s", rows=[row(1, [c("A1", 2)])], comments={"A1": "again", "C9": "empty"}),
+        ])
+        doc = heocr.extract(book.build())
+        self.assertIn("[א!A1] בדיקה", doc.text)
+        body, comments = doc.markdown.split("**Comments**")
+        self.assertNotIn("!A1", body)
+        self.assertIn("`[א!A1]` בדיקה", comments)
+        self.assertIn("``[two`s!A1]`` again", comments)
+        self.assertIn("``[two`s!C9]`` empty", comments)
+        self.assertEqual(1, comments.count("בדיקה"))
