@@ -116,6 +116,12 @@ Offline or under a time limit,
 HeOCR uses local files only: v2.0 if it is there, otherwise the bundled print reader. The older v1.0 and v1.1 files are no longer used. Use `--no-ocr-pointed` or `ocr_pointed=False`
 to keep the default model and skip both.
 
+Use `heocr --download-model fullypointed` once, then `heocr book.pdf --ocr-pointed fullypointed`
+or `heocr.extract("book.pdf", ocr_pointed="fullypointed")`. For scans of pages that are pointed throughout. On partly pointed pages it can leave marks out. For those, and for phone photos, keep the default reader.
+This selects [heocr-reader-fullypointed v1.0](https://huggingface.co/HeOCR/heocr-reader-fullypointed)
+only where HeOCR already reads pointed print. Detection stays the same. If the file is unavailable,
+HeOCR flags it and follows the usual pointed route.
+
 The sample misses most phone photos and pages that point only some words. So when it
 finds no sustained marks and the pointed line reader is installed
 (`heocr --download-model pointed`), heocr also reads five lines of every page with
@@ -249,7 +255,7 @@ Every entry has a scope (`document`, `page` or `block`), a reason, and where pos
 | `ocr_route_unavailable`, `ocr_failed`, `ocr_found_no_text`, `ocr_short_for_ink` | Tesseract missing or failing, or a page whose ink, or on a photo whose text, OCR did not read |
 | `image_region_*`, `image_*` | Image regions and embedded images: not read, too small, or low confidence. A region whose text is already in the layer, or that is blank, is no loss: it is counted in the page's coverage (`image_regions_text_in_layer`, `image_regions_blank`), not here |
 | `table_row_ink_unread` | A table row with ink in its cells that OCR read none of |
-| `table_cell_unconfirmed` | A scanned table cell whose two readings (`heb` and the number model) differ, neither confident, or whose figure the readings disagree on (`table_cell_figures_differ`); the readings are kept in the cell |
+| `table_cell_unconfirmed` | A scanned table cell whose two readings (`heb` and the number model) differ, neither confident, or whose figure the readings disagree on (`table_cell_figures_differ`); the readings are kept in the cell. Also a cell read as a letter or sign or two that the line reader does not confirm: it can be a pen mark |
 | `table_cell_sign_unconfirmed` | A scanned table cell of one figure whose readings disagree on its plus or minus, and whose mark on the page doesn't tell; the readings are named |
 | `rotated_text_not_read` | Characters drawn at an angle other than vertical. Vertical text (90 or 270 degrees: a margin note, a stamp's caption) is read as its own lines after the page's body, flagged `rotated_text` |
 | `text_outside_page` | Characters drawn outside the page's visible box |

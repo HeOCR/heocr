@@ -555,6 +555,11 @@ On scans, heocr can recover closed table grids drawn with faint rulings. If a
 scanned PDF already has a usable OCR text layer, heocr can recover the grid from
 the image and put the existing text into its cells.
 
+A rounded frame with full-height column lines can hold a single question
+and answer. On a searchable scan, a short faint grid can stand alone when
+each row has a question in the same outer column and an answer in another
+column. Neither case needs a second table on the page.
+
 Use `--join-tables` (Python `join_tables=True`) to export adjacent fragments
 of a supported table as one CSV or XLSX sheet, and to write them as one table in the Markdown
 and Word views, where the table starts. A row that the page's end cut in two is one row

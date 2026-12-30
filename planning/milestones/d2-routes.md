@@ -82,6 +82,7 @@
 | **D2e29a** | Confirm printed full stops on detached clause numbers and at the ends of Hebrew paragraphs with the existing bounded crop review. | D2e27, D2e29 |
 | **D2e30** | Add an opt-in local pointing prior for the convention-aware printed line reader. Preserve base letters and accept competing niqqud only within the line crop's CTC evidence. Evaluate biblical, modern and liturgical development lines separately. | D2e20 |
 | **D2e31** | Read raster documents with sustained niqqud with the pointed model when no model is named and it is installed; keep the suggestion when it is not. Check that plain modern, old-print and handwriting development panels do not move and that pointed development pages improve. | D2e30 |
+| **D2e31a** | Offer heocr-reader-fullypointed v1.0 after the existing pointed-print checks. Keep the default reader for detection. | D2e31 |
 | **D2e32** | Expose a public opt-in Tesseract runner hook for embedding applications, preserving command layout, local output files and stock error handling. Verify with offline synthetic fixtures (#409). | D2e |
 | **D2e33** | Use CC0 Hebrew TRAIN frequencies for the bundled handwriting word prior (i18). Keep the v1 interface, character model, recognition weights and beam settings. | D2e |
 | **D2e34** | Prefer an installed, SHA-256-verified heocr-reader-pointed v1.1 on the pointed route. Preserve the v1.0 download, print fallback and confidence limit. | D2e31 |
