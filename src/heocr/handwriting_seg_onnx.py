@@ -40,6 +40,8 @@ class OnnxBllaSegmenter:
         ort = runtime()
         options = ort.SessionOptions()
         options.log_severity_level = 3  # errors only: its warnings are about the model file, not the document
+        # Release the network workspace before vectorizing the heat maps and reading the lines.
+        options.enable_cpu_mem_arena = False
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
         self._ort = ort
@@ -61,14 +63,7 @@ class OnnxBllaSegmenter:
         grey = np.asarray(scaled.convert("L"))
         x = np.asarray(scaled, dtype=np.float32).transpose(2, 0, 1)[None] / 255.0
         x = x.max() - x  # Kraken inverts: ink is high
-        # Hand the network's working memory (about a gigabyte at this size) back before the post-processing starts.
-        ort = getattr(self, "_ort", None)
-        extra = ()
-        if ort is not None:
-            run_options = ort.RunOptions()
-            run_options.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu:0")
-            extra = (run_options,)
-        out = self.session.run(None, {"image": np.ascontiguousarray(x)}, *extra)[0][0]
+        out = self.session.run(None, {"image": np.ascontiguousarray(x)})[0][0]
         del x
         # torch.nn.functional.interpolate(size=..., mode="nearest"): source index = floor(target index * in / out)
         rows = (np.arange(grey.shape[0]) * out.shape[1] // grey.shape[0]).astype(np.intp)

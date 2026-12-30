@@ -1,0 +1,1 @@
+- **Handwritten pages.** HeOCR uses less memory between finding the lines and reading them.

@@ -78,6 +78,18 @@ class OnnxSegmenterPinTest(unittest.TestCase):
 
 @unittest.skipUnless(LITE, "needs numpy and onnxruntime")
 class LinesAcrossTest(unittest.TestCase):
+    def test_segmenter_does_not_reserve_a_cpu_arena(self):
+        from heocr.handwriting_seg_onnx import OnnxBllaSegmenter
+
+        model = Path(__file__)
+        with patch("heocr._onnx.runtime") as runtime:
+            ort = runtime.return_value
+            ort.__version__ = "stub"
+            ort.SessionOptions.return_value.enable_cpu_mem_arena = True
+            OnnxBllaSegmenter(model, hashlib.sha256(model.read_bytes()).hexdigest())
+        options = ort.InferenceSession.call_args.args[1]
+        self.assertIs(options.enable_cpu_mem_arena, False)
+
     def segmenter(self, ends, shapes):
         import numpy as np
         from heocr._onnx import runtime
