@@ -73,6 +73,7 @@
 | **D2e26** | Preserve numeric list boundaries and order on Hebrew scans where positioned digits and the printed comma spacing agree. The repair is opt-in. | D2e20, D2e25 |
 | **D2e27** | Resolve disputed clause markers, dates and separators on modern scan prose using a bounded reread of positioned OCR words. Require matching anchors and confirmation from page and crop OCR, or two crop readers for a partial clause marker. | D2e20, D2e25 |
 | **D2e28** | Separate stacked line boxes and reconnect same-row fragments on modern Hebrew scans. Restore word breaks where both readers agree on the letters and the ink agrees with the positioned word boxes. | D2e20, D2e23 |
+| **D2e28f** | Keep the page reader's spaces in a Hebrew print line when the modern reader joins words and the ink confirms each boundary. | D2e28 |
 | **D2e28a** | Reattach a detached colon on a Hebrew label only when the page reading and the position of both printed dots support the join. | D2e28 |
 | **D2e28b** | Preserve space before a separately boxed colon between a Hebrew label and a numeric value when both printed gaps are wide. | D2e28 |
 | **D2e28e** | Group a spaced Hebrew prefix and hyphen with a duration count when a second count of the same unit and the printed stroke support it. | D2e28 |

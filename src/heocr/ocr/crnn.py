@@ -15,11 +15,12 @@ from typing import NamedTuple
 
 from PIL import Image
 
-from heocr.models import pin_sha256
+from heocr.models import LINE_READER, pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order, logical_with_plain_quotes
 from heocr.ocr.convention import CONVENTIONS, CantillationRouter, infer_convention
 from heocr.ocr.settle import SURE, digits_gone, latin_line, maqaf_as_seen, mostly_latin, pointed_words, quotes_as_seen, round_letters, scan_punctuation, settle, signed, values
 from heocr.ocr.strokes import high_hyphens
+from heocr.ocr.word_spaces import keep_spaces
 from heocr.progress import counted
 
 SCHEMA = "heocr.crnn.line.v1"
@@ -1496,7 +1497,8 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
                     line._scan_verified = True
                 if line.text.startswith(("-", "–", "—")) or "…" in line.text or "..." in line.text:
                     pauses.append((block, line, line.text, box))
-                line.text = reading.text
+                if getattr(reader, "sha256", None) != LINE_READER.sha256 or not keep_spaces(line.text, reading.text, image, box):
+                    line.text = reading.text
                 if reading.words is not None:  # the scores belong to the model's own text; words a repair changed lose theirs
                     line.words, line._word_source = reading.words, reading.scored
                     line._align_words()
@@ -1632,6 +1634,9 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
                 or _unwritable_for(reader, before) or comparison_lost(before, reading.text)):
             if line is not None:
                 out.append((line, i))
+            continue
+        if line is not None and getattr(reader, "sha256", None) == LINE_READER.sha256 and keep_spaces(before, reading.text, own[i]):
+            out.append((line, i))  # keep the original word boxes too
             continue
         texts = reading.text.split()
         sure = (sum(line.confidences) / len(line.confidences) if line is not None and line.confidences

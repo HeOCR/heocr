@@ -1,0 +1,1 @@
+- **Spaces in Hebrew print.** On some photos and scans, HeOCR joined several words into one. It now keeps the spaces when both readings agree on the letters and the gaps are clear on the page.
