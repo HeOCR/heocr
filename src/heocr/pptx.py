@@ -568,7 +568,7 @@ class _SlideReader:
                     role=role,
                     source="office_xml",
                     tool=TOOL,
-                    level=1 if heading else None,
+                    level=1 if heading else (para.level if label and para.level else None),
                     label=None if heading else label,
                     direction=self.direction(text, para.rtl),
                     bidi_runs=para.body.bidi_runs or None,
@@ -579,6 +579,13 @@ class _SlideReader:
             )
             if role == "body":
                 self.fonts[id(out[-1])] = para.sizes
+        # A short, unbulleted introduction can sit between a numbered
+        # parent and its bullets. Only link neighbours in the same shape.
+        for parent, intro, child in zip(out, out[1:], out[2:]):
+            if (parent.kind == child.kind == "list_item" and intro.kind == "text"
+                    and (child.level or 0) > (parent.level or 0)
+                    and intro.text.rstrip().endswith(":") and len(intro.text.split()) <= 5):
+                intro._pptx_list_intro = True
         return out
 
     def title(self) -> Block | None:

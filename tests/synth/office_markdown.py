@@ -55,3 +55,17 @@ def deck(*slides):
     main = "ppt/presentation.xml"
     parts[main] = f'<p:presentation {ns}><p:sldIdLst>{ids}</p:sldIdLst><p:sldSz cx="9144000" cy="6858000"/></p:presentation>'
     return package("presentationml.presentation", main, **parts)
+
+
+def numbering_parts():
+    return {
+        "word/_rels/document.xml.rels": (
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            f'<Relationship Id="n" Type="{R[1:-1]}/numbering" Target="numbering.xml"/></Relationships>'
+        ),
+        "word/numbering.xml": (
+            f'<w:numbering xmlns:w="{W[1:-1]}"><w:abstractNum w:abstractNumId="1">'
+            '<w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl></w:abstractNum>'
+            '<w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>'
+        ),
+    }
