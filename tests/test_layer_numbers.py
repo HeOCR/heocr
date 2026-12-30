@@ -30,8 +30,25 @@ class LayerNumbers(unittest.TestCase):
                 self.assertEqual(before.to_json(), heocr.extract(data, ocr=False).to_json())
 
     def test_split_amount(self):
-        doc = heocr.extract(sheet(split=True), ocr=False)
-        table, = [b for b in doc.blocks if b.kind == "table"]
+        from PIL import Image, ImageDraw
+
+        from heocr.pdf.layer_numbers import recover
+        from heocr.pdf.lines import Atom
+
+        # Fix the internal space at four points. A substitute PDF font can
+        # otherwise make it wide enough to look like two separate amounts.
+        scan = Image.new("L", (900, 1200), 255)
+        for y in (195, 825):
+            ImageDraw.Draw(scan).line((90, y, 810, y), fill=0, width=3)
+        atoms = []
+        for r in range(8):
+            for c in range(6):
+                text = "2 13" if (r, c) == (3, 2) else str(1000 + 10 * r + c)
+                for k, ch in enumerate(text):
+                    x, y = 38 + 39 * c + 4 * k, 85 + 24 * r
+                    atoms.append(Atom(ch, x, y, x + 4, y + 10, 10, len(atoms)))
+        segment, = recover(lambda: (scan, 3), atoms, 0, rtl=True, repairs_on=True)
+        table = segment.block
         row = sorted(table.cells[3], key=lambda c: c.bbox[0])
         self.assertEqual(row[2].text.replace(" ", ""), "213")
 

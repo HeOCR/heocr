@@ -6,7 +6,7 @@ import zlib
 from PIL import Image, ImageDraw
 
 
-def sheet(*, angle=0, rules=True, foreground=False, vertical=None, offset=0, invisible=False, boxed=False, split=False):
+def sheet(*, angle=0, rules=True, foreground=False, vertical=None, offset=0, invisible=False, boxed=False):
     gray = Image.new("L", (900, 1200), 255)
     draw = ImageDraw.Draw(gray)
     if boxed:
@@ -32,8 +32,7 @@ def sheet(*, angle=0, rules=True, foreground=False, vertical=None, offset=0, inv
             line(38, 85 + 24 * r, f"Send {r + 11} items using form 712")
         else:
             for c in range(6):
-                text = "2 13" if split and r == 3 and c == 2 else str(1000 + 10 * r + c)
-                line(38 + 39 * c + offset, 85 + 24 * r, text)
+                line(38 + 39 * c + offset, 85 + 24 * r, str(1000 + 10 * r + c))
     line(40, 310, "End")
     pixels = zlib.compress(gray.rotate(angle, resample=Image.Resampling.BICUBIC, fillcolor=255).tobytes())
     scan = b"q 300 0 0 400 0 0 cm /I Do Q\n"
