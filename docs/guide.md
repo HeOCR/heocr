@@ -98,6 +98,10 @@ sudo apt install libreoffice-writer libreoffice-calc libreoffice-impress
 
 Each conversion runs with a throwaway profile and stops after 180 seconds (`convert_timeout` / `--convert-timeout`).
 
+### Saved web pages
+
+For lists in a saved web page, a nested item carries its extra depth in `level`. The outer items omit it. Text and Markdown show indentation and Word indents from the paragraph’s starting edge. An otherwise empty link or button can use the first nonempty `alt` label of an external image. The document flag `html_image_label` records this. The image stays unread and no network request is made.
+
 ## Which flags for which document
 
 Start with `heocr INPUT`. HeOCR reads usable text layers and uses local OCR

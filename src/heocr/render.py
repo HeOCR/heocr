@@ -44,12 +44,18 @@ def _table_text(block: "Block") -> str:
     return "\n".join(rows)
 
 
+def _html_indent(block: "Block", space: str) -> str:
+    if block.tool == "heocr.html" and block.kind == "list_item" and block.level:
+        return space * block.level
+    return ""
+
+
 def _block_text(block: "Block") -> str:
     if block.kind == "table":
         return _table_text(block)
     if block.kind == "figure":
         return ""
-    return _labelled(block)
+    return _html_indent(block, "  ") + _labelled(block)
 
 
 def _note_line(block: "Block", body: str) -> str:
@@ -137,7 +143,9 @@ def _md_block(block: "Block") -> str:
         label = _MD_LIST_MARKER.sub(r"\1\\\2", label)
     if label:
         joiner = "" if "label_suffix_nothing" in block.flags else " "
-        text = f"{label}{joiner}{text}"
+        # Em spaces preserve the visible nesting without starting a code
+        # block or letting Markdown renumber an explicitly numbered item.
+        text = _html_indent(block, "\u2003") + f"{label}{joiner}{text}"
     if block.kind == "heading":
         return "#" * min(max(block.level or 1, 1), 6) + " " + text.replace("\n", " ")
     # Hard line breaks inside one block.
