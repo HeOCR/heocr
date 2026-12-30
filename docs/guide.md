@@ -47,6 +47,10 @@ speaker notes and spreadsheet comments have separate roles in the record.
 The record retains explicit bidi directions and logical signed numbers.
 See [Office text direction](record.md#office-text-direction) for the fields.
 
+### EPUB books
+
+Open an unencrypted EPUB with the same command or Python API as a saved web page. HeOCR follows the book's reading order. Markdown keeps headings, links and linked notes. Pictures inside the book use the HTML image reader. External resources are never fetched and scripts never run. Check the unread entries for missing chapters, pictures and unresolved targets. Fixed-layout pages are read as HTML where available. Their visual placement is not reproduced.
+
 ### Tesseract
 
 heocr needs Tesseract's `heb` model, and `eng` for the second reading of numbers.

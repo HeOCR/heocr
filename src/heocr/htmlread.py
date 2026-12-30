@@ -332,8 +332,9 @@ class _Pending:
 class _Reader:
     """State shared by every walker of one page."""
 
-    def __init__(self, doc: Document) -> None:
+    def __init__(self, doc: Document, book=None) -> None:
         self.doc = doc
+        self.book = book
         self.repairs_on = doc.options.get("repairs", True)
         self.labels: dict[int, str] = {}  # id(li) -> its label
         self.last_heading = 0
@@ -386,6 +387,7 @@ class _Walker:
         self.r = reader
         self.blocks: list[Block] = []
         self.pieces: list[str] = []
+        self.links = []
         self.stack = [_Pending(ctx)]
 
     # -- flow ----------------------------------------------------------------
@@ -402,8 +404,9 @@ class _Walker:
                 self.element(child, ctx)
 
     def flush(self) -> None:
-        text = "".join(self.pieces)
-        self.pieces = []
+        pieces, self.pieces = self.pieces, []
+        links, self.links = self.links, []
+        text = "".join(pieces)
         pending = self.stack[-1]
         if pending.ctx.pre:
             text = text.strip("\n")
@@ -419,6 +422,8 @@ class _Walker:
         block = self.r.block(kind, text, pending.ctx, level=pending.level if kind == "heading" else None, label=pending.label, flags=pending.flags)
         if kind == "heading" and pending.ctx.role == "body":
             self.r.last_heading = pending.level or self.r.last_heading
+        if self.r.book and links:
+            self.r.book.attach(block, pieces, links)
         self.blocks.append(block)
         # Text after a nested block continues the item, without its label.
         pending.label = None
@@ -444,6 +449,8 @@ class _Walker:
             self.pieces.append("\n")
             return
         ctx = _child_ctx(element, ctx)
+        if self.r.book and self.r.book.visit(self, element, ctx):
+            return
         if tag == "img":
             self.image(element, ctx)
             return
@@ -738,9 +745,10 @@ class _Table:
             block.flags.append("from_layout_table")
         return blocks
 
-    def _cell(self, cell: _El, table_repairs: Counter) -> tuple[str, list[str]]:
+    def _cell(self, cell: _El, table_repairs: Counter) -> tuple[str, list[str], list]:
         lines: list[str] = []
         flags: list[str] = []
+        links = []
         for block in self.flow(cell):
             for entry in block.repairs:
                 table_repairs[(entry["rule"], entry["from"], entry["to"])] += entry["count"]
@@ -750,8 +758,11 @@ class _Table:
             elif block.kind == "figure":
                 flags.append("image_not_read")
             else:
+                if block.links:
+                    shift = sum(len(s) + 1 for s in lines) + (len(block.label) + 1 if block.label else 0)
+                    links.extend({**link, "start": link["start"] + shift, "end": link["end"] + shift} for link in block.links)
                 lines.append(f"{block.label} {block.text}" if block.label else block.text)
-        return "\n".join(lines), flags
+        return "\n".join(lines), flags, links
 
     def _grid(self) -> Block:
         grid: list[list[Cell]] = []
@@ -771,11 +782,11 @@ class _Table:
             started: list[int] = []
             for cell in row:
                 covered()
-                text, flags = self._cell(cell, table_repairs)
+                text, flags, links = self._cell(cell, table_repairs)
                 colspan = cap_span(_int(cell.attrs.get("colspan", ""), 1), flags)
                 rowspan = _int(cell.attrs.get("rowspan", ""), 1)
                 rowspan = total - r if rowspan == 0 else min(max(rowspan, 1), total - r)
-                out.append(Cell(text, colspan=colspan, rowspan=rowspan, flags=flags))
+                out.append(Cell(text, colspan=colspan, rowspan=rowspan, flags=flags, links=links))
                 if rowspan > 1:
                     started.append(column)
                     carry[column] = [rowspan, colspan]
@@ -852,7 +863,7 @@ def _body_letters(blocks: list[Block]) -> int:
     return total
 
 
-def read_html(body: bytes, doc: Document) -> None:
+def read_html(body: bytes, doc: Document, *, book=None) -> None:
     """Fill ``doc`` with the blocks of an HTML page."""
     text, evidence, flags = decode(body)
     doc.format_evidence = f"{doc.format_evidence}; {evidence}"
@@ -874,7 +885,7 @@ def read_html(body: bytes, doc: Document) -> None:
         return
     if builder.deep:
         doc.flags.append("html_nesting_flattened")
-    reader = _Reader(doc)
+    reader = _Reader(doc, book)
     blocks = _Walker(reader, _Ctx()).run(builder.root, _Ctx())
     doc.blocks.extend(blocks)
 

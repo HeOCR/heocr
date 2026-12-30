@@ -35,7 +35,7 @@ LOCAL_PATH = re.compile(r"(\A(/|~/|[A-Za-z]:[\\/]|\\\\|file:))|(/(Users|home|tmp
 READING_KEYS = ("first", "second", "replaced")
 # The same for the repair log (what stood in the text and what stands there now: a "/" for a wrong "8"), a cached
 # Word field's value, and a font map's letters and font name, which come from the file.
-CONTENT_KEYS = {"repairs": ("from", "to"), "fields": ("value",), "font_maps": ("font", "map")}
+CONTENT_KEYS = {"links": ("href",), "repairs": ("from", "to"), "fields": ("value",), "font_maps": ("font", "map")}
 
 
 def json_schema() -> dict[str, Any]:
@@ -77,6 +77,12 @@ class PdfFormField(TypedDict):
     display_value: NotRequired[str]
 
 
+class Link(TypedDict):
+    start: int
+    end: int
+    href: str
+
+
 class NoteReference(TypedDict):
     kind: str
     id: str
@@ -105,6 +111,7 @@ class Cell:
     bidi_runs: list[BidiRun] | None = field(default=None, kw_only=True)
     note_refs: list[NoteReference] | None = field(default=None, kw_only=True)
     list_label_spans: list[ListLabelSpan] | None = field(default=None, kw_only=True)
+    links: list[Link] = field(default_factory=list, kw_only=True)
     _scan_box: list[float] | None = field(default=None, repr=False, compare=False, kw_only=True)
     _scan_digits: tuple = field(default=(), repr=False, compare=False, kw_only=True)
 
@@ -124,6 +131,8 @@ class Cell:
             out["direction"] = self.direction
         if self.bidi_runs:
             out["bidi_runs"] = [dict(run) for run in self.bidi_runs]
+        if self.links:
+            out["links"] = [dict(link) for link in self.links]
         if self.note_refs:
             out["note_refs"] = [dict(ref) for ref in self.note_refs]
         if self.list_label_spans:
@@ -219,6 +228,9 @@ class Block:
     _cell_repairs: Any = field(default=None, repr=False, compare=False)  # PDF tables: repairs made in cells, logged by the reader
     _scan_signature: Any = field(default=None, repr=False, compare=False)  # a scan table's ink, for heocr.pdf.scanlinks
 
+    links: list[Link] = field(default_factory=list, kw_only=True)
+    anchors: list[str] = field(default_factory=list, kw_only=True)
+
     def to_dict(self, index: int) -> dict[str, Any]:
         out: dict[str, Any] = {"id": f"b{index}", "kind": self.kind, "role": self.role}
         if self.kind == "table":
@@ -235,8 +247,12 @@ class Block:
             out["lines"] = [line.to_dict() for line in self.lines]
         if self.ocr is not None:
             out["ocr"] = dict(self.ocr)
+        if self.links:
+            out["links"] = [dict(link) for link in self.links]
         if self.note_refs:
             out["note_refs"] = [dict(r) for r in self.note_refs]
+        if self.anchors:
+            out["anchors"] = list(self.anchors)
         if self.fields:
             out["fields"] = [dict(f) for f in self.fields]
         if self.bidi_runs:
@@ -685,6 +701,15 @@ def _is_list_label_spans(value: Any, text: Any) -> bool:
     return True
 
 
+def _is_links(value, text):
+    return isinstance(value, list) and isinstance(text, str) and all(
+        isinstance(link, dict) and isinstance(link.get("href"), str)
+        and link["href"].lower().startswith(("https://", "http://", "mailto:", "#epub"))
+        and type(link.get("start")) is int and type(link.get("end")) is int
+        and 0 <= link["start"] < link["end"] <= len(text) for link in value
+    )
+
+
 def _is_note_refs(value: Any, text: Any) -> bool:
     return isinstance(text, str) and isinstance(value, list) and all(
         isinstance(ref, dict)
@@ -809,6 +834,8 @@ def validate(payload: Any) -> list[str]:
                         errors.append(f"{where}.cells direction must be one of {DIRECTIONS}")
                     if isinstance(c, dict) and "bidi_runs" in c and not _is_bidi_runs(c["bidi_runs"], c.get("text")):
                         errors.append(f"{where}.cells bidi_runs must be sorted spans inside the text")
+                    if isinstance(c, dict) and "links" in c and not _is_links(c["links"], c.get("text")):
+                        errors.append(f"{where}.cells links must have a destination and a span inside the text")
                     if isinstance(c, dict) and "note_refs" in c and not _is_note_refs(c["note_refs"], c.get("text")):
                         errors.append(f"{where}.cells note_refs must have a kind and an offset inside the text")
                     if isinstance(c, dict) and "list_label_spans" in c and not _is_list_label_spans(c["list_label_spans"], c.get("text")):
@@ -843,6 +870,8 @@ def validate(payload: Any) -> list[str]:
             errors.append(f"{where}.ocr must be an object with status 'unverified' for OCR text")
         if "bidi_runs" in block and not _is_bidi_runs(block["bidi_runs"], block.get("text")):
             errors.append(f"{where}.bidi_runs must be sorted spans inside the text")
+        if "links" in block and not _is_links(block["links"], block.get("text")):
+            errors.append(f"{where}.links must have a destination and a span inside the text")
         if "note_refs" in block and not _is_note_refs(block["note_refs"], block.get("text", "")):
             errors.append(f"{where}.note_refs must have a kind and an offset inside the text")
         if "fields" in block and not _is_cached_fields(block["fields"]):
