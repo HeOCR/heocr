@@ -213,7 +213,7 @@ def _save_amount(cell: Cell, drawn: str, value: dict[str, str]) -> None:
         cell.normalized_number = value
 
 
-def rulings(page) -> tuple[list[Rule], list[Rule]]:
+def rulings(page, atoms=()) -> tuple[list[Rule], list[Rule]]:
     """Horizontal and vertical ruling lines of a page, in points, top-left origin."""
     import pypdfium2.raw as raw
 
@@ -226,6 +226,7 @@ def rulings(page) -> tuple[list[Rule], list[Rule]]:
     horizontal: list[Rule] = []
     vertical: list[Rule] = []
     shades: list[tuple[float, float, float, float]] = []
+    frames = []
     cut: list[tuple[float, float]] = []  # (y, x) where a clipping path cuts a vertical line off
     for obj in page.get_objects(max_depth=8):
         if obj.type != raw.FPDF_PAGEOBJ_PATH:
@@ -281,10 +282,26 @@ def rulings(page) -> tuple[list[Rule], list[Rule]]:
             vertical[before[1]:] = _shown(vertical[before[1]:], x0, x1, y0, y1)
             shades[before[2]:] = [part for s in shades[before[2]:]
                                   if (part := (max(s[0], x0), max(s[1], y0), min(s[2], x1), min(s[3], y1))) and part[0] < part[2] and part[1] < part[3]]
+        # A single closed stroke with four straight sides and curved corners.
+        # The short straight parts alone can leave a word outside the grid.
+        if (stroke.value and count > 5 and len(subpath) == count
+                and len(horizontal) == before[0] + 2 and len(vertical) == before[1] + 2
+                and raw.FPDFPathSegment_GetClose(segment)):
+            left, right = sorted(v.pos for v in vertical[-2:])
+            top, bottom = sorted(h.pos for h in horizontal[-2:])
+            if (all(left < h.start < h.end < right for h in horizontal[-2:])
+                    and all(top < v.start < v.end < bottom for v in vertical[-2:])):
+                frames.append((left, top, right, bottom))
     vertical = _merge(vertical)
     horizontal.extend(_cut_edges(cut, _merge(horizontal), vertical))
     horizontal = _merge(horizontal + _shaded_rows(shades, vertical))
-    ends, sides = _filled_border(shades, horizontal, vertical)
+    ends, sides = _filled_border(shades, horizontal, vertical, atoms)
+    if vertical and (frames or shades) and any(a.text == "?" for a in atoms):
+        for frame in frames + _clipped_frames(shades):
+            if _one_row(frame, [], horizontal, vertical, atoms=atoms, framed=True):
+                left, top, right, bottom = frame
+                ends.extend([Rule(top, left, right), Rule(bottom, left, right)])
+                sides.extend([Rule(left, top, bottom), Rule(right, top, bottom)])
     return (_merge(horizontal + ends), _merge(vertical + sides)) if ends else (horizontal, vertical)
 
 
@@ -319,7 +336,21 @@ def _shaded_rows(shades, vertical: list[Rule]) -> list[Rule]:
             if on_column(x0, y0, y1) and on_column(x1, y0, y1) for y in (y0, y1)]
 
 
-def _filled_border(shades, horizontal: list[Rule], vertical: list[Rule]) -> tuple[list[Rule], list[Rule]]:
+def _clipped_frames(shades):
+    """A browser can clip the same fill to each of the four edges of a rounded border."""
+    strips = [tuple(round(v, 1) for v in box) for box in shades]
+    across = [(l, t, r, b) for l, t, r, b in strips if 0 < b - t <= THIN_FILL and r - l > 2 * MIN_GAP]
+    down = [(l, t, r, b) for l, t, r, b in strips if 0 < r - l <= THIN_FILL and b - t > 2 * MIN_GAP]
+    bottoms = {(l, r, b) for l, _, r, b in across}
+    rights = {(t, r, b) for _, t, r, b in down}
+    lefts = {}
+    for l, t, _, b in down:
+        lefts.setdefault((l, t), set()).add(b)
+    return [(l, t, r, b) for l, t, r, _ in across for b in lefts.get((l, t), ())
+            if (l, r, b) in bottoms and (t, r, b) in rights]
+
+
+def _filled_border(shades, horizontal: list[Rule], vertical: list[Rule], atoms=()) -> tuple[list[Rule], list[Rule]]:
     """The outer lines of a grid whose border is a filled shape and not a line: a ring, a box behind the table, or its
     shadow, as browsers draw rounded and mixed borders. The shape alone says nothing, since cards, charts and highlights
     are filled too. It is a border where the grid fills it: column lines run from its top to its bottom, and a row line
@@ -344,19 +375,20 @@ def _filled_border(shades, horizontal: list[Rule], vertical: list[Rule]) -> tupl
         ends += [Rule(top, left, right), Rule(bottom, left, right)]
         sides += [Rule(left, top, bottom), Rule(right, top, bottom)]
         closed.append((x0, x1, _positions([v.pos for v in columns]), left, right))
-    for box in boxes if closed else ():
-        if (found := _one_row(box, closed, horizontal, vertical)) is not None:
+    questions = bool(vertical and len(boxes) >= 2 and any(a.text == "?" for a in atoms))
+    for box in boxes if closed or questions else ():
+        if (found := _one_row(box, closed, horizontal, vertical, boxes if questions else (), atoms)) is not None:
             top, bottom, left, right = found
             ends += [Rule(top, left, right), Rule(bottom, left, right)]
             sides += [Rule(left, top, bottom), Rule(right, top, bottom)]
     return ends, sides
 
 
-def _one_row(box, closed, horizontal: list[Rule], vertical: list[Rule]) -> tuple[float, float, float, float] | None:
-    """The edges (top, bottom, left, right) of a table of one row whose border is a filled shape. No row line inside can
-    show that the shape is a border, so another table of the page must: one with a border as wide, at the same place
-    across the page, and with the same column lines (``closed``). Every column line runs from the shape's top to its
-    bottom, and no line crosses it."""
+def _one_row(box, closed, horizontal: list[Rule], vertical: list[Rule], boxes=(), atoms=(), *,
+             framed=False) -> tuple[float, float, float, float] | None:
+    """The edges (top, bottom, left, right) of a framed table of one row. No row line inside can
+    show that the shape is a border. Look for a matching table on the page (``closed``), or a thin frame around an
+    answered question. Every column line runs from the shape's top to its bottom, and no line crosses it."""
     x0, y0, x1, y1 = box
     if any(y0 + THIN_FILL < h.pos < y1 - THIN_FILL and min(h.end, x1) - max(h.start, x0) > MIN_PIECE for h in horizontal):
         return None
@@ -368,7 +400,31 @@ def _one_row(box, closed, horizontal: list[Rule], vertical: list[Rule]) -> tuple
         if (abs(start - x0) <= SNAP and abs(end - x1) <= SNAP and len(others) == len(places)
                 and all(abs(a - b) <= SNAP for a, b in zip(others, places))):
             return min(v.start for v in columns), max(v.end for v in columns), left, right
+    # Two nested outlines give the inner and outer edges of a thin border. A single fill
+    # could just be a shaded card. Use the inner edge for the cells.
+    framed = framed or any(0 < x0 - l <= THIN_FILL and 0 < y0 - t <= THIN_FILL
+                           and 0 < r - x1 <= THIN_FILL and 0 < b - y1 <= THIN_FILL for l, t, r, b in boxes)
+    if framed and question_rows([x0, *places, x1], [y0, y1], atoms):
+        return y0, y1, x0, x1
     return None
+
+
+def question_rows(xs, ys, atoms) -> bool:
+    """Each row has a question in the same outside column and a separate answer in another column."""
+    if len(xs) < 3 or len(ys) < 2:
+        return False
+    questions = {0, len(xs) - 2}
+    answers = set(range(len(xs) - 1))
+    for top, bottom in zip(ys, ys[1:]):
+        row = [a for a in atoms if not a.is_space and top < a.cy < bottom and xs[0] < a.cx < xs[-1]]
+        if any(a.x0 + .5 < x < a.x1 - .5 for a in row for x in xs[1:-1]):
+            return False
+        cells = ["".join(a.text for a in row if left <= a.cx < right) for left, right in zip(xs, xs[1:])]
+        questions &= {i for i, text in enumerate(cells) if "?" in text and any(c.isalpha() for c in text)}
+        answers &= {i for i, text in enumerate(cells) if "?" not in text and any(c.isalnum() for c in text)}
+        if not questions or not answers:
+            return False
+    return True
 
 
 def _broken(columns: list[Rule], rows: list[float]) -> bool:
