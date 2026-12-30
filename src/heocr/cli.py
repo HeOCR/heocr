@@ -190,8 +190,9 @@ def _parser() -> argparse.ArgumentParser:
     official.add_argument("--no-ocr-official-order", dest="ocr_official_order", action="store_false",
                         help="keep detached gazette folios where OCR placed them")
     pointed = reading.add_mutually_exclusive_group()
-    pointed.add_argument("--ocr-pointed", choices=("fullypointed",), default=True,
-                         help="For scans of pages that are pointed throughout. On partly pointed pages it can leave marks out. "
+    pointed.add_argument("--ocr-pointed", choices=("pointed", "fullypointed"), default=True,
+                         help="Override automatic page selection. Use pointed to keep the ordinary reader. "
+                              "Choose fullypointed only for scans of pages that are pointed throughout. On partly pointed pages it can leave marks out. "
                               "For those, and for phone photos, keep the default reader.")
     pointed.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
                          help="read pointed print with the default model too: no pointed sample, no switch, no suggestion")

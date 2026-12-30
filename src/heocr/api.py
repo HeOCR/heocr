@@ -96,7 +96,7 @@ def extract(
     ocr_psm: int = DEFAULT_PSM,
     tesseract: str | Sequence[str] | None = None,
     ocr_model: str | None = DEFAULT_MODEL,
-    ocr_pointed: bool | Literal["fullypointed"] = True,
+    ocr_pointed: bool | Literal["pointed", "fullypointed"] = True,
     handwriting_lines: bool = True,
     handwriting_auto_page: bool = True,
     handwriting_auto_line: bool = False,
@@ -211,6 +211,8 @@ def extract(
     pointed model's frames, aligned to the letters as first read, or the pointed reader's whole reading where that is
     clearly surer (document flag ``pointed_lines_reread``, page signal ``ocr_pointed_lines``). With neither installed,
     the route record suggests installing the pointed model.
+    On scans the default can reread pointed lines with an installed heocr-reader-fullypointed, page by page.
+    Set ``ocr_pointed="pointed"`` to keep the ordinary reader on every page.
     Set ``ocr_pointed="fullypointed"`` to use heocr-reader-fullypointed where the pointed reader would read.
     For scans of pages that are pointed throughout. On partly pointed pages it can leave marks out.
     For those, and for phone photos, keep the default reader.
@@ -481,8 +483,8 @@ def extract(
 
     _updates.check()
     started = contract._now()
-    if not isinstance(ocr_pointed, bool) and ocr_pointed != "fullypointed":
-        raise ValueError('ocr_pointed must be True, False or "fullypointed"')
+    if not isinstance(ocr_pointed, bool) and ocr_pointed not in ("pointed", "fullypointed"):
+        raise ValueError('ocr_pointed must be True, False, "pointed" or "fullypointed"')
     if handwriting_nc_half_char_lm and not (ocr and handwriting_lines and handwriting_nc):
         raise ValueError("handwriting_nc_half_char_lm needs OCR, handwriting lines and an NC handwriting reader")
     if handwriting_nc_line:
@@ -899,6 +901,7 @@ def extract(
             and profile is None and ocr_router is None and ocr_capture_type is None
             and all(option is None for option in (ocr_old_print_model, ocr_line_v6, crnn_model, handwriting, hybrid))):
         doc._ocr_settings["detect_pointed"] = True
+        doc._auto_pointed = ocr_pointed is True
         doc._pointed_pass = True  # every OCR page is probed for pointed print when the pointed line reader is here
     if handwriting_nc_line:
         doc._handwriting_nc = handwriting_nc
@@ -919,7 +922,7 @@ def extract(
     if doc._handwriting_nc and handwriting_nc_half_char_lm:
         doc._handwriting_nc_half_char_lm = True
         doc.options["ocr"]["handwriting_nc_half_char_lm"] = True
-    if ocr and ocr_pointed == "fullypointed":
+    if ocr and isinstance(ocr_pointed, str):
         doc.options["ocr"]["pointed_reader"] = ocr_pointed
     if ocr and _ocr_fallback_to_stock:
         doc._ocr_settings["fallback_to_stock"] = True

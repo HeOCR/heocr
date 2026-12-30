@@ -4234,6 +4234,12 @@ def _scanned(signals, flags, width, height) -> bool:
             or any(abs(short / a - 1) <= PAPER_NEAR and abs(long / b - 1) <= PAPER_NEAR for a, b in PAPERS))
 
 
+def _auto_pointed_scan(doc, page, signals, flags, width, height, *, scanned, camera_jpeg, photo_turn, rectified):
+    """Use only the current scan's evidence. Exclude photos, including those embedded in a PDF."""
+    return (doc._auto_pointed and scanned and not (doc._photo or camera_jpeg or photo_turn or rectified)
+            and (page is not None or _scanned(signals, flags, width, height)))
+
+
 def _taken_by_camera(image, signals, flags, width, height) -> bool:
     """Whether an image file is a photo: by its light, or a JPEG that names no resolution. A scanner writes one; a chat or
     scanning app on a phone, which may also clean the paper to white, does not. A scan whose paper has tinted parts is uneven
@@ -4934,15 +4940,17 @@ def _plain_reread(doc: Document, index: int, rendered, flags: list[str], first_b
         _place_ocr_row_tables(doc, first_block, blocks, tables, scale, points, level_tables, line_records)
         read += in_rows
     probe = None
+    assessed = record.signals.pop("ocr_pointed_reader", None)
+    choice = {"selection": record.signals} if assessed is not None else {}
     if _line_model_reads(doc):
         from heocr.ocr.crnn import read_page_lines
 
-        read += read_page_lines(doc, doc.blocks[first_block:], image, scale)
+        read += read_page_lines(doc, doc.blocks[first_block:], image, scale, **choice)
         probe, doc._pointed_probe = getattr(doc, "_pointed_probe", None), None
     elif getattr(doc, "_pointed_pass", False):
         from heocr.ocr.crnn import pointed_blocks
 
-        delta, probe = pointed_blocks(doc, doc.blocks[first_block:], image, scale)
+        delta, probe = pointed_blocks(doc, doc.blocks[first_block:], image, scale, **choice)
         read += delta
     record.signals = {key: value for key, value in record.signals.items() if key not in ("deskew_degrees", "ocr_word_order_lines", *BOX_SIGNALS, "ocr_pointed_lines")}
     if probe is not None:
@@ -6127,6 +6135,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         flags = flags + ["ocr_tables"]
         if any("table_cells_ink_unread" in t.flags for t in t_blocks):
             flags = flags + ["table_cells_ink_unread"]
+    auto_pointed = (_auto_pointed_scan(doc, page, signals, flags, width, height, scanned=scanned, camera_jpeg=camera_jpeg,
+                                       photo_turn=photo_turn, rectified=rectified) and not page_failed and not time_up(doc))
     if historical is None and settings.get("line_v6") is not None:
         from heocr.ocr.line_models import read_page_lines as route_page_lines
 
@@ -6147,6 +6157,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
             if getattr(doc._crnn, "sha256", None) == LINE_READER.sha256:
                 line_options["numeric_review"] = NumericReview(doc, engine, index)
+        if auto_pointed:
+            line_options["selection"] = signals
         line_options["lists_reader"] = lambda: table_document(doc, engine)._crnn
         read += read_page_lines(doc, doc.blocks[first:], page_image, scale, **line_options)
         if getattr(doc, "_pointed_probe", None) is not None:
@@ -6235,7 +6247,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     elif getattr(doc, "_pointed_pass", False):  # the default model, no line model on this page: the pointed line reader where marks appear
         from heocr.ocr.crnn import pointed_blocks
 
-        delta, probe = pointed_blocks(doc, doc.blocks[first:], page_image, scale)
+        choice = {"selection": signals} if auto_pointed else {}
+        delta, probe = pointed_blocks(doc, doc.blocks[first:], page_image, scale, **choice)
         if probe is not None:
             read += delta
             signals["ocr_pointed_lines"] = probe

@@ -392,6 +392,7 @@ class Document:
     _route: Any = field(default=None, repr=False, compare=False)  # ocr_model="auto": the probe's state, then its decision
     _pointed_evidence: Any = field(default=None, repr=False, compare=False)  # default model: why pointed print was read with the pointed model
     _default_model: bool = field(default=False, repr=False, compare=False)  # the caller named no OCR model
+    _auto_pointed: bool = field(default=False, repr=False, compare=False)  # decide separately on each scan after v2.0
     _pointed_pass: bool = field(default=False, repr=False, compare=False)  # default model: each OCR page is probed for pointed print (crnn.pointed_page)
     _pointed_probe: Any = field(default=None, repr=False, compare=False)  # the last ``read_page_lines`` page's pointed probe signal, for its page record
     _hybrid: Any = field(default=None, repr=False, compare=False)  # optional hosted page reader

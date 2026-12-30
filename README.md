@@ -116,11 +116,19 @@ Offline or under a time limit,
 HeOCR uses local files only: v2.0 if it is there, otherwise the bundled print reader. The older v1.0 and v1.1 files are no longer used. Use `--no-ocr-pointed` or `ocr_pointed=False`
 to keep the default model and skip both.
 
-Use `heocr --download-model fullypointed` once, then `heocr book.pdf --ocr-pointed fullypointed`
-or `heocr.extract("book.pdf", ocr_pointed="fullypointed")`. For scans of pages that are pointed throughout. On partly pointed pages it can leave marks out. For those, and for phone photos, keep the default reader.
-This selects [heocr-reader-fullypointed v1.0](https://huggingface.co/HeOCR/heocr-reader-fullypointed)
-only where HeOCR already reads pointed print. Detection stays the same. If the file is unavailable,
-HeOCR flags it and follows the usual pointed route.
+On scans, HeOCR checks each page separately. When enough of the first reading's
+Hebrew words carry marks, it uses an installed
+[heocr-reader-fullypointed](https://huggingface.co/HeOCR/heocr-reader-fullypointed)
+on the lines already read as pointed. It keeps the first text of an uncertain line.
+Automatic selection never downloads this file. If it is missing, the first reading stays.
+The page signal `ocr_pointed_reader` records the choice and the word counts.
+
+Use `heocr --download-model fullypointed` to install the optional reader.
+To choose it yourself, use `heocr book.pdf --ocr-pointed fullypointed` or
+`heocr.extract("book.pdf", ocr_pointed="fullypointed")`.
+For scans of pages that are pointed throughout. On partly pointed pages it can leave marks out. For those, and for phone photos, keep the default reader.
+Use `--ocr-pointed pointed` or `ocr_pointed="pointed"` to keep the ordinary pointed reader throughout a document.
+Neither choice forces pointed OCR onto a line that would otherwise skip it.
 
 The sample misses most phone photos and pages that point only some words. So when it
 finds no sustained marks and the pointed line reader is installed

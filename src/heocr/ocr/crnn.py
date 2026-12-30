@@ -656,14 +656,17 @@ class CrnnReader:
         return readings if word_confidence else [None if reading is None else reading.text for reading in readings]
 
     def read_many(self, crops, *, word_confidence=False, alternatives=True, convention_evidence=None,
-                  progress=None, gated=True) -> list[LineReading | None]:
+                  progress=None, gated=True, logits_out=None) -> list[LineReading | None]:
         """Read many line crops: each line's text and figures, or None below the model's minimum confidence, unless ``gated`` is false.
 
         Dynamic batches group at most BATCH_LINES crops of similar widths and
         keep scores inside each crop's unpadded frames. ``progress`` is called with the number of lines read after each batch.
+        Pass an empty list as ``logits_out`` to keep the unpadded scores in crop order for alignment.
         """
         crops = list(crops)
         results: list[LineReading | None] = [None] * len(crops)
+        if logits_out is not None:  # forced alignment can reuse the very same inference
+            logits_out.extend([None] * len(crops))
         read = 0
         for group, frames, tags in self._run_many(crops, convention_evidence):
             readings = [self._read(line, word_confidence=word_confidence, alternatives=alternatives, gated=gated)
@@ -672,6 +675,8 @@ class CrnnReader:
                 readings = self.pointing_prior.reread(self, frames, readings, tags)
             for i, line, reading in zip(group, frames, readings, strict=True):
                 results[i] = self._with_high(reading, crops[i], line)
+                if logits_out is not None:
+                    logits_out[i] = line
             read += len(group)
             if progress is not None:
                 progress(read)
@@ -822,22 +827,28 @@ def _pointing_prior(doc, reader):
             doc.components["pointing_prior:dicta-menaked"] = f"sha256:{prior.sha256}"
 
 
-def _fullypointed_reader(doc):
+FULLYPOINTED_MIN_CONFIDENCE = 0.80
+
+
+def _fullypointed_reader(doc, *, automatic=False):
     """Load only after a positive routing decision. Try at most once per document, even on failure."""
-    if (getattr(doc, "options", {}).get("ocr") or {}).get("pointed_reader") != "fullypointed":
+    if not automatic and (getattr(doc, "options", {}).get("ocr") or {}).get("pointed_reader") != "fullypointed":
         return None
-    from heocr.models import FULLYPOINTED_LINE_READER as model, ModelError
+    from heocr.models import FULLYPOINTED_LINE_READER as model, ModelError, locate
 
     key = ("line_reader", model.name)
     if key not in doc._ocr_engines:
         try:
-            reader = _load_line_reader(doc, model)
+            # Automatic selection must never initiate a download. A manual request keeps its first-use policy.
+            reader = CrnnReader(locate(model), model.sha256) if automatic else _load_line_reader(doc, model)
+            reader.min_confidence = FULLYPOINTED_MIN_CONFIDENCE
             _pointing_prior(doc, reader)
             reader.canonical_marks = True
             reader.settles_words = False
             doc.components[f"line_reader:{model.name}"] = f"sha256:{reader.sha256}"
         except (ModelError, OSError, ValueError):
-            doc.flags.append("fullypointed_line_reader_unavailable")
+            if not automatic:
+                doc.flags.append("fullypointed_line_reader_unavailable")
             reader = None
         doc._ocr_engines[key] = reader
     return doc._ocr_engines[key]
@@ -1282,7 +1293,7 @@ def _modern_readings(doc, crops, texts) -> list[str | None]:
     return [None if reading is None else reading.text for reading in reader.read_many(crops, alternatives=False, **counted(doc, len(crops)))]
 
 
-def pointed_page(doc, crop, texts, sure=None, roomy=None) -> tuple[list[str], dict | None]:
+def pointed_page(doc, crop, texts, sure=None, roomy=None, *, modern_out=None) -> tuple[list[str], dict | None]:
     """The page probe, then where marks appear every line's marks from the pointed model's frames (``marks_onto``). ``sure``:
     each line's first confidence (0-1 or None), for "arbitrate" only. ``roomy(i)``: line i's image with more room below, for
     the marks alone (``marks_onto``). Returns each line's text (the first reading
@@ -1294,6 +1305,8 @@ def pointed_page(doc, crop, texts, sure=None, roomy=None) -> tuple[list[str], di
     pointed, signal = probed
     mode, crops = pointed_letters(doc), [crop(i) for i in range(len(texts))]
     modern = _modern_readings(doc, crops, texts) if mode == "union" else None
+    if modern_out is not None and modern is not None:
+        modern_out.extend(modern)
     out, counts = marks_onto(pointed, crops, texts, sure, arbitrate=mode == "arbitrate", modern=modern,
                              roomy=[roomy(i) for i in range(len(texts))] if roomy else None, count=lambda total: counted(doc, total))
     signal.update(lines=len(texts), **counts)
@@ -1353,7 +1366,7 @@ def pointed_pieces(doc, image, pieces, read) -> tuple[list, dict | None]:
     return out, signal
 
 
-def pointed_blocks(doc, blocks, image, scale: float) -> tuple[int, dict | None]:
+def pointed_blocks(doc, blocks, image, scale: float, *, selection=None) -> tuple[int, dict | None]:
     """``pointed_page`` on the text blocks of a page Tesseract read alone (no line model): a scan page the line reader does
     not read, or a photo read whole. Returns the change in character count and the page signal."""
     lines = [(block, line) for block in blocks if block.lines and block.source == "ocr" and block.kind == "text"
@@ -1364,11 +1377,19 @@ def pointed_blocks(doc, blocks, image, scale: float) -> tuple[int, dict | None]:
     keep = [k for k, (x0, y0, x1, y1) in enumerate(boxes) if x0 < x1 and y0 < y1]
     if not keep:
         return 0, None
-    texts, signal = pointed_page(doc, lambda j: image.crop(boxes[keep[j]]), [lines[k][1].text for k in keep],
-                                 [_sureness(lines[k][1]) / 100 for k in keep])
-    if signal is None:
-        return 0, None
-    return _set_line_texts((*lines[k], text) for k, text in zip(keep, texts, strict=True) if not lines[k][1]._inserted), signal
+    before = [lines[k][1].text for k in keep]
+    sure = [_sureness(lines[k][1]) / 100 for k in keep]
+    modern = []
+    texts, signal = pointed_page(doc, lambda j: image.crop(boxes[keep[j]]), before, sure, modern_out=modern)
+    difference = 0
+    if signal is not None:
+        difference = _set_line_texts((*lines[k], text) for k, text in zip(keep, texts, strict=True) if not lines[k][1]._inserted)
+    if selection is not None:
+        from heocr.ocr.auto_pointed import reread
+
+        difference += reread(doc, selection, blocks, image, lines, boxes, keep if signal is not None else [],
+                             before, mode=pointed_letters(doc), sure=sure, modern=modern or None)
+    return difference, signal
 
 
 SIGNED_LINE = 10  # times its height: a wider line holds more than one short figure
@@ -1406,7 +1427,7 @@ def signed_figures(reader, crops, texts, **options) -> dict[int, LineReading]:
     return out
 
 
-def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numeric_review=None, lists_reader=None) -> int:
+def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numeric_review=None, lists_reader=None, selection=None) -> int:
     """Read the existing prose boxes in order. Return the change in character count. ``lists_reader`` gives the
     model that knows the spaces in lists of numbers (``numbers_apart``); it is asked for only when a line needs it."""
     from heocr.contract import time_up
@@ -1523,11 +1544,28 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
                     punctuation.consider(block, line, image, box)
     if punctuation is not None:
         difference += punctuation.apply(max(1, round(scale * 72)))
-    if marks is not None:  # last, on the lines as they now read: the marks go onto those letters
-        difference += _mark_page_lines(doc, marks, [(block, line) for block, _ in work for line in block.lines], image, flat)
+    if marks is not None or selection is not None:
+        lines = [(block, line) for block, _ in work for line in block.lines]
+    if marks is not None:  # keep the inputs to the pointed pass, before it adds its marks
+        if selection is not None:
+            before = [lines[i][1].text for i in marks[1]]
+        difference += _mark_page_lines(doc, marks, lines, image, flat)
     if pauses:  # the pointed reader can also have replaced the line
         difference += _set_line_texts((block, line, scan_punctuation(line.text, first, image, box))
                                       for block, line, first, box in pauses)
+    if selection is not None:
+        from heocr.models import POINTED_LINE_READER
+        from heocr.ocr.auto_pointed import reread
+
+        if marks is None:
+            direct = getattr(reader, "sha256", None) == POINTED_LINE_READER.sha256
+            chosen = range(len(lines)) if direct else ()
+            difference += reread(doc, selection, blocks, image, lines, flat, chosen, options.get("convention_evidence", []))
+        else:
+            _, chosen, signal, sure, modern = marks
+            difference += reread(doc, selection, blocks, image, lines, flat, chosen, before,
+                                 mode=pointed_letters(doc) if signal is not None else "keep", sure=sure,
+                                 modern=[modern[i] for i in chosen] if modern is not None else None)
     return difference
 
 

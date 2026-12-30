@@ -1,0 +1,1 @@
+- **Automatic reader choice on scanned pages.** HeOCR can use the installed fully pointed reader for lines already identified as pointed. A missing file or an uncertain line leaves the first reading in place. Use `--ocr-pointed pointed` to keep the ordinary reader.
