@@ -1,0 +1,1 @@
+- **Reading order on two-column scans.** On dense Hebrew pages, a shared running head comes before both columns. Where both columns stop at a centred heading, the reader finishes the upper section before the lower one.
