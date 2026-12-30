@@ -110,3 +110,66 @@ class WordMargins(unittest.TestCase):
         self.assertIsNotNone(first.find(W + "footerReference"))
         self.assertIsNone(second.find(W + "titlePg"))
         self.assertEqual(read(doc).text.count("בודד"), 1)
+
+
+def call(key, at):
+    return {"kind": "footnote", "id": key, "offset": at}
+
+
+class WordNotes(unittest.TestCase):
+    def test_offsets_survive_labels_tabs_and_multiline_cells(self):
+        doc = document(Block("list_item", "אבג סוף", label="א.", note_refs=[call("7", 3)]),
+                       Block("table", cells=[[Cell("א\nב\tג", note_refs=[call("8", 4)])]]),
+                       Block("text", " הערה", role="footnote", note_id="7"),
+                       Block("text", "המשך", role="footnote", note_id="7"),
+                       Block("text", " ביאור", role="footnote", note_id="8"))
+        views = doc.to_json(), doc.text, doc.markdown
+        back = read(doc)
+        self.assertEqual(back.blocks[0].note_refs, [call("7", 6)])
+        self.assertEqual(back.blocks[1].cells[0][0].note_refs, [call("8", 4)])
+        self.assertEqual([(b.note_id, b.text) for b in back.blocks if b.role == "footnote"],
+                         [("7", " הערה"), ("7", "המשך"), ("8", " ביאור")])
+        self.assertEqual(views, (doc.to_json(), doc.text, doc.markdown))
+        self.assertNotIn("הערה", parts(doc)["word/document.xml"])
+        self.assertEqual(doc.to_docx(), doc.to_docx())
+
+    def test_pdf_label_and_custom_star_survive(self):
+        doc = document(Block("text", "אבג* עוד", note_refs=[call("star", 3), call("pdf-1-37", 8)]),
+                       Block("text", "* כוכב", role="footnote", note_id="star"),
+                       Block("text", "טקסט", role="footnote", note_id="pdf-1-37"))
+        root = xml(doc)
+        self.assertEqual([t.text for t in root.iter(W + "t") if (t.text or "").strip().isdigit()], ["3", "7"])
+        self.assertEqual("".join(t.text or "" for t in root.iter(W + "t")).count("*"), 1)
+        notes = xml(doc, "footnotes")
+        self.assertEqual(len(list(notes.iter(W + "footnoteRef"))), 2)
+        self.assertEqual("".join(t.text or "" for t in notes.iter(W + "t")), " כוכבטקסט")
+        self.assertEqual([n.get(W + "customMarkFollows") for n in xml(doc).iter(W + "footnoteReference")], ["1", "1"])
+        self.assertIn("כוכב", read(doc).text)
+
+    def test_star_before_anchor_and_table_only_note(self):
+        doc = document(Block("text", "שם* פריט", note_refs=[call("star", 3), call("tab", 8)]),
+                       Block("text", "  * כאן", role="footnote", note_id="star"),
+                       Block("table", cells=[[Cell("תא")]], role="footnote", note_id="tab"))
+        self.assertEqual("".join(t.text or "" for t in xml(doc).iter(W + "t")).count("*"), 1)
+        self.assertEqual(len(list(xml(doc, "footnotes").iter(W + "footnoteRef"))), 2)
+        self.assertEqual(len(list(xml(doc, "footnotes").iter(W + "tbl"))), 1)
+        self.assertEqual(read(doc).text.count("תא"), 1)
+
+    def test_never_pair_by_digits_or_ambiguous_id(self):
+        for refs in (None, [call("2", 4)], [call("1", 4), call("1", 5)], [call("1", 99)],
+                     [{"kind": "endnote", "id": "1", "offset": 4}]):
+            with self.subTest(refs=refs):
+                doc = document(Block("text", "סוף 1", note_refs=refs),
+                               Block("text", "* נשאר", role="footnote", note_id="1"))
+                self.assertNotIn("word/footnotes.xml", parts(doc))
+                self.assertIn("* נשאר", read(doc).text)
+
+    def test_only_the_explicit_endpoints_leave_the_appendix(self):
+        doc = document(Block("text", "דבר", note_refs=[call("1", 3)]),
+                       Block("text", "הסבר", role="footnote", note_id="1"),
+                       Block("text", "* מנותק", role="footnote"),
+                       Block("text", "סוף", role="endnote", note_id="1"))
+        back = read(doc)
+        self.assertEqual([b.text for b in back.blocks if b.role == "footnote"], ["הסבר"])
+        self.assertEqual(back.text.count("* מנותק"), 1)
+        self.assertEqual(back.text.count("סוף"), 1)
