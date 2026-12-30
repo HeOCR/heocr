@@ -6495,6 +6495,11 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                 if any(id(piece) in by_model for piece in cell):
                     cells[r][c].flags.append("crnn_cell_read")
                 entries = [entry for piece in cell if (entry := (by_model.get(id(piece)) or noted.get(id(piece), (None, None)))[1])]
+                if refused := next((e for e in entries if e.get("below_minimum")), None):
+                    cells[r][c].flags.append("table_cell_figures_differ")
+                    doc.unread.append(Unread(scope="block", reason="table_cell_figures_differ", page=index,
+                                             bbox=[round(v * to_pt, 2) for v in refused["bbox"]],
+                                             detail="check the digits against the scan"))
                 if entries:
                     cells[r][c].flags.append(crnn.NUMBER_FLAG)
                     differ += [{**entry, "bbox": [round(v * to_pt, 2) for v in entry["bbox"]], "row": r, "column": c} for entry in entries]
