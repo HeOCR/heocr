@@ -1,0 +1,1 @@
+- **PDF tables.** Keep figures under their printed column headings when a short rule below the row labels leaves several lines of values in a single cell.

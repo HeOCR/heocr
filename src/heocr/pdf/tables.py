@@ -924,12 +924,76 @@ def _body_lines(table: Table, row: list[dict], inside: list[Atom]) -> list[list[
     return sorted(lines, key=lambda line: sum(a.y0 + a.y1 for w in line for a in w) / sum(map(len, line)))
 
 
+def _labelled_number_band(table: Table, inside: list[Atom]) -> Table | None:
+    """An empty strip below the row labels can make the neighbouring figures span two grid rows.
+    Read the printed lines instead when every figure has its own label and column heading."""
+    if len(table.rows) < 3 or len(table.xs) < 4:
+        return None
+    header, body, tail = table.rows[-3:]
+    if len(body) != 2 or len(tail) != 2 or any(not c["box"] for c in body):
+        return None
+    label, values = sorted(body, key=lambda c: c["colspan"])
+    if (label["colspan"] != 1 or label["rowspan"] != 1 or values["rowspan"] != 2
+            or values["colspan"] != len(table.xs) - 2):
+        return None
+    strip = next((c for c in tail if c["col"] == label["col"] and c["box"]), None)
+    if not strip or any(not a.is_space and _within(a, strip["box"], 0) for a in inside):
+        return None
+    columns = range(values["col"], values["col"] + values["colspan"])
+    headings = {c["col"] for c in header if c["colspan"] == 1 and c["box"]
+                and any(not a.is_space and _within(a, c["box"], 0) for a in inside)}
+    if not headings.issuperset(columns):
+        return None
+
+    top, bottom = values["box"][1::2]
+    ink = [a for a in inside if not a.is_space and top <= a.cy < bottom]
+    if not ink:
+        return None
+    height = sorted(a.height for a in ink)[len(ink) // 2]
+    if strip["box"][3] - strip["box"][1] > 2 * height:
+        return None  # a tall empty cell may itself be part of the form
+    lines = _text_rows(ink, height)
+    edges = [top]
+    previous = None
+    section = False
+    for i, line in enumerate(lines):
+        if not any(a.text.isalpha() and _within(a, label["box"], 0) for a in line):
+            return None
+        numbers = visual_words([a for a in line if _within(a, values["box"], 0)])
+        if numbers:
+            if len(numbers) != len(columns):
+                return None
+            for word, col in zip(numbers, columns):
+                if (not _bare(word) or not any(a.text.isdigit() for a in word) or any(a.text in (":", "/") for a in word)
+                        or min(a.x0 for a in word) < table.xs[col] - INSIDE or max(a.x1 for a in word) > table.xs[col + 1] + INSIDE):
+                    return None
+        else:
+            # Allow one label-only section heading between runs of figures.
+            if section or i == 0 or i == len(lines) - 1:
+                return None
+            section = True
+        start = min(a.y0 for a in line)
+        if previous is not None:
+            if start < previous:
+                return None
+            edges.append((previous + start) / 2)
+        previous = max(a.y1 for a in line)
+    if len(lines) < 2:
+        return None
+    edges.append(bottom)
+    rows = [[{"box": [left, y0, right, y1], "col": i, "colspan": 1, "rowspan": 1, "placeholder": False}
+             for i, (left, right) in enumerate(zip(table.xs, table.xs[1:]))] for y0, y1 in zip(edges, edges[1:])]
+    return Table(table.bbox, table.rows[:-2] + rows, [*table.flags, "table_number_body_split"], table.xs, table.ink, table.points)
+
+
 def _split_number_body(table: Table, inside: list[Atom]) -> Table:
     """A statistics table can draw its column lines in the header only and its row lines beside the row labels only. Its body
     then closes as one merged cell that holds every number. Where such a cell holds nothing but numbers, at least two rows and
     two columns of them, and each stands alone in one row and one column of the grid, its cells are the grid's."""
     if table.ink is not None or not table.xs or "tableformer_proposed" in table.flags:
         return table
+    if (band := _labelled_number_band(table, inside)) is not None:
+        return band
     bounds = [next(((c["box"][1], c["box"][3]) for c in row if c["box"] and c["rowspan"] == 1), None) for row in table.rows]
     split = False
     rows = [list(row) for row in table.rows]
