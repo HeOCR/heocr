@@ -417,6 +417,44 @@ def _ranges_overlap(a, b, axis: int) -> float:
     return min(a[axis + 2], b[axis + 2]) - max(a[axis], b[axis])
 
 
+def _single_column(ordered: list[_Item]) -> list[_Item]:
+    """Undo a backdrop joining the text of an entire column into one row.
+
+    Require a common horizontal strip, and distinct rows even for a narrow
+    label above a wider paragraph. Keep groups intact and pictures in place.
+    """
+    if not 2 <= len(ordered) <= 256:
+        return ordered
+    slots = []
+    for index, item in enumerate(ordered):
+        if item.kind == "pic" or item.placeholder in TITLE_TYPES + FOOTER_TYPES:
+            continue
+        if item.kind not in ("sp", "grp") or item.flattened:
+            return ordered
+        if not any((t.text or "").strip() for t in item.element.iter(A + "t")):
+            continue
+        visual, _ = _nv(item.element)
+        props = "grpSpPr" if item.kind == "grp" else "spPr"
+        transform = item.element.find(P + props + "/" + A + "xfrm")
+        if (not _positive_box(item) or (visual is not None and visual.get("hidden") in ("1", "true"))
+                or (transform is not None and transform.get("rot", "0") != "0")):
+            return ordered
+        slots.append(index)
+    if len(slots) < 2:
+        return ordered
+    column = sorted((ordered[i] for i in slots), key=lambda item: item.box[1])
+    if max(item.box[0] for item in column) >= min(item.box[2] for item in column):
+        return ordered
+    for upper, lower in zip(column, column[1:]):
+        a, b = upper.box, lower.box
+        if (_ranges_overlap(a, b, 1) >= ROW_OVERLAP * min(a[3] - a[1], b[3] - b[1])
+                or _ranges_overlap(a, b, 0) * 3 < min(a[2] - a[0], b[2] - b[0])):
+            return ordered
+    for i, item in zip(slots, column):
+        ordered[i] = item
+    return ordered
+
+
 def _detached_text_boxes(items: list[_Item]) -> set[int]:
     """Find native text boxes that occupy distinct horizontal slots on one row."""
     if len(items) > 256:
@@ -594,7 +632,7 @@ class _SlideReader:
     def items(self, items: list[_Item], *, detect_text_boxes: bool = False) -> list[Block]:
         out: list[Block] = []
         boxes = _detached_text_boxes(items) if detect_text_boxes else set()
-        for item in reading_order(items, self.rtl):
+        for item in _single_column(reading_order(items, self.rtl)):
             c_nv, _ = _nv(item.element)
             hidden = c_nv is not None and (c_nv.get("hidden") or "").lower() in ("1", "true")
             before = len(out)
