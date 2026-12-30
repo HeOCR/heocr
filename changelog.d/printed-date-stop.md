@@ -1,0 +1,1 @@
+- **A date on a line of its own can keep its closing full stop.** On scans and photos, HeOCR checks the printed dot before putting it at the end of the date.

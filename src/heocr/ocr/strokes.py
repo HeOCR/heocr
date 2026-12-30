@@ -31,6 +31,29 @@ def opening_dash(image, box) -> bool:
     return False
 
 
+def low_dot_at_left(image) -> bool:
+    """A separate, roundish mark at the foot of the first digit, on its left."""
+    import numpy as np
+
+    from heocr.handwriting_geometry import _find_boxes, _label8
+
+    edge = image.crop((0, 0, min(image.width, 3 * image.height), image.height)).convert("L")
+    edge.thumbnail((288, 96))
+    dark, paper = edge.getextrema()
+    if paper - dark < 50:
+        return False
+    labels, count = _label8(np.asarray(edge) < (dark + paper) / 2)
+    if count < 2:
+        return False
+    boxes = sorted(_find_boxes(labels, count), key=lambda box: box[2])
+    top, bottom, left, right = boxes[0]
+    head, foot, start, _ = boxes[1]
+    size, height, width = foot - head, bottom - top, right - left
+    return bool(size >= max(10, 0.3 * edge.height) and 0 < start - right <= 0.5 * size
+                and 2 <= height <= 0.4 * size and 2 <= width <= 0.4 * size and 0.5 <= width / height <= 2
+                and abs(bottom - foot) <= 0.2 * size)
+
+
 def stroke_height(ink, x: float) -> float | None:
     """Where the stroke at ``x`` stands between the foot (0) and the top (1) of the letters beside it, in a line's picture 48
     pixels high with ink near 1 and paper near 0. None where no single flat stroke is there, or too little to compare it with."""
