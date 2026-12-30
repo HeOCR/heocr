@@ -643,6 +643,8 @@ def _is_word_confidence(words: Any, text: str) -> bool:
         if (type(word.get("confidence")) not in (int, float)
                 or word["confidence"] != min(word["letter_confidences"])):
             return False
+        if "check_points" in word and word["check_points"] is not True:
+            return False
         if "alternative" in word and (not isinstance(word["alternative"], str)
                 or not re.fullmatch(r"\S+", word["alternative"]) or word["alternative"] == word["text"]):
             return False

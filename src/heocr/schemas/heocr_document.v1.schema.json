@@ -134,6 +134,7 @@
         "letter_confidences": {"$ref": "#/$defs/letter_scores"},
         "letter_margins": {"$ref": "#/$defs/letter_scores"},
         "letter_blank_confidences": {"$ref": "#/$defs/letter_scores"},
+        "check_points": {"const": true},
         "alternative": {"type": "string", "pattern": "^\\S+$"}
       }
     },
