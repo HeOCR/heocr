@@ -1115,9 +1115,9 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
         shifted = Counter(
             (_shifted_code(doc, atom), atom.text) for line in group for atom in line.atoms if atom.repaired == repairs.CP1255_SHIFTED_FONT.rule_id
         )
-        # A learned map gives each letter at most one code per font, so the code is recoverable.
+        # The learned code belongs to the base letter. _attach_marks appended any points later.
         by_ocr = Counter(
-            (f"U+{ord(doc._font_codes[(atom.font, atom.text)]):04X}", atom.text)
+            (f"U+{ord(doc._font_codes[(atom.font, atom.text[0])]):04X}", atom.text[0])
             for line in group
             for atom in line.atoms
             if atom.repaired == repairs.FONT_PRIVATE_USE_BY_OCR.rule_id

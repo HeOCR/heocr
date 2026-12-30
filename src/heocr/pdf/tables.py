@@ -176,7 +176,7 @@ class CellRepairs:
             if atom.repaired == repairs.LATIN1_ETH_NUN.rule_id:
                 self.eth += 1
             elif atom.repaired == repairs.FONT_PRIVATE_USE_BY_OCR.rule_id:
-                self.pua[(atom.font, atom.text)] += 1
+                self.pua[(atom.font, atom.text[0])] += 1  # only the base letter came from the font map
             elif atom.repaired == repairs.CP1255_SHIFTED_FONT.rule_id:
                 self.shifted[(atom.font, atom.text)] += 1
             elif atom.repaired in (repairs.FONT_DIGIT_GLYPHS.rule_id, repairs.FONT_DIGITS_BY_OCR.rule_id):
