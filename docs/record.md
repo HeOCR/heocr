@@ -414,7 +414,7 @@ Reasons are an open list. Those in use:
 
 | Reason | When |
 |---|---|
-| `format_not_supported` | A format with no route (EPUB, email, archives) |
+| `format_not_supported` | A format with no route (EPUB, email, archives). For recognised email (`eml`, `msg`), the detail suggests printing to PDF and opening attachments separately. |
 | `pdf_encrypted`, `pdf_unreadable`, `docx_unreadable`, `xlsx_unreadable`, `pptx_unreadable`, `html_unreadable`, `image_unreadable` | A file that does not open or parse |
 | `converter_unavailable`, `conversion_failed`, `conversion_timeout` | LibreOffice missing, refusing the file, or stopped at its time limit |
 | `ocr_route_unavailable`, `ocr_failed`, `ocr_found_no_text`, `ocr_short_for_ink` | Tesseract missing or failing, or a page whose ink OCR did not read. A photo whose words average a confidence under 70 has it too. On a photo read piece by piece (`ocr_photo_pieces`), `ocr_short_for_ink` is about the text that was found, not the ink: at least a tenth of it, by length, gave no words or only doubtful ones |

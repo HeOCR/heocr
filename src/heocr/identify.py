@@ -64,6 +64,8 @@ def identify(body: bytes) -> FileKind:
         return FileKind("webp", "RIFF WEBP header")
     if _HTML.match(body[:4096]):
         return FileKind("html", "HTML start tag")
+    if _email_headers(body):
+        return FileKind("eml", "email headers with MIME-Version or Message-ID")
     if b"%PDF-" in body[:1024]:  # after junk: only once no format's own signature starts the file
         return FileKind("pdf", "%PDF- header in the first 1024 bytes")
     if b"\x00" not in body[:65536]:
@@ -75,6 +77,22 @@ def identify(body: bytes) -> FileKind:
                 return FileKind("unknown", "no known signature; not UTF-8 text")
         return FileKind("text", "UTF-8 text without NUL bytes")
     return FileKind("unknown", "no known signature")
+
+
+def _email_headers(body: bytes) -> bool:
+    """Look for a complete mail header at the start, without parsing the message or attachments."""
+    header, separator, _ = body[:16384].replace(b"\r\n", b"\n").partition(b"\n\n")
+    if not separator or b"\x00" in header:
+        return False
+    fields = set()
+    for line in header.split(b"\n"):
+        if fields and line.startswith((b" ", b"\t")):  # folded header
+            continue
+        name, colon, _ = line.partition(b":")
+        if not colon or not re.fullmatch(rb"[!-9;-~]+", name):  # printable ASCII except colon
+            return False
+        fields.add(name.lower())
+    return {b"from", b"date", b"subject"} <= fields and bool(fields & {b"mime-version", b"message-id"})
 
 
 def _zip_kind(body: bytes) -> FileKind:
