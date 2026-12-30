@@ -69,6 +69,44 @@ def _pieces(block):
             yield cell.text, box, cell.direction, f"{i},{j},{len(block.cells)},{len(row)}"
 
 
+_POINT = r"[\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7]"
+_RLM, _LRM = "\u200f", "\u200e"
+
+
+def _glyphs(logical, rtl):
+    """Visual glyphs for an invisible line, with their ToUnicode spellings."""
+    visual, order = _reorder(logical, rtl, pair_brackets=True, base_first=False)
+    # Some viewers mirror brackets again during extraction, others never
+    # mirror them. Keep the logical bracket and isolate it from the RTL run.
+    visual = "".join(_RLM + logical[i] + _LRM if c != logical[i] else c
+                     for c, i in zip(visual, order))
+    # PDFium treats a group of points as one weak run. Keep point order
+    # within the group, without reversing the digits inside a date.
+    visual = re.sub(_POINT + "{2,}", lambda m: m[0][::-1], visual)
+    if rtl:
+        # A comma or full stop and adjacent digits/points would otherwise
+        # form one left-to-right run. Separators inside numbers stay put.
+        visual = re.sub(r"([.,:/-])(?=" + _POINT + ")", r"\1" + _RLM, visual)
+        visual = re.sub(r"(?<![0-9])([.,:/-])(?=[0-9])", r"\1" + _RLM, visual)
+        visual = re.sub(r"(?<=[0-9])([.,:/-])(?![0-9])", _RLM + r"\1", visual)
+
+    # PDF.js delays measuring a gap until the next non-combining glyph.
+    # A small space before a point avoids a second, inferred space between
+    # the point and its base. At the start of the visual line a directional
+    # space also keeps the first point from attaching to the preceding line.
+    # Mapping the entire cluster to a single CID would make PDFKit and
+    # PDFium disagree about which side of the letter the points belong on.
+    if re.match(_POINT, visual):
+        yield " " + _RLM, search_font.SMALL_SPACE
+    for i, char in enumerate(visual):
+        if char == " ":
+            yield char, search_font.SMALL_SPACE if re.match(_POINT, visual[i + 1:i + 2]) else search_font.SPACE
+        elif char in (_RLM, _LRM):
+            yield char, search_font.DIRECTION
+        else:
+            yield char, search_font.LETTER
+
+
 def _lines(blocks):
     for group, block in enumerate(blocks):
         if block.kind == "figure":
@@ -90,12 +128,7 @@ def _lines(blocks):
                 # marks. Reversing whole strings would also reverse numbers.
                 if not any("\u0590" <= ch <= "\u08ff" for ch in logical):
                     rtl = False
-                visual, _ = _reorder(logical, rtl, pair_brackets=True, base_first=False)
-                # PDFium keeps adjacent nonspacing marks together as it
-                # reverses an RTL run. Preserve their order within each cluster
-                # for exact searches on pointed Hebrew.
-                visual = re.sub(r"[\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7]{2,}",
-                                lambda m: m[0][::-1], visual)
+                visual = tuple(_glyphs(logical, rtl))
                 if visual:
                     yield visual, (x, y + i * step, right, y + (i + 1) * step), group, rtl, line, block.role, cell, "ocr_rows" in block.flags
 
@@ -133,7 +166,7 @@ def _put(pdf, page, record, lines, font, codes):
     import pypdfium2.raw as raw
 
     for text, box, group, rtl, logical, role, cell, rows in lines:
-        advance = sum(.21 if ch == " " else .5 for ch in text)
+        advance = sum(search_font.WIDTHS[gid] for _, gid in text) / 1000
         matrix, height = _matrix(page, record, box, advance)
         obj = raw.FPDFPageObj_CreateTextObj(pdf, font, height)
         if not obj:

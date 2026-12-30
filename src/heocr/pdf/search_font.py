@@ -1,6 +1,6 @@
 """Original HeOCRBlank TrueType font for invisible selection, built in memory.
 
-The space has no outline. The other character is a line retraced to its
+Spaces and direction marks have no outline. A letter is a line retraced to its
 start (zero fill area), so viewers have a selection box even with no ink.
 No system font, external font data or font-building package is required.
 """
@@ -15,6 +15,11 @@ from struct import iter_unpack, pack
 # centered on the print, with a gap so viewers can distinguish adjacent lines.
 LINE_FRACTION = .6
 
+# A CID identifies both a Unicode sequence and a glyph metric. Two
+# different advances can therefore map to the same ordinary space.
+LETTER, SPACE, SMALL_SPACE, DIRECTION = 1, 2, 3, 4
+WIDTHS = (500, 500, 210, 80, 0)
+
 
 def _checksum(data):
     return sum(v for v, in iter_unpack(">I", data)) & 0xffffffff
@@ -27,12 +32,12 @@ def _font():
         "name": pack(">3H", 0, 3, 6 + len(records)) + records + name,
         "head": pack(">4I2H2Q4h5H", 65536, 65536, 0, 0x5F0F3CF5, 3, 1000, 3700000000, 3700000000,
                      0, -200, 500, 800, 0, 8, 2, 0, 0),
-        "hhea": pack(">I16h", 65536, 800, -200, 0, 500, 0, 0, 500, 1, 0, 0, 0, 0, 0, 0, 0, 3),
-        "hmtx": pack(">6H", 500, 0, 500, 0, 210, 0),
-        "maxp": pack(">I6H16x", 65536, 3, 2, 1, 0, 0, 2),
+        "hhea": pack(">I16h", 65536, 800, -200, 0, 500, 0, 0, 500, 1, 0, 0, 0, 0, 0, 0, 0, len(WIDTHS)),
+        "hmtx": b"".join(pack(">HH", width, 0) for width in WIDTHS),
+        "maxp": pack(">I6H16x", 65536, len(WIDTHS), 2, 1, 0, 0, 2),
         "post": pack(">I28x", 3 << 16),
         "OS/2": pack(">5H48x4s3H3h2H", 0, 403, 400, 5, 0, b"NONE", 64, 32, 65, 800, -200, 0, 800, 200),
-        "loca": pack(">4H", 0, 0, 11, 11),
+        "loca": pack(">6H", 0, 0, 11, 11, 11, 11),
         "glyf": pack(">7hBBhBhx", 1, 0, -200, 500, 800, 1, 0, 21, 1, 500, 200, 1000),
         # A format 4 cmap. The PDF's CIDToGIDMap and ToUnicode supply the actual alphabet.
         "cmap": pack(">4HI20H", 0, 1, 3, 1, 12, 4, 40, 0, 6, 4, 1, 2, 32, 65, 65535, 0,
@@ -64,12 +69,12 @@ def load(pdf, codes):
             "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def",
             "/CMapName /HeOCR-UCS def /CMapType 2 def",
             "1 begincodespacerange <0000> <FFFF> endcodespacerange"]
-    pairs = [f"<{code:04X}> <{ch.encode('utf-16-be').hex()}>" for ch, code in codes.items()]
+    pairs = [f"<{code:04X}> <{ch.encode('utf-16-be').hex()}>" for (ch, _), code in codes.items()]
     for start in range(0, len(pairs), 100):
         group = pairs[start:start + 100]
         cmap.extend([f"{len(group)} beginbfchar", *group, "endbfchar"])
     cmap.append("endcmap CMapName currentdict /CMap defineresource pop end end")
-    mapping = b"\0\0" + b"".join(b"\0\2" if ch == " " else b"\0\1" for ch in codes)
+    mapping = b"\0\0" + b"".join(pack(">H", gid) for _, gid in codes)
     data = _font()
     font = raw.FPDFText_LoadCidType2Font(pdf, _buffer(data), len(data), "\n".join(cmap).encode(),
                                         _buffer(mapping), len(mapping))

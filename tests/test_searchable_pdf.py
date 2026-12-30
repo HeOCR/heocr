@@ -54,6 +54,26 @@ class SearchablePdfTest(unittest.TestCase):
                         self.assertLess(b - y, 16)  # adjacent lines must leave a selection gap
                 self.assertEqual(heocr.extract(out, ocr=False).text, doc.text)
 
+    def test_select_pointed_lines_dates_and_brackets(self):
+        data = make_pdf([PdfPage(images=[(0, 0, 595, 842)])])
+        for line, query in [
+            ("ישיבה (יום שני) בשעה 12:45.", "12:45"),
+            ("נפגשים ב־12.5.2026.", "12.5.2026"),
+            ("מֶלֶךְ, שִׁיר וְשָׁלוֹם.", "מֶלֶךְ"),
+            ("הוּא נָסַע לַמֶּלֶךְ הַגָּדוֹל", "לַמֶּלֶךְ"),
+        ]:
+            with self.subTest(line=line):
+                doc = record(data, line)
+                out = searchable_pdf(doc, data)
+                with closing(pdfium.PdfDocument(out)) as pdf:
+                    page = pdf[0]
+                    text = page.get_textpage()
+                    selected = text.get_text_bounded(30, 782, 320, 802)
+                    self.assertEqual("".join(selected.split()), "".join(line.split()))
+                    with closing(text.search(query)) as search:
+                        self.assertIsNotNone(search.get_next())
+                self.assertEqual(heocr.extract(out, ocr=False).text, doc.text)
+
     def test_picture_and_cli(self):
         doc, data = raster()
         doc.blocks[0].text = doc.blocks[0].lines[0].text = "שָׁלוֹם עולם"
