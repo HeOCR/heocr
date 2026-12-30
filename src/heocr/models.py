@@ -69,7 +69,7 @@ MODEL_IDENTITIES = {
     "heocr_phist_measured": ("heocr-tess-oldprint", "v1.2", "heocr-p-hist-measured"),
     "heocr_literature": ("heocr-tess-literature", "v1.1", "heocr-literature-measured"),
     "heocr_pointed": ("heocr-tess-pointed", "v1.0", "heocr-pointed-measured"),
-    "heocr_lines_table": ("heocr-reader-table", "v1.2", "heocr-lines-table"),
+    "heocr_lines_table": ("heocr-reader-table", "v1.6", "heocr-lines-table"),
     "heocr_lines_modern": ("heocr-reader-modern", "v1.1", "heocr-lines-modern"),
     "heocr_lines_print": ("heocr-reader-print", "v1.1", "heocr-lines-print"),
     "heocr_lines_n2": ("heocr-reader-literature", "v1.0", "heocr-lines-n2"),
@@ -160,11 +160,12 @@ LINE_READER = ReleasedModel(
     doi=None, licence="Apache-2.0", bundled=True, hf_revision=LINE_READER_REVISION, suffix=".onnx")
 
 # Cell-only companion for modern tables. The page reader remains the bundled scan model.
-# v1.2 is on Hugging Face at tag v1.2; this is its commit.
-TABLE_READER_REVISION = "823f29079553903ebbebc3d8dff60ea280f7d646"
+# The table reader uses the confidence limit calibrated for these exact weights.
+TABLE_READER_REVISION = "v1.6"
+TABLE_READER_MIN_CONFIDENCE = 0.936
 TABLE_LINE_READER = ReleasedModel(
-    name="heocr_lines_table", sha256="86a1fa32c2577c47ef88a48432130165a488af6215089cd29b9843c80f5c1622", size=16_933_302,
-    url=f"https://huggingface.co/HeOCR/heocr-reader-table/resolve/{TABLE_READER_REVISION}/heocr-reader-table-v1.2.onnx",
+    name="heocr_lines_table", sha256="4fb3c5180915f87da794cb21ad9f674560e025f40b46d40511b386829dc30830", size=16_933_302,
+    url=f"https://huggingface.co/HeOCR/heocr-reader-table/resolve/{TABLE_READER_REVISION}/heocr-reader-table-v1.6.onnx",
     doi=None, licence="Apache-2.0", hf_revision=TABLE_READER_REVISION, suffix=".onnx")
 
 # The line reader of old, pointed and literary print, used when one of their Tesseract models is asked for. Bundled in the

@@ -136,7 +136,7 @@ The release wheel bundles the four Tesseract recognizers of the routes (`heocr_m
 Two readers are downloads, not part of the wheel. **Before you work offline (`HF_HUB_OFFLINE=1`) or set a time limit, and again after each upgrade,** run these once with a network connection:
 
 ```bash
-heocr --download-model heocr-reader-table-v1.2   # cells of scanned tables (16.9 MB)
+heocr --download-model heocr-reader-table-v1.6   # cells of scanned tables (16.9 MB)
 heocr --download-model pointed                   # print with vowel marks (18.3 MB)
 ```
 

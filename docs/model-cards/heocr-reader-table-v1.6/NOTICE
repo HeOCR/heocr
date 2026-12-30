@@ -1,0 +1,13 @@
+heocr-reader-table v1.6
+Copyright HeOCR contributors. The weights are licensed under the Apache License, Version 2.0.
+
+The project continued training from heocr-reader-table v1.2. Training materials retain their original terms. The model distribution excludes documents, images, label text and fonts. The project screened source terms for the Apache release. Its fair-use policy covers public documents with no express reuse licence and a limited share of public material from sites requesting non-commercial use.
+
+HeOCR contributors created table and form pages and captured print by scanner and camera. Additional material includes government gazettes, statistical abstracts published by the Israel Central Bureau of Statistics, legislative and issuer records, office documents, generated lines, public-domain historical scans and literary text. Contributors segmented, scaled, aligned and augmented the lines.
+
+Project Ben-Yehuda and its volunteers supplied public-domain text (https://benyehuda.org). Additional sources include Sefaria (https://www.sefaria.org), the Westminster Leningrad Codex via Open Scriptures and Hebrew Wikisource contributors (https://he.wikisource.org, CC BY-SA 4.0, with individual contributors credited in page histories). Credit Rivok Labs for Hebrew line data and the pairing method, CC BY-SA 4.0. Credit Dicta – The Israel Center for Text Analysis for vowel marks on generated text (dicta-il/dictabert-large-char-menaked, CC BY 4.0). See the accompanying modern reader credits for the original line and capture sources.
+
+https://creativecommons.org/licenses/by-sa/4.0/
+https://creativecommons.org/licenses/by/4.0/
+
+For attribution corrections or source exclusions, contact https://github.com/HeOCR/heocr/issues without posting private documents.

@@ -60,11 +60,11 @@ class MissingReadersTest(unittest.TestCase):
         self.assertTrue(any(block.kind == "table" for block in doc.blocks))
         self.assertEqual(doc.flags.count(FLAG), 1)
         record = json.loads(doc.to_json())
-        self.assertEqual(record["producer"]["missing_readers"], [{"name": "heocr-reader-table-v1.2", "install": COMMAND}])
+        self.assertEqual(record["producer"]["missing_readers"], [{"name": "heocr-reader-table-v1.6", "install": COMMAND}])
         self.assertEqual(heocr.validate(record), [])
 
     def test_an_earlier_version_of_the_table_reader_does_not_hide_the_missing_one(self):
-        (self.cache / "heocr-reader-table-v1.0.onnx").write_bytes(b"older")
+        (self.cache / "heocr-reader-table-v1.2.onnx").write_bytes(b"older")
         self.assertIn(FLAG, self.read_table().flags)
 
     def test_a_time_limit_or_a_failed_download_is_named_too(self):

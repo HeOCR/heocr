@@ -1,0 +1,1 @@
+- **Scanned tables.** HeOCR uses the updated table cell reader for modern print and lists of numbers. Refresh the optional reader cache before working offline.
