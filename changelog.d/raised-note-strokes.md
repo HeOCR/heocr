@@ -1,0 +1,1 @@
+- On Hebrew scans, HeOCR can recover a broken digit beside a closing bracket and separate a raised note number from a year. When the digits may already be part of a neighboring number, HeOCR avoids adding another copy. Unclear marks can remain missing or joined.

@@ -152,6 +152,8 @@ class Line:
     _scan_digits: tuple = field(default=(), repr=False, compare=False, kw_only=True)
     _inserted: bool = field(default=False, repr=False, compare=False)  # one of them was put in by another step (``OcrWord.inserted``)
     _scan_verified: bool = field(default=False, repr=False, compare=False, kw_only=True)
+    _raised: tuple = field(default=(), repr=False, compare=False)  # candidate raised numbers held until page order is final
+    _before_note: str | None = field(default=None, repr=False, compare=False, kw_only=True)  # retain the reading for paragraph layout
     number_boxes: list[dict[str, Any]] | None = None
     flags: list[str] = field(default_factory=list)
     words: list[dict[str, Any]] | None = field(default=None, kw_only=True)

@@ -172,9 +172,9 @@ def _set(tight, height: int, paper: int):
     return out
 
 
-def read_crops(engine, images, height: int = HEIGHT, psm: int = WORD_PSM) -> list[tuple[str, float]]:
+def read_crops(engine, images, height: int = HEIGHT, psm: int = WORD_PSM, *, batch_size: int = BATCH) -> list[tuple[str, float]]:
     """What ``engine`` reads on crops of one word each, as ``cut`` makes them, brought to ``height``: the text, and the
-    confidence of its least sure word (("", -1) where it reads nothing). One run for ``BATCH`` crops.
+    confidence of its least sure word (("", -1) where it reads nothing). One run for up to ``batch_size`` crops.
     ``engine`` needs Tesseract's ``recognize_batch`` only, so a reader of another kind can stand in for it."""
     from PIL import Image
 
@@ -182,8 +182,8 @@ def read_crops(engine, images, height: int = HEIGHT, psm: int = WORD_PSM) -> lis
         images = [image.resize((max(1, round(image.width * height / HEIGHT)), max(1, round(image.height * height / HEIGHT))),
                                Image.Resampling.LANCZOS) for image in images]
     out = []
-    for start in range(0, len(images), BATCH):
-        for result in engine.recognize_batch(images[start:start + BATCH], RENDER_DPI, psm=psm):
+    for start in range(0, len(images), batch_size):
+        for result in engine.recognize_batch(images[start:start + batch_size], RENDER_DPI, psm=psm):
             words = [word for line in result.lines for word in line.words]
             out.append((" ".join(word.text for word in words), min((word.confidence for word in words), default=-1.0)))
     return out
