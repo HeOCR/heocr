@@ -1,0 +1,1 @@
+- **Printed headings.** On scans and outline-drawn PDFs, a large Hebrew title above smaller prose can now appear on its own as a heading in JSON, Markdown and Word. Plain text keeps the original reading.
