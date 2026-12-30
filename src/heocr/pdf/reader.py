@@ -1989,7 +1989,6 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
 
     layer_start = len(doc.blocks)
     in_tables, in_lines, line_ink, body_flags, selection_safe, unruled, all_tables, found_flags = read_parts()
-    layer_end = len(doc.blocks)
     # A page with a text layer keeps the rules' order: the order network joined two columns line by line on such
     # pages. It orders pages read by OCR only.
     table_flags += [f for f in found_flags if f not in table_flags]
@@ -2031,7 +2030,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
 
         segments = number_rows(lambda: layer_scan or _render(page), text.atoms, index, doc._rtl, repairs_on)
         if segments and not time_up(doc):
-            moved = _replace_number_rows(doc, index, layer_start, layer_end, segments, in_lines)
+            moved = _replace_number_rows(doc, index, layer_start, segments, in_lines)
             if moved:
                 in_tables += moved
                 in_lines -= moved
@@ -2123,7 +2122,7 @@ def _ocr_table_proposals(doc: Document, index: int, image, scale: float, grids, 
     return learned, (["tableformer_tables"] if learned else [])
 
 
-def _replace_number_rows(doc, index, start, end, segments, in_lines):
+def _replace_number_rows(doc, index, start, segments, in_lines):
     """Retain the complete layer. Decline even a punctuation change from regrouping the lines."""
     trial = copy.copy(doc)
     trial.blocks = []
@@ -2143,9 +2142,18 @@ def _replace_number_rows(doc, index, start, end, segments, in_lines):
             counts.update(ch for part in parts for ch in part if not ch.isspace())
         return counts
 
-    if not 0 < moved <= in_lines or characters(trial.blocks) != characters(doc.blocks[start:end]):
+    # Region OCR may already have inserted blocks between the original paragraphs.
+    # Preserve those readings and use the same placement rule among the new blocks.
+    before = doc.blocks[start:]
+    layer = [b for b in before if "from_image_region" not in b.flags]
+    if not 0 < moved <= in_lines or characters(trial.blocks) != characters(layer):
         return 0
-    doc.blocks[start:end] = trial.blocks
+    for block in before:
+        if "from_image_region" in block.flags:
+            trial.blocks.append(block)
+            if "reading_order_region_placed" in block.flags and block.bbox:
+                _place_region(trial, index, len(trial.blocks) - 1, block.bbox)
+    doc.blocks[start:] = trial.blocks
     return moved
 
 

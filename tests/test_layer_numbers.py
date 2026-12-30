@@ -47,6 +47,18 @@ class LayerNumbers(unittest.TestCase):
             heocr.extract(sheet(), ocr=False)
             probe.assert_not_called()
 
+    def test_keep_text_already_placed_by_region_reader(self):
+        from heocr.contract import Block
+
+        def found(doc, index, *args, **kwargs):
+            doc.blocks.insert(1, Block("paragraph", text="Invoice", bbox=[40, 48, 130, 62], page=index,
+                                       flags=["from_image_region", "reading_order_region_placed"]))
+            return {"image_regions_ocr": 1, "image_regions_unread": 0, "image_regions_placed": 1}
+
+        with patch("heocr.pdf.reader._ocr_regions", side_effect=found):
+            doc = heocr.extract(sheet(), ocr=False)
+        self.assertEqual([b.kind if b.cells else b.text for b in doc.blocks], ["Orders", "Invoice", "table", "End"])
+
     def test_visible_text_over_image(self):
         with patch("heocr.pdf.layer_numbers.recover") as probe:
             heocr.extract(sheet(foreground=True), ocr=False)

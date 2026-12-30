@@ -108,7 +108,7 @@ def _body(lines, top, bottom, vertical, height):
         for i, cell in enumerate(row):
             amounts = _amounts(cell, height)
             label = (i == 0 and 0 in ruled) or (i == len(cuts) and i - 1 in ruled)
-            if amounts > 1 and not (label and any(a.text.isalpha() or a.text in "-–—" for a in cell)):
+            if amounts > 1 and not (label and any(a.text.isalpha() or a.text in "-–—\u00ad" for a in cell)):
                 return
             support[i] += bool(amounts)
     stable = [n >= .6 * len(lines) for n in support]
