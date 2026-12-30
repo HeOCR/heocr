@@ -1,1 +1,1 @@
-- **Text in photos and scans.** HeOCR can free more memory once it has located the text on the page.
+- **Individual photos.** HeOCR can free more memory after locating the text in a photo, before it reads the lines.
