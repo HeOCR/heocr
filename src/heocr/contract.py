@@ -75,6 +75,7 @@ class PdfFormField(TypedDict):
     bbox: list[float]
     name: NotRequired[str]
     display_value: NotRequired[str]
+    drawn_value: NotRequired[str | bool]
 
 
 class NoteReference(TypedDict):
@@ -577,13 +578,14 @@ def _is_pdf_form_field(item: Any, page_count: int) -> bool:
     kind, source = item.get("kind"), item.get("source")
     page, box, value = item.get("page"), item.get("bbox"), item.get("value")
     return (
-        (source == "acroform" and kind in ("text", "checkbox", "radio", "dropdown")
+        (source == "acroform" and kind in ("text", "checkbox", "radio", "dropdown", "listbox", "signature")
          or source == "flattened" and kind == "text")
         and isinstance(item.get("label"), str) and bool(item["label"].strip())
         and (isinstance(value, bool) if kind == "checkbox" else isinstance(value, str))
         and type(page) is int and 0 <= page < page_count
         and _is_box(box) and box[0] < box[2] and box[1] < box[3]
         and all(key not in item or isinstance(item[key], str) for key in ("name", "display_value"))
+        and ("drawn_value" not in item or isinstance(item["drawn_value"], (str, bool)))
     )
 
 
