@@ -3566,10 +3566,34 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
               rendered=None, **options) -> None:
     """Read a page by OCR (``_ocr_page_routed``). What was read of it before its route was chosen is kept no longer than that."""
     doc._hw_kept = doc._first_reading = None
+    first = len(doc.blocks), len(doc.unread), len(doc.pages)
+    captions = []
     try:
-        _ocr_page_routed(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
+        _ocr_page_routed(doc, index, page, width, height, page_class, signals, text, flags, rendered, captions=captions, **options)
+        if captions:
+            _keep_captions(doc, first, captions)
     finally:
         doc._hw_kept = doc._first_reading = None
+
+
+def _keep_captions(doc: Document, first, captions) -> None:
+    """Wait for all turns and routes to finish. Only an empty print result can use the saved lines."""
+    block, unread, page = first
+    if len(doc.blocks) != block or len(doc.pages) != page + 1:
+        return
+    record = doc.pages[-1]
+    if record.route != "ocr" or "ocr_found_no_text" not in record.flags:
+        return
+    doc.blocks.extend(captions)
+    record.flags.remove("ocr_found_no_text")
+    record.flags.append("ocr_caption_recovered")
+    record.coverage.pop("ink_outside_ocr_share", None)  # measured against the empty reading
+    record.coverage.update(chars_ocr=sum(not c.isspace() for b in captions for c in b.text), status="partial")
+    doc.unread[unread:] = [u for u in doc.unread[unread:] if u.reason != "ocr_found_no_text" or u.scope != "page"]
+    if "ocr_short_for_ink" not in record.flags:
+        record.flags.append("ocr_short_for_ink")
+        doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=record.index,
+                                 detail="only confident lines from the reading by pieces could be kept"))
 
 
 LOOK_WEAK = 40.0  # one whole-page print reading averaging under this confidence is noise: well under PRINT_WEAK_CONFIDENCE, near which the full print reading can still end up
@@ -3921,7 +3945,7 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
 
 
 def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
-                       rendered, *, turn, select_line_reader=None, **options) -> None:
+                       rendered, *, turn, select_line_reader=None, captions=None, **options) -> None:
     """``_ocr_page_kept``, once it is known whether the page is a photo."""
     first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
     pieces, sure = None, False
@@ -3945,6 +3969,13 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
                                or _pointed_pieces_fuller(doc, pieces, doc.blocks[first_block:])
                                or _on_end(doc.blocks[first_block:]) >= ON_END > _on_end(pieces[0])):
         doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
+    elif pieces is not None and captions is not None and len(doc.blocks) == first_block and sure < least:
+        # Picture noise can sink the average even when a caption read well. Only a standalone line
+        # has its own block score. Its boxes are already in the original page coordinates.
+        lines = [b for b in pieces[0] if b.kind == "text" and len(b.lines or ()) == 1
+                 and (_judged_by(b) or 0) >= PIECES_MIN_CONFIDENCE and sum(c.isalpha() for c in b.text) >= 2]
+        if lines and (not captions or _letters_by_sureness(lines) > _letters_by_sureness(captions)):
+            captions[:] = lines
     elif (pieces is not None and sure >= least and turn is None and not late_rows
           and len(doc.pages) == first_page + 1):
         from heocr.ocr.verse import recover
