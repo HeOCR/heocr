@@ -102,7 +102,7 @@ class WordsApartTest(unittest.TestCase):
         reader = mock.Mock(spec=["read_many"])
         reader.read_many.side_effect = lambda crops, **_: [crnn.LineReading(text, confidence=95.0) for _ in crops]
         with mock.patch.object(crnn, "_unwritable_for", return_value=False):
-            return crnn.reread_lines(SimpleNamespace(_crnn=reader, _deadline=None), image, [line])[0].text
+            return crnn.reread_lines(SimpleNamespace(_crnn=reader, _deadline=None, _keep_points=False), image, [line])[0].text
 
     def test_words_with_a_box_between_them_stay_apart(self) -> None:
         self.assertEqual(self.reread(*self.line(), "גינהפרח"), "גינה פרח")

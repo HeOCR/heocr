@@ -1,0 +1,1 @@
+- **Hebrew scans in PDFs with an unusable hidden text layer are read more closely to the print.** Some scanned PDFs carry an invisible layer of garbled text. When heocr discards such a layer, it now also reads the printed lines with its line reader. Reading these files can take longer.
