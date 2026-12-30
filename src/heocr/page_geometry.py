@@ -14,7 +14,9 @@ from itertools import groupby
 from typing import NamedTuple
 
 from heocr.api import IMAGE_FORMATS, _source_bytes
+from heocr.ocr.orientation import box_before_turn, turned
 from heocr.ocr.regions import RENDER_DPI
+from heocr.paragraphs import _turn_read_in
 
 Box = tuple[int, int, int, int]
 
@@ -138,13 +140,22 @@ def _spans(block):
         yield label + block.text, block.bbox, block.direction
 
 
-def _lines(block, page, width, height, image):
-    sx, sy = width / page.width, height / page.height
+def _lines(block, page, width, height, image, turn=0):
+    # The record is already in source coordinates. Split lines and fit words
+    # in the frame used for recognition, then undo that turn on each box.
+    source_size = width, height
+    points = page.width, page.height
+    if turn in (90, 270):
+        width, height = height, width
+        points = points[::-1]
+    sx, sy = width / points[0], height / points[1]
     for text, box, direction in _spans(block):
         if not text.strip():
             continue
         if box is None:
             raise ValueError("HeOCR text is missing a line box")
+        if turn:
+            box = box_before_turn(box, 360 - turn, points)
         x, y, r, b = box
         parts = text.splitlines()
         dy = (b - y) / len(parts)
@@ -160,7 +171,11 @@ def _lines(block, page, width, height, image):
             if rect[0] >= rect[2] or rect[1] >= rect[3]:
                 raise ValueError("Invalid HeOCR line coordinates")
             base = direction or _direction(part, "rtl")
-            yield TextLine(rect, base, _word_boxes(part, rect, image, base))
+            words = _word_boxes(part, rect, image, base)
+            if turn:
+                rect = tuple(box_before_turn(rect, turn, source_size))
+                words = [(word, tuple(box_before_turn(bounds, turn, source_size))) for word, bounds in words]
+            yield TextLine(rect, base, words)
 
 
 def union(boxes):
@@ -233,9 +248,14 @@ def pages(doc, source):
             else:
                 width = round(page.width * RENDER_DPI / 72)
                 height = round(page.height * RENDER_DPI / 72)
+            turn = _turn_read_in(page)
+            if turn not in (90, 180, 270):
+                turn = 0
+            if turn and image is not None:
+                image = turned(image, turn)
             regions = []
             for block in blocks[page.index]:
-                lines = list(_lines(block, page, width, height, image))
+                lines = list(_lines(block, page, width, height, image, turn))
                 if lines:
                     regions.append(lines)
             yield page.index, width, height, regions
