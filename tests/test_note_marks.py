@@ -346,6 +346,21 @@ class ClosedNumberTest(unittest.TestCase):
         count = note_marks.read(image, with_note(line, number), Scripted(number, sure=sure), Scripted(again, lang="heb"))
         return count, [w.text for w in line.words]
 
+    def test_a_broken_digit_needs_three_matching_readings_of_the_original(self):
+        for third in ("5", "S"):
+            image, line = self.line([("*)", 345, 390)], mark=("5", 366, 96))
+            ImageDraw.Draw(image).rectangle((366, 109, 382, 110), fill=236)
+            found = note_marks.look(image, with_note(line, "5"), Scripted("5", "5", third), Scripted("נפתח", lang="heb"))
+            if third == "S":
+                self.assertFalse(found)
+                continue
+            mark, = found[0]
+            text = "הגן נפתח )"
+            edited = note_marks.carry(text, mark)
+            self.assertEqual(edited, "הגן נפתח 5)")
+            self.assertTrue(note_marks._only_number(text, edited, mark))
+            self.assertEqual(line.words[-1].text, "*)")
+
     def test_the_bracket_is_seen_and_a_straight_letter_is_not_one(self):
         for text, wanted in (("(", True), ("l", False), (")", False)):
             image = Image.new("L", (80, 80), 236)
@@ -477,6 +492,40 @@ class CarryTest(unittest.TestCase):
         self.assertEqual(self.carry("הגן 301945.", " 30.", before="הגן 1945", after=""), "הגן 1945 30.")
         self.assertEqual(self.carry("הגן 1945 ראה", "30", before="הגן 1945"), "הגן 1945 30 ראה")
 
+    def test_a_note_already_in_the_neighboring_digits_is_not_repeated(self):
+        for figure in ("71993", "19937", "771993", "199377"):
+            number = "7" * (len(figure) - 4)
+            self.assertIsNone(self.carry(f"הגן {figure} ראה", " " + number, before="הגן " + figure))
+        self.assertEqual(self.carry("הגן 2001 ראה", " 1", before="הגן 2001"), "הגן 2001 1 ראה")
+
+    def test_only_a_confirmed_year_split_can_pass_the_page_guard(self):
+        image, line = page([FIRST, ("21993", 400, "1993")], [("2", 380, 96)])
+        line.words[1].bbox[0] = 378.0
+        mark, = note_marks.look(image, with_note(line, "2"), Scripted("2"), Scripted("1993", lang="heb"))[0]
+        old, new = "הגן 21993.", "הגן 1993 2."
+        self.assertEqual(note_marks.carry(old, mark), new)
+        self.assertTrue(note_marks._only_number(old, new, mark))
+        for other in (mark._replace(sure=False), mark._replace(beside_four=False), mark._replace(opening=True),
+                      mark._replace(before="הגן1992")):
+            self.assertFalse(note_marks._only_number(old, new, other))
+        for changed in ("הגן 1993 2", "הגן 1994 2.", "הגן 1993 2 2.", "גן 1993 2."):
+            self.assertFalse(note_marks._only_number(old, changed, mark))
+        for prefix, suffix in (("1", ""), ("3.", ""), ("", "%"), ("", ".50")):
+            self.assertFalse(note_marks._only_number(f"הגן {prefix}21993{suffix}", f"הגן {prefix}1993 2{suffix}", mark))
+
+    def test_a_short_or_distant_group_is_not_a_four_digit_year(self):
+        for ink, x in (("199", 400), ("1993", 460)):
+            image, line = page([FIRST, ("1993", x, ink)], [("2", 380, 96)])
+            marks = note_marks.find(image, line)
+            self.assertTrue(marks)
+            self.assertFalse(marks[0].beside_four)
+
+    def test_a_number_already_separated_or_at_the_other_edge_stays_once(self):
+        self.assertIsNone(self.carry("הגן 1993 7 ראה", " 7", before="הגן 1993"))
+        self.assertIsNone(self.carry("הגן 19937 ראה", " 7", before="הגן 1993"))
+        self.assertIsNone(self.carry("הגן נפתח 71993", " 7", after="71993"))
+        self.assertEqual(self.carry("71993 הגן נפתח ראה", " 7", before="71993 הגן נפתח"), "71993 הגן נפתח 7 ראה")
+
     def test_an_apostrophe_before_a_separate_number_stays_with_the_word(self):
         self.assertEqual(self.carry("הגן נפתח' ראה", " 1)"), "הגן נפתח' 1) ראה")
 
@@ -540,6 +589,21 @@ class PageOrderTest(unittest.TestCase):
                   block("על עצי הגן", 890),
                   block("ועל השבילים.", 910)]
         return Document("0" * 64, 1, "pdf", "test", pages=[page], blocks=blocks)
+
+    def test_a_year_split_and_a_broken_bracket_keep_the_other_lines_in_place(self):
+        doc = self.book()
+        first, second = doc.blocks[:2]
+        first.text = first.lines[0].text = "הגן 21993."
+        first.lines[0]._raised = (note_marks.Raised("הגן1993", "", " 2", beside_four=True),)
+        image, line = ClosedNumberTest().line([("*)", 345, 390)], mark=("5", 366, 96))
+        ImageDraw.Draw(image).rectangle((366, 109, 382, 110), fill=236)
+        second.text = second.lines[0].text = "הגן נפתח )"
+        second.lines[0]._raised = tuple(note_marks.look(image, with_note(line, "5"), Scripted("5"), Scripted("נפתח", lang="heb"))[0])
+        doc.blocks[2].lines[0]._raised = ()
+        note_marks.apply(doc)
+        self.assertEqual([b.text for b in doc.blocks], ["הגן 1993 2.", "הגן נפתח 5)", "ראו בספר", "על עצי הגן", "ועל השבילים."])
+        self.assertEqual(doc.pages[0].signals["ocr_note_marks_read"], 2)
+        self.assertEqual(doc.pages[0].coverage["chars_ocr"], 61)  # the separating space adds no ink
 
     def test_the_last_line_of_a_note_does_not_come_before_its_opening(self):
         from io import BytesIO

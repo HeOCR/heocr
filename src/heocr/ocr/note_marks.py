@@ -93,6 +93,8 @@ class Mark:
     put: tuple[OcrWord, int, int] | None = None  # the word it was put in, and where in its text
     sure: bool = False  # every reading gave this number, and surely
     opening: bool = False  # at the margin in the original image
+    rejoined: bool = False
+    beside_four: bool = False
 
 
 def _letters(text: str) -> str:
@@ -209,6 +211,22 @@ def _strip(gray, line, over):
     return window, x0, y0, top, high, paper, dark
 
 
+def _four_beside(parts, right, top, foot, size):
+    """Four separate full-height glyphs on one baseline immediately right of smaller raised ink."""
+    neighbors = sorted(part for part in parts if part[0] >= right)[:4]
+    if len(neighbors) != 4:
+        return False
+    baseline = neighbors[0][3]
+    for a, b, c, d in neighbors:
+        height = d - b
+        if not (0 < a - right <= 0.55 * size and 0.75 * size <= height <= 1.4 * size
+                and 0.15 * height <= c - a <= 0.95 * height and abs(d - baseline) <= 0.15 * size
+                and top < b and foot - top <= 0.76 * height and d - foot >= 0.24 * height):
+            return False
+        right = c
+    return True
+
+
 def _find(gray, strip, raised, ink):
     import numpy as np
 
@@ -277,7 +295,10 @@ def _find(gray, strip, raised, ink):
         if after and left < CLOSE and after[1] < head + 0.25 * letter and after[3] > base - 0.15 * letter and bowed(after):
             bracket = (x0 + after[0], y0 + after[1], x0 + after[2], y0 + after[3])
         quoted = before is not None and right < JOINED and before[3] < base - 0.3 * letter
-        out.append(Mark((x0 + a, y0 + b, x0 + c, y0 + d), len(group), letter, left, right, int(paper), "", bracket, quoted))
+        mark = Mark((x0 + a, y0 + b, x0 + c, y0 + d), len(group), letter, left, right, int(paper), "", bracket, quoted)
+        if not bracket and right <= 0.55 and len(group) <= 2:
+            mark.beside_four = _four_beside(rest, c, b, d, letter)
+        out.append(mark)
     return out
 
 
@@ -591,6 +612,7 @@ def read(gray, lines, numbers, engine, stop=lambda: False) -> int:
 
 def _read(gray, lines, numbers, engine, stop) -> list[tuple[OcrLine, Mark]]:
     from heocr.ocr.lone import read_crops
+    from heocr.ocr.note_strokes import confirmed, rejoined
 
     found: list[tuple[OcrLine, Mark]] = []
     if len(lines) < 2:
@@ -598,6 +620,7 @@ def _read(gray, lines, numbers, engine, stop) -> list[tuple[OcrLine, Mark]]:
     for line in lines:
         if stop():
             return []
+        start = len(found)
         strip = _strip(gray, line, OVER[0])
         if strip:
             found.extend((line, mark) for mark in _find(gray, strip, RAISED, INK[0]))
@@ -609,6 +632,14 @@ def _read(gray, lines, numbers, engine, stop) -> list[tuple[OcrLine, Mark]]:
             if mark.bracket:
                 mark.soft = True
                 found.append((line, mark))
+
+        def detect(window):
+            return _find(gray, (window, *strip[1:]), RAISED, INK[1])
+
+        known = [m.box for _, m in found[start:]]
+        for mark in rejoined(line, strip[0], detect, known):
+            mark.soft = mark.rejoined = True
+            found.append((line, mark))
     seen, single = set(), []
     for line, mark in found:  # two lines' boxes can hold the same ink
         key = (*(round(v / 6) for v in mark.box), mark.soft)
@@ -622,6 +653,8 @@ def _read(gray, lines, numbers, engine, stop) -> list[tuple[OcrLine, Mark]]:
     for k, (_, mark) in enumerate(single):
         own = readings[k * len(HEIGHTS):(k + 1) * len(HEIGHTS)]
         mark.text = _agreed(mark, own)
+        if mark.rejoined and not confirmed(mark.text, own, SURE):
+            mark.text = ""
         mark.sure = all(_numbers(text) == mark.text and confidence >= SURE for text, confidence in own)
     marks, done = [], set()
     for k, (line, mark) in enumerate(single):
@@ -717,6 +750,7 @@ class Raised(NamedTuple):
     box: tuple = ()  # its place on the page, in pixels
     sure: bool = True  # whether it may stand in place of another number that the other reading has there
     opening: bool = False
+    beside_four: bool = False
 
 
 def look(gray, lines, numbers, engine, stop=lambda: False) -> dict[int, list[Raised]]:
@@ -738,7 +772,8 @@ def look(gray, lines, numbers, engine, stop=lambda: False) -> dict[int, list[Rai
             before, after = [i for i in plain if i < start], [i for i in plain if i >= end]
             last = text.find(" ", end)
             out.setdefault(k, []).append(Raised("".join(text[i] for i in before), "".join(text[i] for i in after),
-                                                text[before[-1] + 1 if before else 0:last if last >= 0 else len(text)], tuple(mark.box), mark.sure, mark.opening))
+                                                text[before[-1] + 1 if before else 0:last if last >= 0 else len(text)], tuple(mark.box), mark.sure, mark.opening,
+                                                mark.beside_four and _hebrew(line)))
     return out
 
 
@@ -757,6 +792,15 @@ def _beside(line: str, seen: str, pairs: dict[int, int], at: int, step: int) -> 
             place = sign
         return place
     return None
+
+
+_YEAR = re.compile(r"(?:18|19|20|21)[0-9]{2}")
+
+
+def _contains_note(run: str, number: str) -> bool:
+    """A year alone may happen to end in the same digit as its note."""
+    return (len(run) > len(number) and not _YEAR.fullmatch(run)
+            and (run.startswith(number) or run.endswith(number)))
 
 
 def carry(text: str, raised: Raised) -> str | None:
@@ -781,6 +825,14 @@ def carry(text: str, raised: Raised) -> str | None:
         digits = _numbers(run.group())
         if len(digits) > len(number) and digits.startswith(number) and digits[len(number):] == figure.group():
             return None  # read already, before the figure it follows: "45.919/15" for "919/15.45"
+    if not raised.opening:
+        # Both readers can have swallowed the mark into the same figure.
+        # Check only the adjacent runs, never a matching number elsewhere on the line.
+        previous = re.search(r"(\d+)[.,:;%)]*\Z", text[:start])
+        following = re.match(r"\d+", text[end:])
+        if ((previous and _contains_note(previous[1], number))
+                or (following and _contains_note(following[0], number))):
+            return None
     if not re.fullmatch(r"[\u05d5\u05d9]{0,2}[^\u05d0-\u05eaA-Za-z]*", between):
         return None  # letters that the other reading has here
     if raised.after and before >= 0 and " " not in between:
@@ -832,6 +884,14 @@ def _only_number(old: str, new: str, mark: Raised) -> bool:
         elif left.endswith(" ") and not right.strip() and _LETTER.search(left) and not _HEBREW.search(left):
             # A separate number at the right edge of a Latin citation can be the label of a right-to-left note.
             continue
+        if mark.beside_four and mark.sure and not mark.opening and len(number) <= 2:
+            # In Hebrew prose the raised digits stand on the left. Undo just
+            # that visual-order run and the one separator, keeping every sign.
+            year = re.search(r"(?<!\d)(?<!\d[.,:/])(\d{4}) \Z", left)
+            if (year and _YEAR.fullmatch(year[1]) and mark.before.endswith(year[1])
+                    and not re.match(r"(?:[.,:/]\d|%)", right)
+                    and left[:year.start()] + number + year[1] + right == old):
+                return True
         if (left + right == old or left.endswith(" ") and left[:-1] + right == old
                 or right.startswith(" ") and left + right[1:] == old):
             return True
