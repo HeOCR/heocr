@@ -359,6 +359,11 @@ def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = ""
             rtl = default_rtl if around is None else around
     else:
         rtl = _is_rtl(text, block.direction, default_rtl)
+    if block.kind == "list_item" and block.level and block.tool in ("heocr.pptx", "heocr.html"):
+        # The level counts extra steps below the outer list. Cap the inset
+        # so a deep list still has room for text alongside its literal label.
+        inset = LIST_INDENT * (1 + min(8, max(0, block.level)))
+        return [_paragraph(text, rtl, page_break=page_break, indent=inset)]
     if block.kind == "heading":
         level = min(max(block.level or 1, 1), 6)
         return [_paragraph(text, rtl, style=f"Heading{level}", page_break=page_break)]
