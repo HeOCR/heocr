@@ -61,6 +61,8 @@ affected table. For a copy of the visible cells, use
 JSON and other exports still include the hidden data. See
 [Excel visibility](record.md#excel-visibility) before sharing a copy.
 
+In PowerPoint, a tall picture beside stacked text boxes can overlap both rows. When consecutive text boxes share a column and are vertically separate, their text runs from the top box down. A nested bullet carries its extra depth in `level`. Word indents the label and its text together, up to eight additional steps.
+
 ### Tesseract
 
 heocr needs Tesseract's `heb` model, and `eng` for the second reading of numbers.
