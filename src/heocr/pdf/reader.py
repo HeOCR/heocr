@@ -4479,6 +4479,12 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         _table_arithmetic(doc.blocks[first_block:])
     if drop:
         characters -= _drop_short_figures(doc, index, first_block)
+    if (doc._photo and doc._rtl and doc._order and _ordinary_reading(doc) and not time_up(doc)
+            and not _scanned(signals, flags, width, height)):
+        from heocr.pdf import photo_columns
+
+        if photo_columns.order(doc.blocks, first_block, image.width / scale, doc._order):
+            flags = flags + ["ocr_photo_columns"]
     # Ink says little about a photo: the desk, shadows and the paper's shading are dark too. What counts here is the text the
     # detector found and the reader could not read. The ink still decides, as before, whether other turns are looked at.
     unread = found.unread_share(pieces, read)

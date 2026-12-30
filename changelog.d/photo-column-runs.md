@@ -1,0 +1,1 @@
+- **Reading order on two-column photos.** Where long Hebrew paragraphs clearly share a gutter, the reader can finish the right column before starting the left. This keeps lines and table cells intact.
