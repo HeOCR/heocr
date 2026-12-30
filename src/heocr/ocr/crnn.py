@@ -1156,6 +1156,19 @@ def marks_onto(pointed, crops, texts, sure=None, *, arbitrate=False, modern=None
         added = [union_dagesh(text, other) for text, other in zip(out, modern, strict=True)]
         out = [text for text, _ in added]
         counts["dagesh_added"] = sum(n for _, n in added)
+    if isinstance(pointed, CrnnReader) and pointed.pointing_prior is None and texts:
+        from heocr.ocr.isolated_marks import V2, recover
+
+        if pointed.sha256 == V2 and pointed.convention in (None, "modern"):
+            added = 0
+            for i, line in enumerate(decoded):
+                if not line.taken or i in chosen or roomy[i] is not None or infer_convention(texts[i]) != "modern":
+                    continue
+                updated = recover(pointed, cuts[i], frames[i], out[i], count)
+                added += len(updated) - len(out[i])
+                out[i] = updated
+            if added:
+                counts["marks_added"] += added
     return out, counts
 
 

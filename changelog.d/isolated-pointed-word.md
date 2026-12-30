@@ -1,0 +1,1 @@
+- **A pointed word among bare words can keep more of its vowel marks.** The installed pointed reader checks the word on its own when it sees a faint mark in the line. It keeps the original letters and adds a mark only when both readings support it.
