@@ -19,7 +19,7 @@ from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order, logical_with_plain_quotes
 from heocr.ocr.convention import CONVENTIONS, CantillationRouter, infer_convention
 from heocr.ocr.settle import SURE, digits_gone, latin_line, maqaf_as_seen, mostly_latin, pointed_words, quotes_as_seen, round_letters, scan_punctuation, settle, signed, values
-from heocr.ocr.strokes import high_hyphens
+from heocr.ocr.strokes import high_hyphens, quote_shape
 from heocr.progress import counted
 
 SCHEMA = "heocr.crnn.line.v1"
@@ -642,13 +642,31 @@ class CrnnReader:
         return _canonical_mark_order(text, order) if self.canonical_marks else (text, order)
 
     def _with_high(self, reading: LineReading | None, crop, frames) -> LineReading | None:
-        """The reading with those of its hyphens that stand as high as a maqaf in the line's picture."""
-        if reading is None or not re.search("[א-ת][\u0591-\u05c7]*-", reading.text):
+        """Check high hyphens and the direction of curly double quotes against the printed strokes."""
+        if reading is None:
+            return None
+        quotes = "“" in reading.text or "”" in reading.text
+        if quotes:
+            from heocr.models import LINE_READER
+
+            quotes = getattr(self, "sha256", None) == LINE_READER.sha256
+        hyphens = re.search("[א-ת][\u0591-\u05c7]*-", reading.text)
+        if not quotes and not hyphens:
             return reading
         tokens = [int(token) for token in frames.argmax(axis=-1)]
         starts = [k for k, token in enumerate(tokens) if token and token != (tokens[k - 1] if k else 0)]
         text, order = self._output_logical(ctc_characters(tokens, self.alphabet)[0])
-        return reading._replace(high=high_hyphens(self._tensor(crop)[1], text, [(starts[k] + 0.5) * STRIDE for k in order]))
+        places = [(starts[k] + 0.5) * STRIDE for k in order]
+        ink = self._tensor(crop)[1]
+        if hyphens:
+            reading = reading._replace(high=high_hyphens(ink, text, places))
+        if quotes and text == reading.text:  # only when each model character still has its own place
+            chars = list(text)
+            for i, char in enumerate(text):
+                if char in "“”":
+                    chars[i] = quote_shape(ink, places[i]) or char
+            reading = reading._replace(text="".join(chars))
+        return reading
 
     def recognize_many(self, crops, *, word_confidence=False, alternatives=True):
         """Read lines as text, or return LineReading objects when scores are requested."""
