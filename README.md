@@ -265,6 +265,21 @@ Every entry has a scope (`document`, `page` or `block`), a reason, and where pos
 | `docx_unreadable`, `xlsx_unreadable`, `pptx_unreadable`, `html_unreadable`, `image_unreadable` | A file that does not parse |
 | `chart_not_read`, `smartart_not_read`, `xlsx_drawing_not_read`, `embedded_content_not_read` | Charts, drawings, frames and embedded objects |
 
+## Resuming a long PDF
+
+The CLI saves each finished page when you request at least ten pages of a PDF.
+After an interruption or a time limit, run the same command again. The message
+on standard error tells you which pages are safe and where they are stored.
+A changed file, engine version, model or option starts a new read. HeOCR runs
+the document-wide checks again, so the output covers the whole request.
+Give the reader enough time to finish at least one more page on each run.
+
+These files contain private text and layout evidence. They stay in the local
+user cache under `heocr/pdf-resume` and are removed after successful output.
+The next CLI read clears abandoned files after seven days of inactivity.
+Use `--no-resume` to skip saving and reusing pages. Short reads and Python
+library calls do not save pages.
+
 ## Limits
 
 Each limit, when reached, gives an `unread` entry or a flag:

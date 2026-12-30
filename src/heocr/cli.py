@@ -138,6 +138,7 @@ def _parser() -> argparse.ArgumentParser:
     documents.add_argument("--soffice", help="the LibreOffice program (soffice), when it is not on the PATH")
     documents.add_argument("--convert-timeout", type=float, metavar="SECONDS", help="time limit for one LibreOffice conversion (default: 180)")
     documents.add_argument("--max-pages", type=int, default=MAX_PAGES, metavar="N", help=f"read at most N pages or image frames (default: {MAX_PAGES}); the rest are reported unread")
+    documents.add_argument("--no-resume", action="store_true", help="do not save or reuse finished pages of long PDFs in your private local cache")
     documents.add_argument("--time-limit", type=float, metavar="SECONDS", help="stop reading a document after SECONDS (none by default); what is left is reported unread")
     common.add_argument("--ocr-lang", default="heb", help="Tesseract language list (default: heb; e.g. heb+eng)")
     engines.add_argument("--psm", type=int, default=3, help="Tesseract page segmentation mode (default: 3)")
@@ -388,6 +389,16 @@ def _run_with_signals(argv):
 
 
 def _main(argv: list[str] | None = None) -> int:
+    from heocr.pdf import resume
+
+    try:
+        with resume.command() as checkpoints:
+            return _command(argv, checkpoints)
+    except KeyboardInterrupt:
+        return 130
+
+
+def _command(argv, checkpoints) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["regress"]:
         from heocr.regress import main as regress
@@ -538,6 +549,7 @@ def _main(argv: list[str] | None = None) -> int:
     status, pointed_hint_shown, table_hint_shown, tesseract_hint_shown = 0, False, False, False
     csv_written: dict[str, str] = {}  # table file (one file on a case-blind disk) -> the input it came from
     for name, output in outputs:
+        checkpoints.prepare(args)
         try:
             source = _input_source(name)
             if fmt in ("hocr", "alto", "pdf"):
@@ -703,6 +715,9 @@ def _main(argv: list[str] | None = None) -> int:
                 if hasattr(sys.stdout, "reconfigure"):
                     sys.stdout.reconfigure(encoding="utf-8")
                 sys.stdout.write(out)
+            if checkpoints.file is not None and not output:
+                sys.stdout.flush()
+            checkpoints.stop(complete="time_limit_reached" not in doc.flags)
         except OSError as exc:
             where = f"{name}: " if len(outputs) > 1 else ""
             print(f"heocr: {where}{exc}", file=sys.stderr)

@@ -1267,6 +1267,7 @@ def _read_pdf(body: bytes, doc: Document) -> None:
     import pypdfium2 as pdfium
     import pypdfium2.version as pdfium_version
 
+    from heocr.pdf import resume
     from heocr.pdf.acroform import AcroForm
 
     doc.components["pypdfium2"] = str(pdfium_version.PYPDFIUM_INFO)
@@ -1314,7 +1315,10 @@ def _read_pdf(body: bytes, doc: Document) -> None:
                     raise OSError("PDF page could not be sampled") from exc
 
             routes.detect_pointed(doc, pages, preview)
-        for index in range(pages):
+        # Rebuild document-wide evidence above. Replay only raw page results,
+        # before any of the final passes can change earlier pages.
+        checkpoints = resume.restore(doc, pages, forms, digit_fonts)
+        for index in range(checkpoints.done if checkpoints else 0, pages):
             if time_up(doc):
                 pages_left_unread(doc, index, pages)
                 break
@@ -1336,6 +1340,8 @@ def _read_pdf(body: bytes, doc: Document) -> None:
                 del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
                 del doc.form_fields[first_field:]
                 _page_unreadable(doc, pdf, index, exc)
+                if checkpoints:
+                    checkpoints.save(doc, index)
                 continue
             failed = call_failures(doc) - failed
             record = doc.pages[-1]
@@ -1348,6 +1354,8 @@ def _read_pdf(body: bytes, doc: Document) -> None:
                 record.flags.append("ocr_call_failed")
                 record.signals["ocr_calls_failed"] = failed
             _report_page_text_losses(doc, record, first_unread)
+            if checkpoints:
+                checkpoints.save(doc, index)
         forms.finish(doc)
         doc.font_maps += digit_fonts.records()
         if doc.options.get("check_numbers"):
