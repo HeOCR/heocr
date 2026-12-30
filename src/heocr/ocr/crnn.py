@@ -19,7 +19,7 @@ from heocr.models import pin_sha256
 from heocr.ocr.bidi import logical_left_to_right, logical_with_order, logical_with_plain_quotes
 from heocr.ocr.convention import CONVENTIONS, CantillationRouter, infer_convention
 from heocr.ocr.settle import SURE, digits_gone, latin_line, maqaf_as_seen, mostly_latin, pointed_words, quotes_as_seen, round_letters, scan_punctuation, settle, signed, values
-from heocr.ocr.strokes import high_hyphens, low_dot_at_left
+from heocr.ocr.strokes import high_hyphens
 from heocr.progress import counted
 
 SCHEMA = "heocr.crnn.line.v1"
@@ -287,6 +287,8 @@ def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: b
         english = re.search("[A-Za-z]{2}", reading.left) and not re.search("[א-ת]", reading.left + first)
         if english or near(reading.left) > near(reading.text) and not (
                 _right_to_left_list(reading.left, first) and not (english_above and english_above())):
+            from heocr.ocr.strokes import low_dot_at_left
+
             # A date on a line of its own can end a sentence. Prefer its closing stop only when
             # the two orders differ by that dot alone and the ink puts it before the first digit.
             if not (crop and reading.left == first and _DATE_AFTER_DOT.fullmatch(first)
