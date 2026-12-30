@@ -345,10 +345,6 @@ class _Reader:
         self.external_images = 0
         self.image_labels: dict[int, bool] = {}  # id(link or button) -> needs a fallback label
         self.used_alt = False
-        self.control_names: set[str] = set()
-        self.visible: str | None = None
-        self.label_budget = MAX_HTML_CHARS
-        self.control_letters = 0
         self.embedded = 0
         self.form_controls = 0
 
@@ -506,34 +502,6 @@ class _Walker:
                 self.r.empty_headings += 1
             return
         self.children(element, ctx)  # inline
-        if tag in ("button", "a") and element.attrs.get("aria-label"):
-            self.control_label(element, ctx)
-
-    def control_label(self, element: _El, ctx: _Ctx) -> None:
-        """Supply a missing name once, after giving visible text and image alt priority."""
-        attrs = element.attrs
-        if ((element.tag == "a" and "href" not in attrs) or attrs.get("aria-labelledby")
-                or "disabled" in attrs or attrs.get("tabindex") == "-1"
-                or attrs.get("role", "").lower() in ("presentation", "none")
-                or _raw_text(element) or any(e.tag in ("img", "a", "button") for e in element.iter() if e is not element)):
-            return
-        name = " ".join(attrs["aria-label"].split())
-        key = name.casefold()
-        if not 1 <= len(name) <= 256 or not _LETTER.search(name) or key in self.r.control_names:
-            return
-        if self.r.visible is None:
-            root = element
-            while root.parent is not None:
-                root = root.parent
-            self.r.visible = " ".join(_raw_text(root).split()).casefold()
-        # Bound repeated searches on large, control-heavy pages.
-        self.r.label_budget -= len(self.r.visible)
-        if self.r.label_budget < 0 or key in self.r.visible:
-            return
-        if ctx.role != "navigation":
-            self.r.control_letters += _letters(name)
-        self.r.control_names.add(key)
-        self.pieces.append(" " + name + " ")
 
     # -- pieces ----------------------------------------------------------------
     def is_margin(self, element: _El, ctx: _Ctx) -> bool:
@@ -936,8 +904,6 @@ def read_html(body: bytes, doc: Document) -> None:
     blocks = _Walker(reader, _Ctx()).run(builder.root, _Ctx())
     doc.blocks.extend(blocks)
 
-    if reader.control_names:
-        doc.flags.append("html_control_label")
     if reader.used_alt:
         doc.flags.append("html_image_label")
     if reader.hidden_letters:
@@ -954,8 +920,7 @@ def read_html(body: bytes, doc: Document) -> None:
     if reader.embedded:
         doc.unread.append(Unread(scope="document", reason="embedded_content_not_read", detail=f"{reader.embedded} frames or embedded objects (not fetched)"))
     scripts = _scripts(builder.root)
-    # A label alone cannot prove a scripted page had any visible body.
-    letters = max(0, _body_letters(blocks) - reader.control_letters)
+    letters = _body_letters(blocks)
     if scripts and letters < SCRIPT_MIN_LETTERS:
         doc.unread.append(
             Unread(
