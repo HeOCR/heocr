@@ -18,7 +18,8 @@
   - booleans as TRUE/FALSE, error values as written (flagged ``formula_error``).
 - **Merged cells** are spans: the top-left cell gets ``colspan``/``rowspan``, and positions it
   covers in later rows hold empty ``merged_above`` cells, as in the other routes.
-  The ``xlsx_merge_spans`` opt-in retains otherwise empty axes inside bounded merges.
+  Spreadsheet export retains blank axes inside bounded merges. The ``xlsx_merge_spans``
+  opt-in also retains those axes in the record and other views.
 - **Direction:** a sheet shown right to left (``sheetView rightToLeft``) is an RTL table.
 - **Hidden sheets, rows and columns are read and flagged** (``hidden_sheet`` on the table,
   ``hidden_row`` / ``hidden_column`` on cells), never dropped silently.
@@ -45,6 +46,7 @@ import io
 import posixpath
 import re
 import zipfile
+from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 import defusedxml
@@ -562,6 +564,83 @@ def _merge_spans(cells, merges, rows_kept, cols_kept):
     return spans, covered, skipped
 
 
+@dataclass
+class _MergeLayout:
+    """Source axes for export only. Keep no second copy of the cells."""
+
+    rows: list[int]
+    columns: list[int]
+    height: int
+    width: int
+    spans: dict[tuple[int, int], tuple[int, int]]
+
+
+def _export_layout(cells, merges, *, split):
+    rows = sorted({r for r, _ in cells})
+    cols = sorted({c for _, c in cells})
+    axes = _merge_axes(cells, merges, rows, cols)
+    if axes is None or len(axes[1]) > MAX_COLUMNS:
+        return None
+    spans, _, skipped = _merge_spans(cells, merges, *axes)
+    if skipped:
+        return None
+    # A gap before a restored heading changes its address too. Keep source
+    # coordinates on these tables only. Never extend a distant sparse cell
+    # into an unbounded rectangle or pay for gaps across split tables.
+    height, width = axes[0][-1] + 1, axes[1][-1] + 1
+    if (not split and rows[0] >= 0 and cols[0] >= 0 and height <= 1_048_576 and width <= MAX_COLUMNS
+            and height * width <= MAX_SHEET_CELLS and height * width <= 8 * len(axes[0]) * len(axes[1])):
+        source_spans = {(axes[0][i], axes[1][j]): span for (i, j), span in spans.items()}
+        return _MergeLayout(rows, cols, height, width, source_spans)
+    # Keep the bounded full spans even when absolute placement would be unsafe.
+    return _MergeLayout([bisect.bisect_left(axes[0], r) for r in rows],
+                        [bisect.bisect_left(axes[1], c) for c in cols],
+                        len(axes[0]), len(axes[1]), spans)
+
+
+def for_workbook(block: Block) -> Block:
+    """Project the live compact grid onto its retained axes without modifying any copy view."""
+    layout = block._xlsx_layout
+    if layout is None or not block.cells or len(block.cells) != len(layout.rows):
+        return block
+    positions = {}
+    for r, row in zip(layout.rows, block.cells):
+        j = 0
+        for cell in row:
+            if j >= len(layout.columns):
+                return block
+            if "merged_above" not in cell.flags and (cell.text or cell.flags or cell.rowspan > 1 or cell.colspan > 1):
+                positions[r, layout.columns[j]] = cell
+            j += cell.colspan
+        if j != len(layout.columns):
+            return block
+
+    rows = []
+    blank = Cell("")  # The writer only reads these placeholders.
+    # Word's shared grid builder supplies vertical continuations for omitted positions.
+    until = {}
+    for r in range(layout.height):
+        row = []
+        c = 0
+        while c < layout.width:
+            if c in until and r < until[c][0]:
+                c += until[c][1]
+                continue
+            height, width = layout.spans.get((r, c), (1, 1))
+            cell = positions.get((r, c))
+            if cell is None:
+                row.append(blank)
+            elif (height, width) == (cell.rowspan, cell.colspan):
+                row.append(cell)
+            else:
+                row.append(replace(cell, rowspan=height, colspan=width))
+            if height > 1:
+                until[c] = r + height, width
+            c += width
+        rows.append(row)
+    return replace(block, cells=rows, _xlsx_layout=None)
+
+
 class _Book:
     def __init__(self, body: bytes, doc: Document) -> None:
         self.pkg = _Package(body)
@@ -772,6 +851,8 @@ class _Book:
             if table is not None:
                 if state != "visible":
                     table.flags.append("hidden_sheet")
+                if part_merges and not (expand or dropped_cells or dropped_merges):
+                    table._xlsx_layout = _export_layout(part_cells, part_merges, split=len(parts) > 1)
                 if len(parts) > 1:
                     table.flags.append("split_at_empty_rows")
                 blocks.append(table)

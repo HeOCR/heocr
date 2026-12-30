@@ -217,6 +217,8 @@ class Block:
     half: str | None = None  # a PDF spread split in two (D4c): "right" or "left", the page it belongs to
     slide: int | None = None  # PPTX (D4e): the slide's number as shown, from 1
     _cell_repairs: Any = field(default=None, repr=False, compare=False)  # PDF tables: repairs made in cells, logged by the reader
+    # XLSX-only projection from compact table positions to the source merge grid.
+    _xlsx_layout: Any = field(default=None, repr=False, compare=False, kw_only=True)
     _scan_signature: Any = field(default=None, repr=False, compare=False)  # a scan table's ink, for heocr.pdf.scanlinks
 
     def to_dict(self, index: int) -> dict[str, Any]:

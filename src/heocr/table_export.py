@@ -1,6 +1,7 @@
 """A document's tables as data files: one CSV per table, or one XLSX workbook with a sheet per table (D3g).
 
-Each table is written 1 to 1 as the record holds it:
+Workbook export restores bounded blank axes inside native XLSX merges. CSV keeps
+the compact grid in the record. In both formats:
 
 - **Positions:** the logical grid, column 0 first. That is the start column: the rightmost one in a right-to-left
   table. Rows are padded to the table's width, so every row has the same number of fields.
@@ -140,7 +141,9 @@ def _sheet_name(block: "Block", number: int) -> str:
 
 def to_xlsx(doc: "Document") -> bytes:
     """Every table in ``doc`` as a sheet of one workbook (an empty workbook has one empty sheet)."""
-    blocks = tables(doc)
+    from heocr.xlsx import for_workbook
+
+    blocks = [for_workbook(block) for block in tables(doc)]
     default_rtl = bool(getattr(doc, "_rtl", True))
     sheets = [(_sheet_name(b, i + 1), _sheet(b, default_rtl)) for i, b in enumerate(blocks)]
     if not sheets:
