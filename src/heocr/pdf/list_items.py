@@ -34,6 +34,7 @@ their sections between them are not a list. A line with dot leaders (a table of 
 
 from dataclasses import replace
 import re
+from statistics import median
 
 from heocr.contract import Block, Document, Line
 from heocr.pdf.document_roles import _split_safe
@@ -143,6 +144,17 @@ def _sequences(lines: list[tuple[Line, bool, int]], loose: dict[int, int] | None
     to the next one. ``2.1.`` right under ``2.`` counts on too. ``loose`` counts, for each line, the lines
     before it that belong to no item: a sequence breaks where more than ``_LOOSE`` of them stand between two markers."""
     found = [(line, rtl, page, m) for line, rtl, page in lines if (m := _wide_marker(line.text, rtl))]
+    # Numbered notes below a table can arrive as ordinary body blocks. Only
+    # extend the marker vocabulary at the page's usual text size or larger.
+    pages = {page for _, _, page, m in found if m[0].endswith("(") or m[0] == "◼"}
+    if pages:
+        heights = {page: [] for page in pages}
+        for line, _, page in lines:
+            if page in pages:
+                heights[page].append(line.bbox[3] - line.bbox[1])
+        minimum = {page: 0.9 * median(sizes) for page, sizes in heights.items()}
+        found = [(line, rtl, page, m) for line, rtl, page, m in found
+                 if not (m[0].endswith("(") or m[0] == "◼") or line.bbox[3] - line.bbox[1] >= minimum[page]]
     lists: list[dict] = []
     member: set[int] = set()
     for line, rtl, page, (_, path, style, _) in found:

@@ -151,6 +151,12 @@ class PdfWideListsTest(unittest.TestCase):
             with self.subTest(rows=rows):
                 self.assertEqual(self.items(_page(*rows)), [])
 
+    def test_unlabelled_small_print_below_the_body_is_not_a_list(self):
+        page = _page("בגינה גדלו עצים רבים", "הפירות נאספו בסלים", "הסלים נשלחו לשוק")
+        page.lines.extend([TextLine("1) הנתון כולל גם שקדים", RIGHT, 160, size=9),
+                           TextLine("2) הקטיף נערך בסתיו", RIGHT, 148, size=9)])
+        self.assertEqual(self.items(page), [])
+
     def test_tables_and_footnotes_do_not_form_a_sequence(self):
         from heocr.contract import Block, Line
         from heocr.pdf.list_items import mark
