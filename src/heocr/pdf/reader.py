@@ -1348,6 +1348,11 @@ def _read_pdf(body: bytes, doc: Document) -> None:
         if forms is not None:
             forms.close()
         pdf.close()
+    if doc.pages and all("heocr_search_layer" in p.flags for p in doc.pages):
+        # The layer already preserves physical OCR blocks and their roles.
+        # Keep the same paragraph joining rules in the plain view.
+        doc._plain_blocks = tuple(replace(b, source="ocr") for b in doc.blocks)
+        return
     if doc.options.get("repairs", True):
         _repair_rtl_brackets(doc)
         _repair_latin_wraps(doc)
@@ -1780,6 +1785,11 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
                digit_fonts: DigitFonts | None = None) -> None:
     digit_fonts = digit_fonts if digit_fonts is not None else DigitFonts()
     text = page_text(page, eth_fonts, font_maps, shifted=shifted, digit_fonts=digit_fonts, repair=doc.options.get("repairs", True))
+    if "HeOCRBlank" in text.fonts and not doc.options.get("force_ocr"):
+        from heocr.pdf.search_read import read_layer
+
+        if read_layer(doc, index, page):
+            return
     settled = _settle_unsure_digits(doc, page, text, digit_fonts) if text.misdrawn_digits else {}
     width, height = page.get_size()  # after the frame: a page whose CropBox shows nothing has its MediaBox by now
     stats = object_stats(page)
