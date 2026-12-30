@@ -1141,6 +1141,38 @@ class DetectorFileTest(unittest.TestCase):
             self.assertIsNone(pieces.detector_for(doc))
         self.assertEqual(doc.flags, ["photo_detector_unavailable"])
 
+    def test_detector_file_and_session_failures_use_the_cached_fallback(self):
+        import hashlib
+        from dataclasses import replace
+
+        body = b"invented detector"
+        model = replace(models.PHOTO_DETECTOR, sha256=hashlib.sha256(body).hexdigest(), size=len(body))
+        with tempfile.TemporaryDirectory() as folder:
+            for stage in ("locate", "read", "runtime", "session", "inputs"):
+                path = Path(folder) / f"{stage}.onnx"
+                doc = mock.Mock(_ocr_engines={}, components={}, flags=[])
+                runtime = mock.Mock()
+                if stage != "read":
+                    path.write_bytes(body)
+                if stage == "session":
+                    runtime.InferenceSession.side_effect = RuntimeError("private backend detail")
+                elif stage == "inputs":
+                    runtime.InferenceSession.return_value.get_inputs.return_value = []
+                with (self.subTest(stage=stage), mock.patch.object(models, "PHOTO_DETECTOR", model),
+                      mock.patch.object(models, "locate", return_value=path) as locate,
+                      mock.patch("heocr._onnx.runtime", return_value=runtime) as backend):
+                    if stage == "runtime":
+                        backend.side_effect = OSError("cannot load native library")
+                    if stage == "locate":
+                        locate.side_effect = PermissionError("private path")
+                    self.assertIsNone(pieces.detector_for(doc, flag=False))
+                    self.assertEqual(doc.flags, [])
+                    self.assertIsNone(pieces.detector_for(doc))
+                    self.assertIsNone(pieces.detector_for(doc))
+                    self.assertEqual(doc.flags, ["photo_detector_unavailable"])
+                    self.assertEqual(doc.components, {})
+                    locate.assert_called_once()
+
     def detector_in(self, cache, packaged, cache_bytes, packaged_bytes):
         """detector_for with made-up files; the detector is a stand-in that records which file it was given."""
         import hashlib

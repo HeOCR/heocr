@@ -778,6 +778,7 @@ class HandwritingPageReader:
     nc_pins: dict | None = None
     rectification: str | None = None
     load_error: int = 0
+    load_status: str | None = field(default=None, init=False)
     memo: tuple | None = field(default=None, repr=False)  # (image key, lines) from ``segmenter_turn``, used once
 
     def _flat_read(self, doc, image) -> tuple[PageReading, list[list[float]]] | None:
@@ -840,6 +841,7 @@ class HandwritingPageReader:
                     self.load_error = 2
                 else:
                     self.load_error = 3
+                self.load_status = "hw_page_segmenter_unavailable" if self.segmenter is None else "handwriting_reader_unavailable"
                 self.segmenter, self.reader, self.load_failed = None, None, True
 
     def read(self, doc, image, *, mapped_only=False) -> tuple[str, list]:
@@ -873,7 +875,7 @@ class HandwritingPageReader:
             return "hw_page_time_limit", []
         self._load(doc)
         if self.segmenter is None:
-            return "hw_page_segmenter_unavailable", []
+            return self.load_status or "hw_page_segmenter_unavailable", []
         if time_up(doc):
             return "hw_page_time_limit", []
         flat = None
@@ -1433,8 +1435,9 @@ def read_notebook(doc: Document, image, page: Page, scale: float, reader: Handwr
     reader._load()
     metrics.update(model_loaded=int(reader.reader is not None), load_error=reader.load_error)
     if reader.reader is None:
-        if "handwriting_reader_unavailable" not in doc.flags:
-            doc.flags.append("handwriting_reader_unavailable")
+        status = reader.load_status or "handwriting_reader_unavailable"
+        if status not in doc.flags:
+            doc.flags.append(status)
         return False
     # Share the model, never the page-specific guides or last reading.
     trial = replace(reader, config=replace(reader.config, rectify=False), segmenter=NotebookSegmenter(lines))
