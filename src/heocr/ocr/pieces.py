@@ -160,7 +160,9 @@ class Detector:
         options.add_session_config_entry("session.intra_op.allow_spinning", "0")  # idle threads sleep: other work may need the CPU
         options.log_severity_level = 3
         self.sha256 = sha256
-        self._session = onnxruntime.InferenceSession(data, options, providers=["CPUExecutionProvider"])
+        from heocr._image_batch import photo_session
+
+        self._session = photo_session(onnxruntime, data, options)
         self._input = self._session.get_inputs()[0].name
         self._last: tuple | None = None  # the last image looked at, as a digest, and its pieces
 
