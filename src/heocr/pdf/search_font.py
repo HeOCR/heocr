@@ -11,6 +11,11 @@ from ctypes import c_ubyte
 from struct import iter_unpack, pack
 
 
+# OCR line boxes often touch or overlap. Keep the invisible selection
+# centered on the print, with a gap so viewers can distinguish adjacent lines.
+LINE_FRACTION = .6
+
+
 def _checksum(data):
     return sum(v for v, in iter_unpack(">I", data)) & 0xffffffff
 

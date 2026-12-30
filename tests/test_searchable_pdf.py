@@ -49,7 +49,9 @@ class SearchablePdfTest(unittest.TestCase):
                         index, count = search.get_next()
                         self.assertEqual(count, 4)
                         x, y, r, b = frame_of(page).box(*text.get_charbox(index, loose=True))
-                        self.assertTrue(30 <= (x + r) / 2 <= 320 and 40 <= (y + b) / 2 <= 60)
+                        self.assertTrue(30 <= (x + r) / 2 <= 320)
+                        self.assertAlmostEqual((y + b) / 2, 50, delta=1)
+                        self.assertLess(b - y, 16)  # adjacent lines must leave a selection gap
                 self.assertEqual(heocr.extract(out, ocr=False).text, doc.text)
 
     def test_picture_and_cli(self):

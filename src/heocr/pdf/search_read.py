@@ -12,6 +12,7 @@ from itertools import groupby
 from heocr.contract import Block, Cell, Line, Page
 from heocr.page_geometry import union
 from heocr.pdf.frame import frame_of
+from heocr.pdf.search_font import LINE_FRACTION
 
 
 def _value(mark, key, limit):
@@ -60,7 +61,9 @@ def _lines(page, textpage):
         _, baseline = frame.point(matrix.e, matrix.f)
         size = obj.get_font_size()
         if box[1] <= baseline <= box[3] and abs(box[3] - box[1] - size) < size * .02:
-            box[1], box[3] = baseline - .8 * size, baseline + .2 * size
+            centre = baseline - .3 * size
+            half = size / (2 * LINE_FRACTION)
+            box[1], box[3] = centre - half, centre + half
         yield (group, role, rows), cell, Line(text, box, "rtl" if rtl == "1" else "ltr")
 
 

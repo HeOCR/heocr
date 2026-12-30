@@ -118,9 +118,9 @@ def _matrix(page, record, box, advance):
     x, y, r, b = max(x, 0), max(y, 0), min(r, width), min(b, height)
     if r <= x or b <= y:
         raise ValueError("Searchable PDF line is outside its page")
-    h = b - y
+    h = (b - y) * search_font.LINE_FRACTION
     a = (r - x) / advance
-    v = y + .8 * h
+    v = (y + b) / 2 + .3 * h
     return {
         0: (a, 0, 0, 1, left + x, top - v),
         90: (0, a, -1, 0, left + v, bottom + x),
