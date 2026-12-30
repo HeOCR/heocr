@@ -130,6 +130,13 @@ Only `body` (and `textbox`) make up `doc.text`'s main flow. The other roles foll
 | `ocr` | OCR (`tool` names the engine; `ocr` gives its settings and confidence) |
 | `none` | Nothing was read (with an unread entry) |
 
+**Printed OCR headings.** A larger Hebrew opening line above aligned prose can become a
+`kind: "heading"` block with `role: "body"` and `level: 1`. The level gives a single
+heading style. It does not imply a section hierarchy. The heading and page carry
+`ocr_printed_heading`, and `signals.ocr_printed_headings` counts the headings on that page.
+When the title shared a block with the prose, both parts have `ocr_heading_split` and
+their own boxes and layout scores. The original lines stay in order.
+
 **Headings across a page break.** With `join_tables` (`--join-tables`), a heading left at the very bottom of a page
 is linked to the paragraph that opens the next page, which it introduces. The heading is a `heading` block, or one
 short line of words that does not end as a sentence does; it is the page's lowest `body` or `textbox` block and ends in
