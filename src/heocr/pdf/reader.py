@@ -1975,7 +1975,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
             pieces += [(half, part, None) for part in cut] if cut else [(half, Part(atoms, region_tables), built if half is None else None)]
         for half, part, lines_built in pieces:
             first = len(doc.blocks)
-            region = _read_region(doc, index, part.atoms, part.tables, lines_built, repairs_on, height)
+            region = _read_region(doc, index, part.atoms, part.tables, lines_built, repairs_on, height, text.repainted)
             if part.column:
                 region["selection_safe"] = False
                 if COLUMN_MAJOR not in body_flags:
@@ -2111,7 +2111,7 @@ def _ocr_table_proposals(doc: Document, index: int, image, scale: float, grids, 
 
 
 def _read_region(doc: Document, index: int, atoms: list[Atom], tables, built: PageLines | None, repairs_on: bool,
-                 page_height: float | None = None) -> dict:
+                 page_height: float | None = None, repainted=()) -> dict:
     """Read one region of a text-layer page (the page, or one half of a spread): ruled tables,
     side-by-side rows, then lines. Blocks are appended in reading order, tables by their top edge."""
     t_blocks, body_atoms, in_tables, rejected, grids = table_blocks(index, atoms, tables, doc._rtl, repairs_on)
@@ -2131,6 +2131,11 @@ def _read_region(doc: Document, index: int, atoms: list[Atom], tables, built: Pa
     selection_safe = True
     unruled = False
     for segment in segments:
+        if segment.kind == "table" and repainted:
+            from heocr.pdf.overpaint import paragraph_with_notes
+
+            if paragraph_with_notes(segment.block, repainted):
+                segment = Segment("lines", segment.atoms)
         if segment.kind == "table":
             _log_cell_repairs(doc, segment.block)
             doc.blocks.append(segment.block)

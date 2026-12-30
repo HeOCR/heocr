@@ -1,14 +1,21 @@
 """An invented notice with selectable type below a drawn rectangle."""
 
-def notice(*, cover="1 g 30 130 390 45 re f", again="Garden permit 473", shade="", dx=40):
+def notice(*, cover="1 g 30 130 390 45 re f", again="Garden permit 473", shade="", dx=40, margins=False, amounts=False):
     def text(x, y, value):
         return f"BT /F1 14 Tf {x} {y} Td ({value}) Tj ET"
 
+    def passage(offset):
+        return " ".join(text(x + offset, y, label) for x, y, label in [
+            (40, 163, "Read this before opening the gate."),
+            (40, 146, "Side gate"), (40, 129, "Please leave it by the door."),
+            (310, 163, "193" if amounts else "Note A"), (310, 146, "312" if amounts else "East path"), (310, 129, "176" if amounts else "Note B"),
+        ])
+
     stream = "\n".join([
         text(50, 210, "Public notice for the garden"),
-        text(50, 145, "Garden permit 473"),
+        passage(0) if margins else text(50, 145, "Garden permit 473"),
         f"q {cover} Q",
-        f"q {shade} {text(50 + dx, 145, again)} Q" if again else "",
+        passage(dx) if margins else f"q {shade} {text(50 + dx, 145, again)} Q" if again else "",
         text(50, 80, "Please use the side entrance."),
     ]).encode("ascii")
     objects = [

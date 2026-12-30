@@ -15,6 +15,18 @@ class Overpaint(unittest.TestCase):
         line = next(line for block in doc.blocks for line in block.lines or [] if "473" in line.text)
         self.assertAlmostEqual(line.bbox[0], 90, delta=2)
 
+    def test_margin_notes_beside_repainted_sentences_stay_text(self):
+        doc = heocr.extract(notice(margins=True, cover="1 g 20 110 400 80 re f"), ocr=False)
+        self.assertIn("text_repainted", doc.pages[0].flags)
+        self.assertFalse(any(b.kind == "table" for b in doc.blocks))
+        self.assertEqual(doc.text.count("opening the gate."), 1)
+        self.assertEqual(doc.text.count("Note A"), 1)
+
+    def test_amounts_still_make_a_table(self):
+        doc = heocr.extract(notice(margins=True, amounts=True, cover="1 g 20 110 400 80 re f"), ocr=False)
+        self.assertIn("text_repainted", doc.pages[0].flags)
+        self.assertTrue(any(b.kind == "table" for b in doc.blocks))
+
     def test_uncertain_or_unrelated_drawings(self):
         for options in (
             {"cover": ""}, {"cover": "1 g -20 130 500 45 re f"}, {"cover": "1 g 30 130 60 45 re f"},

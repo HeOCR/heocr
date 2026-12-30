@@ -191,3 +191,23 @@ def _covered(raw, page, textpage, frame, count):
     report = {"bbox": [round(z, 2) for z in frame.box(*cover)], "objects": len(found),
               "chars": sum(len(run.glyphs) for run in found)}
     return {run.address for run in found}, [report]
+
+
+
+def paragraph_with_notes(table, covers):
+    """A repainted sentence beside short margin notes can suggest a grid of aligned rows.
+    Prefer lines when only the prose column has figures. Ruled tables never come here.
+    """
+    if not table.bbox or not table.cells:
+        return False
+    x, y, u, v = table.bbox
+    if not any(left <= x + 0.1 and top <= y + 0.1 and right >= u - 0.1 and bottom >= v - 0.1
+               for left, top, right, bottom in (cover["bbox"] for cover in covers)):
+        return False
+    for col, cells in enumerate(zip(*table.cells)):
+        if not any(len(c.text.split()) >= 5 and c.text.rstrip().endswith((".", ":", ";")) for c in cells):
+            continue
+        labels = [c.text for row in table.cells for j, c in enumerate(row) if j != col and c.text.strip()]
+        if labels and all(len(t.split()) <= 3 and not any(ch.isdigit() for ch in t) for t in labels):
+            return True
+    return False
