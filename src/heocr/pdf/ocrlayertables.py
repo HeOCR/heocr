@@ -90,6 +90,12 @@ def text_grids(gray, scale: float, known: list[Table], atoms: list) -> tuple[lis
     counts = gray.histogram()
     if level <= INK_LEVEL or sum(counts[:level]) > GRID_DARK_SHARE * sum(counts):
         return [], False
+    found, unresolved = _light_grids(gray, scale, level, known, atoms)
+    found.extend(_labelled_questions(gray, scale, level, known + found, atoms))
+    return found, unresolved
+
+
+def _light_grids(gray, scale: float, level: int, known: list[Table], atoms: list) -> tuple[list[Table], bool]:
     found, refused = [], []
     for table in _tables_at(gray, scale, level):
         if _overlaps(table, known + found):
@@ -130,6 +136,54 @@ def _light_siblings(gray, scale: float, level: int, taken: list[Table], atoms: l
                     and not _shaded(gray, scale, table, level)):
                 table.flags += ["table_light_grid", "table_faint_sibling"]
                 found.append(table)
+    return found
+
+
+def _rtl_word(letters: list) -> str:
+    """Only a single Hebrew word, in reading order regardless of the PDF stream order."""
+    words = visual_words(letters)
+    return "".join(a.text for a in reversed(words[0])) if len(words) == 1 else ""
+
+
+def _answered(table: Table, letters: list) -> bool:
+    """A question at the right edge and a printed yes or no in the very next cell."""
+    if len(table.xs) not in (3, 4) or any(len(row) != len(table.xs) - 1 for row in table.rows):
+        return False
+
+    def inside(cell):
+        x, y, r, b = cell["box"]
+        return [a for a in letters if x < a.cx < r and y < a.cy < b]
+
+    if any(c["placeholder"] for row in table.rows for c in row):
+        return False
+    question = inside(table.rows[-1][-1])
+    if not any(a.text == "?" for a in question) or not any(a.text.isalpha() for a in question):
+        return False
+    if _rtl_word(inside(table.rows[-1][-2])) not in ("כן", "לא"):
+        return False
+    if len(table.rows) == 1:
+        return True
+    header = table.rows[0]
+    return _rtl_word(inside(header[-1])) == "שאלה" and _rtl_word(inside(header[-2])) == "תשובה"
+
+
+def _labelled_questions(gray, scale: float, level: int, known: list[Table], atoms: list) -> list[Table]:
+    """A header and one answer can be tall enough together, but each half of a divider
+    stops at the header rule. Only search for short strokes when the layer has both labels."""
+    if not any(a.text == "?" and not any(t.bbox[0] < a.cx < t.bbox[2] and t.bbox[1] < a.cy < t.bbox[3] for t in known)
+               for a in atoms):
+        return []
+    words = {"".join(a.text for a in reversed(w)) for w in visual_words(atoms)}
+    if not {"שאלה", "תשובה"} <= words or not words.intersection(("כן", "לא")):
+        return []
+    horizontal, _ = image_rulings(gray, scale, level)
+    short = short_verticals(gray, scale, level, (0, 0, *gray.size))
+    found = []
+    for table in _tables_at(gray, scale, level, (horizontal, short)):
+        if (len(table.rows) == 2 and not _overlaps(table, known + found)
+                and _answered(table, atoms) and _filled(table, atoms) and not _shaded(gray, scale, table, level)):
+            table.flags.append("table_light_grid")
+            found.append(table)
     return found
 
 
@@ -188,6 +242,9 @@ def _filled(table: Table, atoms: list, sibling: bool = False) -> bool | None:
                 break
     if 2 * len(held) < len(cells) or not cells:
         return False
+    if (len(table.rows) == 1 and "table_short_grid" in table.flags and not across
+            and _answered(table, letters) and not _cuts_word(cells, letters)):
+        return True
     columns = len(table.xs) - 1
     with_text = {id(cells[i]) for i in held}
     rows_filled = sum(sum(id(cell) in with_text for cell in row) >= 2 for row in table.rows)

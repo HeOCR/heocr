@@ -1,0 +1,1 @@
+- **Searchable PDF tables.** Keep a short, faint row with a Hebrew question and a yes or no answer in its cells, including when the column labels sit directly above it.
