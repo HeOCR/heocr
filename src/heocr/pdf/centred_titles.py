@@ -1,4 +1,4 @@
-"""A short, centred title with its own underline above native Hebrew prose.
+"""Underlined titles and isolated display headings above native Hebrew prose.
 
 Word can print the underline as a thin filled rectangle. Keep the evidence from
 the table reader's existing rulings, then let lists, frames and margin roles
@@ -9,6 +9,7 @@ across a column or a row of links doesn't establish a title.
 from bisect import bisect_left
 from collections import Counter, defaultdict
 import re
+from statistics import median
 
 from heocr.contract import Block, Document, Line
 from heocr.pdf.document_roles import _split_safe
@@ -76,8 +77,41 @@ def _title(lines: list[Line], others: list[Line], width: float) -> bool:
     return follows
 
 
+def _sections(rows: list[tuple[Block, Line]], width: float, height: float, counts: Counter):
+    """A distinct, larger line separated from what precedes it and aligned with prose below."""
+    body = [line.bbox[3] - line.bbox[1] for block, line in rows
+            if block.kind == "text" and block.role == "body" and len(line.text.split()) >= 6
+            and line.bbox[2] - line.bbox[0] >= .35 * width and line.bbox[3] > line.bbox[1]]
+    if len(body) < 4:
+        return
+    ordinary = median(body)
+    ordered = sorted(rows, key=lambda pair: pair[1].bbox[1])
+    previous = 0.
+    for (block, line), (below, following) in zip(ordered, ordered[1:]):
+        x, top, right, bottom = line.bbox
+        h = bottom - top
+        gap = top - previous
+        previous = max(previous, bottom)
+        if (h < 1.3 * ordinary or gap <= .5 * h or not .05 * height < top < .85 * height
+                or not .09 * width < right - x < .84 * width or len(block.lines) != 1
+                or line._pdf_title_rule or not _split_safe(block)):
+            continue
+        left, y, end, _ = following.bbox
+        if (below.kind != "text" or below.role != "body" or not -.3 * h <= y - bottom < 4 * h
+                or end - left < .35 * width or len(following.text.split()) < 5
+                or min(abs(end - right), abs((x + right - width) / 2)) > .04 * width):
+            continue
+        text = line.text.strip()
+        if (counts[text] != 1 or len(re.findall("[א-ת]", text)) < 7 or len(text.split()) > 13
+                or len(text) > 120 or text[0].isdigit() or text.endswith((".", ",", ":", ";", "?", "!"))
+                or "_" in text or _wide_marker(text) or _FIELD.search(text) or _LINK.search(text)
+                or _CAPTION.match(text) or _DATE.fullmatch(text) or _SIGNED.match(text) or _FORMULA.fullmatch(text)):
+            continue
+        yield block, line
+
+
 def mark(doc: Document) -> bool:
-    """Split only one unambiguous title per page, keeping plain text intact."""
+    """Allow one underlined title per page and standalone sections, keeping plain text intact."""
     pages = {p.index: p for p in doc.pages}
     rows: dict[int, list[tuple[Block, Line]]] = defaultdict(list)
     for block in doc.blocks:
@@ -103,6 +137,11 @@ def mark(doc: Document) -> bool:
         if counts[text] == 1:
             marks = {id(line): (0, 1) for line in lines}
             pieces[id(block)] = _split(block, marks, {0}, flag="pdf_centred_title")
+    occurrences = Counter(line.text.strip() for lines in rows.values() for _, line in lines)
+    for index, page_lines in rows.items():
+        page = pages[index]
+        for block, line in _sections(page_lines, page.width, page.height, occurrences):
+            pieces[id(block)] = _split(block, {id(line): (0, 2)}, {0}, flag="pdf_display_section")
     if not pieces:
         return False
     if doc._plain_blocks is None:
