@@ -363,10 +363,12 @@ def _terminate(signum, frame) -> None:
 def main(argv: list[str] | None = None) -> int:
     """The command line. SIGTERM ends it with status 143 after the usual clean-up; library use installs no handler."""
     from heocr import _updates
+    from heocr._image_batch import command
 
     worker = _updates.check()
     try:
-        return _run_with_signals(argv)
+        with command():
+            return _run_with_signals(argv)
     finally:
         if worker is not None:
             worker.join(timeout=0.5)
@@ -456,13 +458,13 @@ def _main(argv: list[str] | None = None) -> int:
     if not args.format and len(args.file) == 1 and args.output:
         fmt = ("alto" if args.output.name.lower().endswith(".alto.xml")
                else _BY_SUFFIX.get(args.output.suffix.lower(), "text"))
+    if fmt in ("docx", "xlsx") and not args.output and sys.stdout.isatty():
+        parser.error(f"a {'Word' if fmt == 'docx' else 'workbook'} file is not shown on a terminal: give -o FILE.{fmt}, or redirect the output")
     if args.workers > 1:
         if len(args.file) < 2 or fmt not in ("text", "markdown", "json"):
             parser.error("--workers 2 requires multiple image files and text, Markdown or JSON output")
         if args.ocr_hybrid or args.vlm_base is not None or args.tables is not None:
             parser.error("--workers 2 is for local image reading without optional table or VLM models")
-    if fmt in ("docx", "xlsx") and not args.output and sys.stdout.isatty():
-        parser.error(f"a {'Word' if fmt == 'docx' else 'workbook'} file is not shown on a terminal: give -o FILE.{fmt}, or redirect the output")
     try:
         vlm = None if args.no_vlm else "auto"
         if any(value is not None for value in (args.vlm_base, args.vlm_adapter, args.vlm_mode, args.vlm_arm, args.vlm_device,
@@ -536,21 +538,20 @@ def _main(argv: list[str] | None = None) -> int:
     for _, output in outputs:
         if output is not None and any(_same_file(output, path) for path in inputs):
             parser.error(f"the output {output} is one of the input files; write it elsewhere")
+    read = extract
+    if args.workers > 1:
+        from heocr._image_batch import ordered_reader
 
-    def read(name):
-        source = _input_source(name)
-        reader = extract
-        if args.workers > 1:
-            from functools import partial
-
-            from heocr._image_batch import current
-            from heocr.api import _extract_image
-
-            reader = partial(_extract_image, progress=current.get().check)
-        elif fmt in ("hocr", "alto"):
-            # Use exactly the same bytes for recognition and ink fitting.
-            source = _source_bytes(source)
-        doc = reader(
+        read = ordered_reader(outputs)
+    status, pointed_hint_shown, table_hint_shown, tesseract_hint_shown = 0, False, False, False
+    csv_written: dict[str, str] = {}  # table file (one file on a case-blind disk) -> the input it came from
+    for name, output in outputs:
+        try:
+            source = _input_source(name)
+            if fmt in ("hocr", "alto"):
+                # Use exactly the same bytes for recognition and ink fitting.
+                source = _source_bytes(source)
+            doc = read(
                 source,
                 repairs=not args.no_repairs,
                 ocr=not args.no_ocr,
@@ -653,30 +654,11 @@ def _main(argv: list[str] | None = None) -> int:
                 tables_models=args.tables_models,
                 join_tables=args.join_tables,
                 join_paragraphs=args.join_paragraphs,
-        )
-        if args.workers > 1:
-            doc._ocr_engines.clear()  # the output writer needs the record, not the models
-        layout = None
-        if fmt == "hocr":
-            layout = doc.to_hocr(source)
-        elif fmt == "alto":
-            layout = doc.to_alto(source)
-        return doc, layout
-
-    if args.workers == 1:
-        return _write_outputs(args, fmt, outputs, read)
-    from heocr._image_batch import parallel
-
-    with parallel(read, outputs) as take:
-        return _write_outputs(args, fmt, outputs, take)
-
-
-def _write_outputs(args, fmt, outputs, read):
-    status, pointed_hint_shown, table_hint_shown, tesseract_hint_shown = 0, False, False, False
-    csv_written: dict[str, str] = {}  # table file (one file on a case-blind disk) -> the input it came from
-    for name, output in outputs:
-        try:
-            doc, layout = read(name)
+            )
+            if fmt == "hocr":
+                layout = doc.to_hocr(source)
+            elif fmt == "alto":
+                layout = doc.to_alto(source)
         except ImportError as exc:
             if args.tables is None and args.profile not in FAST_MIX_TABLE_PROFILES:
                 raise

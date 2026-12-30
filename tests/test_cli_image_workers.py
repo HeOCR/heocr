@@ -58,6 +58,20 @@ class ImageWorkers(unittest.TestCase):
         self.assertIn("absent.png", err)
         self.assertEqual({p.name for p in (self.root / "mixed").iterdir()}, {"z.json", "b.json"})
 
+    def test_decoder_error_keeps_later_files(self):
+        from heocr.api import _extract_image
+
+        def read(source, **options):
+            if source.name == "a.png":
+                raise RuntimeError("decoder failed")
+            return _extract_image(source, **options)
+
+        with patch("heocr.api._extract_image", read):
+            code, err = self.run_cli("failed", ["--no-ocr", "--workers", "2"])
+        self.assertEqual(code, 1)
+        self.assertIn("decoder failed", err)
+        self.assertEqual({p.name for p in (self.root / "failed").iterdir()}, {"z.txt", "b.txt"})
+
     def test_time_limit_stays_per_document(self):
         code, _ = self.run_cli("timed", ["--workers", "2", "-f", "json", "--time-limit", "0.000000001"])
         records = [json.loads(p.read_text()) for p in (self.root / "timed").glob("*.json")]
@@ -118,7 +132,7 @@ class ImageWorkers(unittest.TestCase):
         runtime.InferenceSession.return_value.run.return_value = [42]
 
         def read(_):
-            session = photo_session(runtime, b"invented", None)
+            session = photo_session(runtime.InferenceSession)
             self.assertEqual(session.run(None, {}), [42])
             self.assertIsNone(session.session)
             session.get_inputs()

@@ -6,13 +6,55 @@ import gc
 import subprocess
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, wait
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
+from pathlib import Path
 from threading import Event, Lock
 
 from heocr.progress import Cancelled
 
 current: ContextVar[_Batch | None] = ContextVar("image_batch", default=None)
+_resources: ContextVar[ExitStack] = ContextVar("image_command")
+
+
+@contextmanager
+def command():
+    """Close the worker pool on every exit from this CLI invocation."""
+    with ExitStack() as stack:
+        token = _resources.set(stack)
+        try:
+            yield
+        finally:
+            _resources.reset(token)
+
+
+def ordered_reader(outputs):
+    """The CLI supplies the same options for every file. Start the batch on
+    its first call, after all the output paths have passed validation."""
+    from heocr.api import _extract_image
+
+    take = None
+
+    def read(source, **options):
+        nonlocal take
+        if take is None:
+
+            def recognize(name):
+                doc = _extract_image(Path(name), progress=current.get().check, **options)
+                doc._ocr_engines.clear()  # only the record is needed for export
+                return doc
+
+            take = _resources.get().enter_context(parallel(recognize, outputs))
+        try:
+            return take(source)
+        except (OSError, ValueError):
+            raise
+        except Exception as exc:
+            # Report this file through the usual CLI error path. In particular,
+            # do not strand successful results behind a decoder error.
+            raise ValueError(f"{type(exc).__name__}: {exc}") from exc
+
+    return read
 
 
 class _Batch:
@@ -121,9 +163,6 @@ class _PhotoSession:
                 self.session = None
 
 
-def photo_session(runtime, data, options):
-    def create():
-        return runtime.InferenceSession(data, options, providers=["CPUExecutionProvider"])
-
+def photo_session(create):
     batch = current.get()
     return _PhotoSession(batch, create) if batch else create()

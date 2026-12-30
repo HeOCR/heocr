@@ -162,7 +162,9 @@ class Detector:
         self.sha256 = sha256
         from heocr._image_batch import photo_session
 
-        self._session = photo_session(onnxruntime, data, options)
+        self._session = photo_session(
+            lambda: onnxruntime.InferenceSession(data, options, providers=["CPUExecutionProvider"])
+        )
         self._input = self._session.get_inputs()[0].name
         self._last: tuple | None = None  # the last image looked at, as a digest, and its pieces
 
