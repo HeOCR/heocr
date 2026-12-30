@@ -73,7 +73,12 @@ class ImageWorkers(unittest.TestCase):
         self.assertEqual({p.name for p in (self.root / "failed").iterdir()}, {"z.txt", "b.txt"})
 
     def test_time_limit_stays_per_document(self):
-        code, _ = self.run_cli("timed", ["--workers", "2", "-f", "json", "--time-limit", "0.000000001"])
+        from itertools import count
+
+        # Expire between starting a document and checking its first frame,
+        # even when the platform clock would return the same tick twice.
+        with patch("heocr.contract._now", side_effect=count(step=2)):
+            code, _ = self.run_cli("timed", ["--workers", "2", "-f", "json", "--time-limit", "1"])
         records = [json.loads(p.read_text()) for p in (self.root / "timed").glob("*.json")]
         self.assertEqual(len(records), 3)
         for record in records:
