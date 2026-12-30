@@ -410,6 +410,40 @@ def _goes_on(lines: list[_Line], i: int) -> bool:
     return abs(b.start - c.start) <= ALIKE * b.size
 
 
+def _scan_sentence(lines: list[_Line], i: int, j: int) -> bool:
+    """A single sentence on a scan, confirmed by the next paragraph's matching indent.
+
+    The usual wrap checks already passed from i to j. Without punctuation inside a line, require
+    full lines flush at both edges after the first indent, then a short ending at the margin.
+    The next opening must itself wrap back to that margin in the same column.
+    """
+    if j - i < 2 or j + 2 >= len(lines):
+        return False
+    first, edge, last = lines[i], lines[i + 1], lines[j]
+    opening, following = lines[j + 1:j + 3]
+    group = lines[i:j + 3]
+    if any(line.typed or line.run != first.run or not line.plain for line in group):
+        return False
+    if not last.text.rstrip(_MARKS + " ").endswith(".") or len(last.text.split()) < 2 or last.width > 0.8 * edge.width:
+        return False
+    tolerance = 0.35 * edge.size
+    if min(first.start - edge.start, opening.start - following.start) <= ALIKE * edge.size:
+        return False
+    if (abs(opening.start - first.start) > tolerance or not _same_size(first, opening)
+            or abs(following.start - edge.start) > tolerance or not _runs_on(lines, j + 1)):
+        return False
+    if any(abs(line.start - edge.start) > tolerance for line in lines[i + 1:j + 1]):
+        return False
+    if any(not line.solid or abs(line.end - edge.end) > tolerance or len(line.text.split()) < 5
+           or _finished(line.text) for line in [*lines[i:j], opening]):
+        return False
+    # Entries, dialogue and refrains can have the same shape.
+    if any(not line.text[:1].isalpha() or _MARKER.match(line.text) or _FIELD.match(line.text)
+           for line in group):
+        return False
+    return len({_first_word(line.text) for line in lines[i:j + 1]}) == j - i + 1
+
+
 def _indented(lines: list[_Line], runs: set[int]) -> bool:
     """Whether paragraphs in these columns start with a first-line indent: then one that starts a column does too."""
     return any(a.run in runs and b.run == a.run and ALIKE * a.size < a.start - b.start <= INDENT * a.size
@@ -458,11 +492,12 @@ def _relations(lines: list[_Line], columns: dict[int, set[int]] | None = None) -
         j = i
         while j < len(out) and out[j] == "join":
             j += 1
-        for first, last in _parts(lines, i, j) if j > i and not _reads_on(lines[i:j + 1]) else ():
-            if not _belongs(lines[first:last + 1]):
-                out[first:last] = ["keep"] * (last - first)
-            if last < j:
-                out[last] = "keep"
+        if j > i and not _reads_on(lines[i:j + 1]) and not _scan_sentence(lines, i, j):
+            for first, last in _parts(lines, i, j):
+                if not _belongs(lines[first:last + 1]):
+                    out[first:last] = ["keep"] * (last - first)
+                if last < j:
+                    out[last] = "keep"
         i = j + 1
     listed = bool(lines) and bool(_MARKER.match(lines[0].text))  # the line before is in a list
     for i, (a, b) in enumerate(zip(lines, lines[1:])):
