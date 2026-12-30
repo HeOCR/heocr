@@ -2,6 +2,7 @@
 
 import ctypes
 from contextlib import closing
+from dataclasses import replace
 
 from heocr.contract import Block, Line, Unread
 from heocr.pdf.lines import build_lines, is_rtl
@@ -93,10 +94,56 @@ def inside(atoms, box):
     return "\n".join(line.text for line in build_lines(chosen).lines).strip()
 
 
+def _contains(outer, inner):
+    # Allow for rounding back to page points.
+    return (outer[0] <= inner[0] + 0.5 and outer[1] <= inner[1] + 0.5
+            and outer[2] >= inner[2] - 0.5 and outer[3] >= inner[3] - 0.5)
+
+
+def _covered(box, line):
+    # Deskew can move a small tick by several pixels. Require almost all
+    # of the line in both dimensions, never just its centre or baseline.
+    x, y, right, bottom = line.bbox
+    return (right > x and bottom > y
+            and min(right, box[2]) - max(x, box[0]) >= 0.8 * (right - x)
+            and min(bottom, box[3]) - max(y, box[1]) >= 0.8 * (bottom - y))
+
+
+def _without_covered_lines(doc, record, box):
+    """Leave a slot for the appearance, even in the middle of a scan paragraph."""
+    slot = None
+    for i in reversed(range(len(doc.blocks))):
+        block = doc.blocks[i]
+        if block.page != record.index or block.source != "ocr" or block.cells or not block.lines:
+            continue
+        covered = [n for n, line in enumerate(block.lines) if _covered(box, line)]
+        if not covered or block.text != "\n".join(line.text for line in block.lines):
+            continue
+        removed = sum(len("".join(block.lines[n].text.split())) for n in covered)
+        record.coverage["chars_ocr"] = max(0, record.coverage.get("chars_ocr", 0) - removed)
+        rest = []
+        before = block.lines[:covered[0]]
+        slot = i + bool(before)
+        for lines in (before, [line for line in block.lines[covered[0]+1:] if not _covered(box, line)]):
+            if lines:
+                bounds = lines[0].bbox
+                for line in lines[1:]:
+                    bounds = _union(bounds, line.bbox)
+                # The original aggregate confidence includes the discarded line.
+                ocr = dict(block.ocr or {}, words=sum(len(line.text.split()) for line in lines),
+                           mean_confidence=None)
+                rest.append(replace(block, lines=lines, ocr=ocr, text="\n".join(line.text for line in lines),
+                                    flags=list(block.flags), bbox=bounds, bidi_runs=None))
+        doc.blocks[i:i+1] = rest
+    return slot
+
+
 def place(doc, record, box, value, flag):
     """Keep a flattened copy, otherwise insert by position beside the nearest label."""
     x, y, right, bottom = box
+    slot = _without_covered_lines(doc, record, box)
     pos = len(doc.blocks)
+    target = None
     nearest = float("inf")
     anchor = None
     for i, block in enumerate(doc.blocks):
@@ -115,14 +162,27 @@ def place(doc, record, box, value, flag):
             if (end > x and left < right and value.split() and
                     (" " + " ".join(value.split()) + " ") in (" " + " ".join(run.text.split()) + " ")):
                 return
+            if block.cells and run.bbox and _contains(run.bbox, box):
+                target = run
             gap = max(left - right, x - end, 0)
             if gap < nearest:
                 nearest = gap
                 pos = i + 1
                 anchor = (block, run)
+    if target is not None:
+        target.text = (target.text + " " if target.text else "") + value
+        if target._lines is not None:
+            target._lines.append([value, box])
+        target.normalized_number = target.bidi_runs = None
+        if flag not in target.flags:
+            target.flags.append(flag)
+        record.coverage["selection_safe"] = False
+        return
     # Two label rows can share one paragraph. Attach the answer to its row
     # before paragraph reflow, preserving the original physical line order.
-    if anchor and flag == "pdf_widget":
+    if slot is not None:
+        pos = slot
+    elif anchor and flag == "pdf_widget":
         block, run = anchor
         if (block.lines and len(block.lines) > 1 and block.source == "text_layer" and not block.note_refs
                 and block.text == "\n".join(line.text for line in block.lines) and "\n" not in value):

@@ -5,7 +5,7 @@ from zipfile import ZipFile
 from defusedxml.ElementTree import fromstring
 
 import heocr
-from tests.synth.pdf_forms import acro_form, annotated, layers_and_attachment
+from tests.synth.pdf_forms import acro_form, annotated, filled_page, layers_and_attachment
 
 
 def read(body):
@@ -75,3 +75,26 @@ class VisiblePdfTest(unittest.TestCase):
             self.assertIn("Public", text)
             self.assertNotIn("Secret", text)
             self.assertNotIn("Data", text)
+
+    def test_answers_stay_inside_the_table(self):
+        doc = read(filled_page())
+        rows = [["Visitor 1", "Name Reed", "East"], ["Visitor 2", "Name Pine", "South"],
+                ["Visitor 3", "Name Ash", "West"]]
+        table, = [b for b in doc.blocks if b.cells]
+        self.assertEqual([[c.text for c in row] for row in table.cells], rows)
+        for row in rows:
+            for text in (doc.text, doc.markdown):
+                self.assertIn(" | ".join(row), text)
+        for text in views(doc):
+            for _, name, region in rows:
+                self.assertEqual(text.count(name), 1, text)
+                self.assertEqual(text.count(region), 1, text)
+        for data, path, row_tag, cell_tag in (
+            (doc.to_docx(), "word/document.xml", "tr", "tc"),
+            (doc.to_xlsx(), "xl/worksheets/sheet1.xml", "row", "c"),
+        ):
+            with ZipFile(io.BytesIO(data)) as archive:
+                root = fromstring(archive.read(path))
+            actual = [["".join(t.text or "" for t in c.iterfind(".//{*}t")) for c in r.findall("{*}"+cell_tag)]
+                      for r in root.iterfind(".//{*}"+row_tag)]
+            self.assertEqual(actual, rows)
