@@ -156,6 +156,8 @@ class Detector:
         if hashlib.sha256(data).hexdigest() != sha256:
             raise Unavailable("the detector's file is not the pinned one")
         options = onnxruntime.SessionOptions()
+        # The detector shares a document with other models. Avoid holding its page-sized scratch buffers between calls.
+        options.enable_cpu_mem_arena = False
         options.intra_op_num_threads = min(threads, os.cpu_count() or 1)
         options.add_session_config_entry("session.intra_op.allow_spinning", "0")  # idle threads sleep: other work may need the CPU
         options.log_severity_level = 3

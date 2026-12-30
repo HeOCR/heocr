@@ -1,0 +1,1 @@
+- **Text in photos and scans.** HeOCR can free more memory once it has located the text on the page.

@@ -1,6 +1,7 @@
 """A photographed page read piece by piece (heocr.ocr.pieces): made-up probability maps, drawn pages and a scripted reader; no
 detector file, no Tesseract, invented text only."""
 
+import hashlib
 import math
 import random
 import tempfile
@@ -29,6 +30,16 @@ def shadow(image: Image.Image) -> Image.Image:
 
 
 class FindTest(unittest.TestCase):
+    def test_detector_does_not_reserve_a_cpu_arena(self):
+        model = Path(__file__)
+        with mock.patch("heocr._onnx.runtime") as runtime:
+            ort = runtime.return_value
+            ort.SessionOptions.return_value.enable_cpu_mem_arena = True
+            ort.InferenceSession.return_value.get_inputs.return_value = [mock.MagicMock()]
+            pieces.Detector(model, hashlib.sha256(model.read_bytes()).hexdigest())
+        options = ort.InferenceSession.call_args.args[1]
+        self.assertIs(options.enable_cpu_mem_arena, False)
+
     def test_level_and_tilted_bars_come_back_with_their_place_and_angle(self):
         found = np.zeros((400, 600), np.float32)
         found[50:58, 100:400] = 0.9
