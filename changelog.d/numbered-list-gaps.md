@@ -1,0 +1,1 @@
+- **Recover a missing number between aligned items on Hebrew scans.** The line and number readers must agree on the complete printed marker beside the item. The other rows stay in place.
