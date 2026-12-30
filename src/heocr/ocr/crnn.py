@@ -1705,6 +1705,53 @@ def _apart_at_boxes(image, line, text: str) -> str:
     return text
 
 
+_CELL_AMOUNT = re.compile(r"(?=.*\d)[\d.,+%§()₪–—−-]+")
+
+
+def _pad_figure(image, box):
+    """Add a narrow strip of clear paper on sides where the ink reaches the crop."""
+    left, top, right, bottom = box
+    margin = min(3, max(1, round((bottom - top) * CROP_MARGIN_X)))
+
+    def minimum(rect):
+        return image.crop(rect).convert("L").getextrema()[0]
+
+    def space(edge, outside, limit):
+        if minimum(edge) < 175:
+            for size in range(min(limit, margin), 0, -1):
+                if minimum(outside(size)) >= 210:
+                    return size
+        return 0
+
+    left -= space((left, top, left + 1, bottom), lambda n: (left - n, top, left, bottom), left)
+    right += space((right - 1, top, right, bottom), lambda n: (right, top, right + n, bottom), image.width - right)
+    # Include any extra columns when checking the corners for a neighbouring stroke.
+    top -= space((left, top, right, top + 1), lambda n: (left, top - n, right, top), top)
+    bottom += space((left, bottom - 1, right, bottom), lambda n: (left, bottom, right, bottom + n), image.height - bottom)
+    return left, top, right, bottom
+
+
+def _retry_tight_amounts(reader, image, lines, boxes, found):
+    """Only change a shortened amount when the wider reading confirms the first one."""
+    retry = {}
+    for k, reading in found.items():
+        first = lines[k].text.strip()
+        if reading is None or not _CELL_AMOUNT.fullmatch(first):
+            continue
+        shorter = reading.text.strip()
+        if not _CELL_AMOUNT.fullmatch(shorter):
+            continue
+        if not (first[0].isdigit() and first[1:] == shorter or first[-1].isdigit() and first[:-1] == shorter):
+            continue
+        wider = _pad_figure(image, boxes[k])
+        if wider != boxes[k]:
+            retry[k] = image.crop(wider)
+    if retry:
+        for k, reading in zip(retry, reader.read_many(list(retry.values())), strict=True):
+            if reading is not None and reading.text.strip() == lines[k].text.strip():
+                found[k] = reading
+
+
 def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> list[LineReading] | None:
     """Read OCR lines (boxes in pixels of ``image``) with the CRNN; None when any line cannot be read.
 
@@ -1727,6 +1774,8 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> 
     options = {"convention_evidence": [lines[k].text for k in to_read]} if getattr(reader, "convention_aware", False) is True else {}
     found = dict(zip(to_read, reader.read_many([image.crop(boxes[k]) for k in to_read], **options)))
     pointed = {} if whole_rows or not _settles_words(reader) else _points_seen(reader, image, lines, boxes, [k for k in to_read if found[k] is None])
+    if cells is not None and isinstance(reader, CrnnReader) and not options and not time_up(doc):
+        _retry_tight_amounts(reader, image, lines, boxes, found)
     readings = []
     read_any = False
     above = partial(_goes_on_from_english, texts=[line.text for line in lines], boxes=[line.bbox for line in lines],
