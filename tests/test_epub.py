@@ -103,3 +103,23 @@ class EpubTest(TestCase):
                                  spine='<itemref idref="two" linear="no"/><itemref idref="one"/>'), ocr=False)
         self.assertEqual(doc.text.strip().splitlines(), ["עוד", "סוף", "חזרה"])
         self.assertFalse(doc.unread)
+
+    def test_unlinked_supplement_is_read_after_the_main_text(self):
+        doc = heocr.extract(book("<p>ראשית</p>", "<p>נספח</p>",
+                                 spine='<itemref idref="two" linear="no"/><itemref idref="one"/>'))
+        self.assertEqual(doc.text.strip().splitlines(), ["ראשית", "נספח"])
+        self.assertFalse(doc.unread)
+
+    def test_font_obfuscation_is_only_ignored_for_fonts(self):
+        for algorithm in ("http://ns.adobe.com/pdf/enc#RC", "http://www.idpf.org/2008/embedding"):
+            entry = (f'<EncryptedData><EncryptionMethod Algorithm="{algorithm}"/>'
+                     '<CipherData><CipherReference URI="OPS/font.otf"/></CipherData></EncryptedData>')
+            for more in ("", entry.replace("font.otf", "notes.xhtml")):
+                extra = {"META-INF/encryption.xml": f"<encryption>{entry}{more}</encryption>", "OPS/font.otf": b"unused"}
+                doc = heocr.extract(book("<p>ראשית</p>", extra=extra))
+                if more:
+                    self.assertEqual(doc.unread[0].reason, "epub_encrypted")
+                    self.assertFalse(doc.text)
+                else:
+                    self.assertIn("ראשית", doc.text)
+                    self.assertFalse(doc.unread)

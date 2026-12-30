@@ -77,14 +77,19 @@ class _Book:
         spine = package.findall("./{*}spine/{*}itemref")
         if not spine or len(spine) > MAX_MEMBERS:
             raise ValueError("invalid spine")
+        supplements = []
         for i, ref in enumerate(spine, 1):
             name = self.items.get(ref.get("idref"))
             if not name or name not in self.archive.NameToInfo:
                 self.warn("epub_missing_part", f"spine item {i} is missing")
             elif self.types[name] not in _HTML:
                 self.warn("epub_unsupported_part", f"spine item {i} is not HTML")
-            elif ref.get("linear") != "no":
+            elif ref.get("linear") == "no":
+                supplements.append((name, i))
+            else:
                 self.schedule(name, i)
+        for name, i in supplements:
+            self.schedule(name, i)
 
     def warn(self, reason, detail):
         self.doc.unread.append(Unread(scope="document", reason=reason, detail=detail))
@@ -241,11 +246,14 @@ def _protected(archive):
         data = ElementTree.fromstring(archive.read(name)).findall(".//{*}EncryptedData")
     except _ERRORS:
         return True
+    obfuscation = {"http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC"}
     for entry in data:
-        method = entry.find("{*}EncryptionMethod")
-        ref = entry.find("{*}CipherData/{*}CipherReference")
-        if (method is None or method.get("Algorithm") != "http://www.idpf.org/2008/embedding"
-                or ref is None or not ref.get("URI", "").lower().endswith((".ttf", ".otf", ".woff", ".woff2"))):
+        methods = entry.findall("{*}EncryptionMethod")
+        refs = entry.findall("{*}CipherData/{*}CipherReference")
+        if len(methods) != 1 or methods[0].get("Algorithm") not in obfuscation or len(refs) != 1:
+            return True
+        target = _local("", refs[0].get("URI", ""))
+        if target not in archive.NameToInfo or not target.lower().endswith((".ttf", ".otf", ".woff", ".woff2")):
             return True
     return not data
 
