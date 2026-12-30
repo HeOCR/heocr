@@ -44,6 +44,7 @@ from typing import Any
 
 from heocr.ocr.tesseract import OcrLine, OcrWord
 
+INTERRUPTED_ROWS = True
 COLUMN_GAP_HEIGHTS = 2.5
 COLUMN_GAP_MIN_PT = 24.0
 MIN_ROWS = 3
@@ -1192,6 +1193,10 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
         if all(id(w) in taken for line in table.lines for w in line.words):
             table.duplicates = len(repeats)
             out.append(table)
+    if INTERRUPTED_ROWS and len(out) > 1 and (flat or cell_lines) and not layout and not twins and not lists:
+        from heocr.pdf.interrupted_rows import uninterrupted
+
+        out = uninterrupted(out, pieces, height, rtl, scale, rulings)
     if out and not cell_lines and any(_period_name(piece.text) for piece in pieces):
         _add_period_names(out, _rows(pieces), boxes, rtl, height)
     if cell_lines:
