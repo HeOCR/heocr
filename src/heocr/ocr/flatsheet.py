@@ -110,6 +110,8 @@ class Flattener:
         if hashlib.sha256(data).hexdigest() != sha256:
             raise ValueError("the flattening model's file is not the pinned one")
         options = onnxruntime.SessionOptions()
+        # The grid is small. Let the runtime return its large working buffers before the page is read.
+        options.enable_cpu_mem_arena = False
         options.intra_op_num_threads = min(threads, os.cpu_count() or 1)
         options.add_session_config_entry("session.intra_op.allow_spinning", "0")
         options.log_severity_level = 3

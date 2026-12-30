@@ -1,6 +1,8 @@
 """Photographed sheets made flat before they are read (heocr.ocr.flatsheet). Made-up grids and texts."""
 
+import hashlib
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -43,6 +45,15 @@ def flattener(size, place=bent):
 
 class FlatSheetTest(unittest.TestCase):
     SIZE = 1200, 1600
+
+    def test_flattener_does_not_reserve_a_cpu_arena(self):
+        model = Path(__file__)
+        with mock.patch("heocr._onnx.runtime") as runtime:
+            ort = runtime.return_value
+            ort.SessionOptions.return_value.enable_cpu_mem_arena = True
+            flatsheet.Flattener(model, hashlib.sha256(model.read_bytes()).hexdigest())
+        options = ort.InferenceSession.call_args.args[1]
+        self.assertIs(options.enable_cpu_mem_arena, False)
 
     @staticmethod
     def on_flat(sheet, u, v):

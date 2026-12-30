@@ -1,0 +1,1 @@
+- **Photos of curved pages.** HeOCR uses less memory once it has worked out how to flatten the page.
