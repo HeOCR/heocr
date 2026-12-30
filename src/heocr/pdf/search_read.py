@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import math
 import re
 import unicodedata
 from collections import Counter
@@ -59,7 +60,9 @@ def _lines(page, textpage):
         box = list(frame.box(*obj.get_bounds()))
         matrix = obj.get_matrix()
         _, baseline = frame.point(matrix.e, matrix.f)
-        size = obj.get_font_size()
+        # A scan with implausible dimensions may already have been scaled
+        # by pagesize.correct_sizes in the loaded copy.
+        size = obj.get_font_size() * math.hypot(matrix.c, matrix.d)
         if box[1] <= baseline <= box[3] and abs(box[3] - box[1] - size) < size * .02:
             centre = baseline - .3 * size
             half = size / (2 * LINE_FRACTION)

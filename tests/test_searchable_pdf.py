@@ -136,3 +136,16 @@ class SearchablePdfTest(unittest.TestCase):
         data = make_pdf([PdfPage(), PdfPage()])
         with self.assertRaisesRegex(ValueError, "complete record"):
             searchable_pdf(record(data, "חלקי"), data)
+
+    def test_page_size_correction_scales_the_selection_height_too(self):
+        from tests.test_page_sizes import SHEET, page_at
+
+        data = make_pdf([page_at(10)])
+        doc = record(data, "גובה השורה")
+        doc.pages[0].width, doc.pages[0].height = (pixels * 72 / 200 for pixels in SHEET)
+        out = searchable_pdf(doc, data)
+        back = heocr.extract(out, ocr=False)
+        self.assertIn("page_size_corrected", back.pages[0].flags)
+        self.assertEqual(back.text, doc.text)
+        for actual, expected in zip(back.blocks[0].lines[0].bbox, doc.blocks[0].lines[0].bbox):
+            self.assertAlmostEqual(actual, expected, delta=.2)
