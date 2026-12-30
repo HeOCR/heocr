@@ -304,6 +304,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `reversed_after_line_building` (the layer's Hebrew words run backwards, from their last letter to their first, so the layer is not used; `signals.final_start_words` and `signals.final_end_words` count the words that start and that end with a final letter);
   - `text_layer_whitespace_draws_ink` (several standalone Type 3 objects decode as spaces but paint visible glyphs, so the damaged text layer takes the T3 route);
   - `rotated_text_read`, `rotated_text_not_read`, `text_outside_page`, `text_clipped_off`, `page_rotated`;
+  - `text_under_box` (page flag and signal). When an opaque black or white rectangle covers native type and the rendered interior is solid with no later drawing, the reader omits letters safely inside the box and keeps partly covered ones. Each entry in `signals.text_under_box` holds the visible `bbox`, `omitted` count and `partial` count. Uncertain clipping, transparency, later marks and invisible OCR text keep their usual reading.
   - `possible_spread`, `spread_split`;
   - `page_size_corrected` (the PDF states a page size that cannot be right, such as 1,240 inches for a scan that says 1 dpi, and one picture covers the page: `width`, `height` and all boxes are those of the page at the resolution its picture plausibly has. The page signal of the same name has the `stated_size` in points and that `dpi`).
 - **OCR:**
@@ -447,6 +448,7 @@ Reasons are an open list. Those in use:
 | `layer_scan_line_unconfirmed` | On a page with an OCR text layer over its scan, a short word or light text on a dark bar that the layer lacks and that no confident line read confirmed (or that a row or time limit left unread), and that the reading of the rest of the scan does not cover either. `scope` `line`, with its box; the text is left out, the page's status is `partial`, and the page is not flagged `ocr_short_for_ink` for it |
 | `text_outside_page` | Characters drawn outside the page's visible box |
 | `text_clipped_off` | Characters that the page's own clipping paths hide, as where a program draws a whole long page on every PDF page and shows one part of it on each. A viewer doesn't show them, so they are not in the text |
+| `text_under_box` | One notice per affected PDF page counts omitted and partly covered letters. The page signal locates each box. |
 | `html_rendered_by_script`, `html_too_large`, `html_truncated` | A web page filled in by JavaScript, or over a limit |
 | `page_limit`, `sheet_truncated`, `merges_not_applied`, `sheet_missing`, `sheet_not_read`, `slide_missing` | A limit reached, or a part missing |
 | `hidden_slide_not_read` | A PowerPoint slide hidden in the presentation, left out as PowerPoint leaves it out of a print or export; `pptx_hidden_slides` reads it |

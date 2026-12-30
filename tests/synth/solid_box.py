@@ -1,0 +1,42 @@
+"""Small PDF notices with independently positioned glyphs and paint operations."""
+
+BOX = "30 130 185 35 re f"
+
+
+def notice(paint="0 g " + BOX, *, text="ORCHID", mode=0, table=False, form=False, only=False):
+    def line(x, y, label, rendering=0):
+        return f"BT /F1 14 Tf {rendering} Tr {x} {y} Td ({label}) Tj ET"
+
+    visible = [line(50, 210, "Public notice for the garden"), line(50, 80, "Please use the side gate.")]
+    if table:
+        visible = [line(50, 180, "Plant"), line(250, 180, "Amount"), line(250, 145, "765"),
+                   line(50, 110, "Cactus"), line(250, 110, "432"),
+                   "20 95 340 105 re 230 95 m 230 200 l 20 130 m 360 130 l 20 165 m 360 165 l S"]
+    if form:
+        inside = f"0 0 450 250 re W n {paint}".encode()
+        paint = "/Panel Do"
+    else:
+        inside = b""
+    stream = "\n".join([*([] if only else visible), line(50, 145, text, mode), f"q {paint} Q"]).encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 450 250] /Contents 4 0 R "
+        b"/Resources << /Font << /F1 5 0 R >> /XObject << /Panel 6 0 R >> "
+        b"/ExtGState << /Fade << /ca 0.5 >> /Mix << /BM /Multiply >> >> >> >>",
+        b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /XObject /Subtype /Form /BBox [0 0 450 250] /Length %d >>\nstream\n"
+        % len(inside) + inside + b"\nendstream",
+    ]
+    pdf = bytearray(b"%PDF-1.5\n")
+    offsets = []
+    for i, body in enumerate(objects, 1):
+        offsets.append(len(pdf))
+        pdf.extend(b"%d 0 obj\n" % i + body + b"\nendobj\n")
+    start = len(pdf)
+    pdf.extend(b"xref\n0 7\n0000000000 65535 f \n")
+    for offset in offsets:
+        pdf.extend(b"%010d 00000 n \n" % offset)
+    pdf.extend(b"trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % start)
+    return bytes(pdf)

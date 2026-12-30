@@ -73,6 +73,7 @@ class ObjectStats:
     painted_whitespace: bool = False
     image_boxes: list[list[float]] = field(default_factory=list)  # top-left origin, points
     image_digests: list[str] = field(default_factory=list)  # each image box's stream digest (repeated images)
+    possible_cover: bool = False  # rectangular path after native type
 
 
 def _image_digest(obj) -> str:
@@ -182,6 +183,8 @@ def object_stats(page, max_objects: int = 20000) -> ObjectStats:
                     digests.append(_image_digest(obj))
             elif kind == raw.FPDF_PAGEOBJ_PATH:
                 stats.paths += 1
+                if stats.text_objects and not stats.possible_cover and raw.FPDFPath_CountSegments(obj) == 5:
+                    stats.possible_cover = True
                 stats.outlines += _outlines(raw, obj.raw, VECTOR_TEXT_PATHS - stats.outlines)
             elif kind == raw.FPDF_PAGEOBJ_TEXT:
                 stats.text_objects += 1
