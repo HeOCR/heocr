@@ -1695,7 +1695,7 @@ def retry_manuscript(doc, image, upright, scale, first, before, chars_total, ini
     votes = tuple(previous.get(key, 0) for key in ("confident_lines", "confident_weight", "total_weight"))
     # A full manuscript trial in this same view already failed a weaker
     # confidence requirement. It cannot pass the retry.
-    tried = image is upright and previous.get("veto") == "line_confidence"
+    tried = (previous if image is upright else initial_gate).get("veto") == "line_confidence"
     if (reason and not tried and not any(g.get("veto") in ("code", "code_check_unavailable")
                                          for g in (initial_gate, last_gate))):
         reader = doc._hw_manuscript

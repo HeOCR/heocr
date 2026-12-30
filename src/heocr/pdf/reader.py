@@ -3786,6 +3786,9 @@ def _ocr_page_routed(doc: Document, index: int, page, width, height, page_class,
         _print_in_turn(doc, first, before, lambda signals, flags: _ocr_page_kept(
             doc, index, page, width, height, page_class, signals, text, flags, (image, scale), turn=(degrees, hw_image, None), **options))
     if manuscript is not None and automatic and match is None:
+        if "said" in tried:
+            # Print may have turned since the manuscript reader tried the original.
+            initial_gate = tried["said"][0].get("hw_page_manuscript", initial_gate)
         handwriting_page.retry_manuscript(doc, image, hw_image, scale, first, before, text.chars_total,
                                            initial_gate, gated.get("hw_page_auto", {}))
 
