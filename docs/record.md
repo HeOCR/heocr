@@ -82,6 +82,15 @@ XFA documents carry `pdf_xfa_static_fallback` and an unread note for the XFA
 data. Static page content and available AcroForm widgets provide the fallback.
 An AcroForm initialization or page-read failure carries `pdf_acroform_unread`.
 
+Normal appearance text has the block flag `pdf_widget` or `pdf_annotation`.
+A list box uses `listbox`. A signature uses `signature` and describes its
+appearance only. No signature verification takes place. A stored answer
+remains in `value`. When the appearance disagrees, `drawn_value` records
+the text or button state and `pdf_field_appearance_differs` reports it.
+A missing readable appearance can produce `pdf_appearance_unread`.
+The document notices `pdf_comments`, `pdf_attachment` and `pdf_hidden_layer`
+describe omitted comments, embedded file names and hidden optional content.
+
 ## Blocks
 
 Each block has an `id` (`b0`, `b1`, …), a `kind`, a `role`, a `source`, a `tool`, `repairs` and `flags`, and depending on what it is:

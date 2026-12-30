@@ -1255,6 +1255,7 @@ def _read_pdf(body: bytes, doc: Document) -> None:
         doc.flags.append("not_read")
         return
     forms = None
+    check_layers = any(key in body for key in (b"/OCProperties", b"/OCG", b"/ObjStm"))
     try:
         forms = AcroForm(pdf, doc)
         doc.page_count = len(pdf)
@@ -1301,6 +1302,10 @@ def _read_pdf(body: bytes, doc: Document) -> None:
             try:
                 page = pdf[index]
                 try:
+                    if check_layers:
+                        from heocr.pdf.appearance import hide_disabled
+
+                        hide_disabled(page, doc, index)
                     _read_page(doc, index, page, eth_fonts, font_maps, doc._shifted_fonts, digit_fonts)
                     try:
                         forms.collect(doc, page, doc.pages[-1], first_field)

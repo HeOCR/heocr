@@ -677,6 +677,12 @@ For phone pages, enable the phone proposal route as well.
 
 ### Form label and value associations
 
+Text, Markdown and Word include readable PDF field appearances, marked boxes,
+selected radio buttons, typed annotations and stamp text at their page positions.
+Viewers can generate an appearance when a field has none. Hidden fields stay
+out of these views. Check the record for differences from stored answers,
+comments, hidden layers and attachment names. Attachments stay unopened.
+
 For native PDF forms, use `heocr application.pdf -f json`. Its `form_fields`
 array contains text, checkbox, radio and dropdown values from AcroForm and
 separately positioned values from supported flattened boxes. Every entry has

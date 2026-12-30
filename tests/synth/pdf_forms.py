@@ -100,3 +100,102 @@ def flat_form() -> bytes:
                              TextLine("קומה שנייה", 353, 607, single_object=True)],
                       vector_paths=["250 600 118 40 re S"])
     return make_pdf([PdfPage(lines=lines, vector_paths=frames), stacked])
+
+
+def annotated(*, kind="Tx", painted="Reed", stored="Reed", hidden=False, flattened=False, appearance=True):
+    """A normal appearance independently editable from the stored answer."""
+    def add(objects, pages, new):
+        page = pages[0]
+        font = new(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+        ink = f"BT /Helv 12 Tf 3 6 Td ({painted}) Tj ET".encode()
+        stream = new((f"<< /Subtype /Form /BBox [0 0 160 24] /Resources << /Font << /Helv {font} 0 R >> >> "
+                      f"/Length {len(ink)} >>\nstream\n").encode() + ink + b"\nendstream")
+        widget = kind in ("Tx", "Ch", "Sig")
+        subtype = "Widget" if widget else kind
+        data = f"/FT /{kind} /T (Answer) /V ({stored})" if widget else "/Contents (private comment)"
+        if kind == "Ch":
+            data += " /Opt [(Red) (Reed)] /I [1]"
+        if kind == "Sig":
+            data = "/FT /Sig /T (Signed) /V << /Type /Sig >>"
+        ap = f"/AP << /N {stream} 0 R >>" if appearance else ""
+        annot = new((f"<< /Type /Annot /Subtype /{subtype} /P {page} 0 R /Rect [190 589 350 613] "
+                     f"/F {2 if hidden else 4} {data} {ap} >>").encode())
+        objects[page] = objects[page][:-2] + f" /Annots [{annot} 0 R] >>".encode()
+        if widget:
+            form = new((f"<< /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv {font} 0 R >> >> "
+                        f"/Fields [{annot} 0 R] >>").encode())
+            objects[1] = objects[1][:-2] + f" /AcroForm {form} 0 R >>".encode()
+
+    lines = [TextLine(s, 30, y, rtl=False) for s, y in
+             [("Visitor registration for the library", 680), ("Applicant", 595), ("Request completed", 530)]]
+    if flattened:
+        lines.append(TextLine(painted, 193, 595, rtl=False))
+    return make_pdf([PdfPage(lines=lines)], add_form=add)
+
+
+def layers_and_attachment():
+    def add(objects, pages, new):
+        on = new(b"<< /Type /OCG /Name (Public) >>")
+        off = new(b"<< /Type /OCG /Name (Private) >>")
+        stream = new(b"<< /Type /EmbeddedFile /Length 4 >>\nstream\nData\nendstream")
+        file = new(f"<< /Type /Filespec /F (Example.txt) /EF << /F {stream} 0 R >> >>".encode())
+        objects[1] = objects[1][:-2] + (
+            f" /Names << /EmbeddedFiles << /Names [(Example.txt) {file} 0 R] >> >>"
+            f" /OCProperties << /OCGs [{on} 0 R {off} 0 R] /D << /OFF [{off} 0 R] >> >> >>").encode()
+        p = pages[0]
+        objects[p] = objects[p].replace(b"/Font <<", b"/Font << /Simple << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> ").replace(b"/Resources <<", (
+            f"/Resources << /Properties << /Shown {on} 0 R /Hidden {off} 0 R >>").encode())
+
+    return make_pdf([PdfPage(lines=[TextLine("Library registration form for visitors", 30, 710, rtl=False)],
+                             vector_paths=["/OC /Shown BDC BT /Simple 14 Tf 40 620 Td (Public) Tj ET EMC",
+                                           "/OC /Hidden BDC BT /Simple 14 Tf 40 590 Td (Secret) Tj ET EMC"])], add_form=add)
+
+
+def filled_page(*, scan=False):
+    """Live widgets over a ruled table or an image with a stamped approval."""
+    fields = []
+    if scan:
+        page = PdfPage(images=[(0, 0, 595, 842)], image_gray=0xFF)
+        fields.extend([("Tx", "Reed", 120, 710), ("Btn", "Yes", 120, 650), ("Stamp", "Filed", 120, 590)])
+    else:
+        xs, ys = (60, 190, 365, 530), (700, 665, 630, 595)
+        rules = [(x, ys[-1], x, ys[0]) for x in xs] + [(xs[0], y, xs[-1], y) for y in ys]
+        lines = [TextLine("Visitor registration for the library", 60, 760, rtl=False)]
+        for i, y in enumerate(ys[1:]):
+            lines.extend([TextLine(f"Visitor {i+1}", 70, y+12, rtl=False), TextLine("Name", 195, y+12, rtl=False)])
+            fields.extend([("Tx", ("Reed", "Pine", "Ash")[i], 250, y+5),
+                           ("Tx", ("East", "South", "West")[i], 380, y+5)])
+        page = PdfPage(lines=lines, rules=rules)
+
+    def add(objects, pages, new):
+        font = new(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+        resources = f"<< /Font << /Helv {font} 0 R >> >>"
+
+        def stream(w, ink):
+            return new((f"<< /Subtype /Form /BBox [0 0 {w} 24] /Resources {resources} "
+                        f"/Length {len(ink)} >>\nstream\n{ink}\nendstream").encode())
+
+        widgets, annots = [], []
+        for i, (kind, value, x, y) in enumerate(fields):
+            w = 24 if kind == "Btn" else 100
+            data = f"/Subtype /Widget /FT /{kind} /T (Field{i}) /V ({value})"
+            if kind == "Btn":
+                frame = "1 w 1 1 22 22 re S"
+                off, on = stream(w, frame), stream(w, frame + " 3 3 m 21 21 l 3 21 m 21 3 l S")
+                normal = f"<< /Yes {on} 0 R /Off {off} 0 R >>"
+                data = f"/Subtype /Widget /FT /Btn /T (Field{i}) /V /Yes /AS /Yes"
+            else:
+                ink = stream(w, f"BT /Helv 12 Tf 3 7 Td ({value}) Tj ET")
+                normal = f"{ink} 0 R"
+                if kind == "Stamp":
+                    data = "/Subtype /Stamp"
+            ref = new((f"<< /Type /Annot {data} /P {pages[0]} 0 R /F 4 /Rect [{x} {y} {x+w} {y+24}] "
+                       f"/AP << /N {normal} >> >>").encode())
+            annots.append(f"{ref} 0 R")
+            if kind != "Stamp":
+                widgets.append(annots[-1])
+        objects[pages[0]] = objects[pages[0]][:-2] + f" /Annots [{' '.join(annots)}] >>".encode()
+        form = new(f"<< /DA (/Helv 12 Tf 0 g) /DR {resources} /Fields [{' '.join(widgets)}] >>".encode())
+        objects[1] = objects[1][:-2] + f" /AcroForm {form} 0 R >>".encode()
+
+    return make_pdf([page], add_form=add)

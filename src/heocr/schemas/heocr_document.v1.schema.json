@@ -72,14 +72,15 @@
       "type": "object",
       "required": ["kind", "source", "label", "value", "page", "bbox"],
       "properties": {
-        "kind": {"enum": ["text", "checkbox", "radio", "dropdown"]},
+        "kind": {"enum": ["text", "checkbox", "radio", "dropdown", "listbox", "signature"]},
         "source": {"enum": ["acroform", "flattened"]},
         "label": {"type": "string", "minLength": 1},
         "value": {"type": ["string", "boolean"]},
         "page": {"type": "integer", "minimum": 0},
         "bbox": {"$ref": "#/$defs/box"},
         "name": {"type": "string"},
-        "display_value": {"type": "string"}
+        "display_value": {"type": "string"},
+        "drawn_value": {"type": ["string", "boolean"]}
       },
       "allOf": [
         {"if": {"properties": {"kind": {"const": "checkbox"}}},

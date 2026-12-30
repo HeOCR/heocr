@@ -66,6 +66,23 @@ class OcrRouteTest(unittest.TestCase):
         self.assertNotIn("-c", calls[0])
         self.assertEqual(calls[1][calls[1].index("-c") + 1], "thresholding_method=0")
 
+    def test_live_answers_replace_only_covered_scan_lines(self):
+        from tests.synth.pdf_forms import filled_page
+
+        tsv = Path(self.tmp.name) / "scan.tsv"
+        rows = ["level page_num block_num par_num line_num word_num left top width height conf text".replace(" ", "\t")]
+        for i, (word, x, y) in enumerate([("Before", 520, 360), ("Recd", 520, 480), ("X", 520, 730),
+                                          ("F1led", 520, 980), ("Beside", 870, 980), ("After", 520, 1200)]):
+            rows.append(f"5\t1\t{i//2+1}\t1\t{i%2+1}\t1\t{x}\t{y}\t70\t45\t95\t{word}")
+        tsv.write_text("\n".join(rows)+"\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, FAKE_TSV=str(tsv)):
+            doc = heocr.extract(filled_page(scan=True), tesseract=FAKE, ocr_model="heb")
+        self.assertEqual(doc.pages[0].route, "ocr")
+        self.assertEqual(doc.text.split(), ["Before", "Reed", "☒", "Filed", "Beside", "After"])
+        self.assertEqual([b.text for b in doc.blocks if b.source == "text_layer"], ["Reed", "☒", "Filed"])
+        self.assertEqual(doc.pages[0].coverage["chars_ocr"], len("BeforeBesideAfter"))
+        doc.to_dict()
+
     def test_image_only_page_is_read_by_ocr(self) -> None:
         # A white scan: the fake engine's lines are all there is, so no ink is left unread. Stock heb, so the
         # block's ocr object holds no route.
