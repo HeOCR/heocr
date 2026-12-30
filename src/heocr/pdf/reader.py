@@ -1907,12 +1907,14 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
 
         doc.form_fields.extend(boxed_fields(index, text.atoms, field_boxes))
     table_flags = sorted({f for t in tables if not t.rows for f in t.flags if f == "table_grid_unresolved"})
+    layer_scan = None
     if not tables and "text_layer_is_ocr" in flags and not layer.sideways and not page.get_rotation():
         # Someone's OCR over a scan: the rulings are in the image (an outside retest's light-ruled forms).
         from heocr.pdf.ocrlayertables import image_tables, mark_ink, text_grids
         from heocr.pdf.table_edges import faint_forms, recover
 
         image, scale = _render(page)
+        layer_scan = (image, scale)
         tables, image_flags = image_tables(page, lambda _: (image, scale))
         if not tables and (extra := faint_forms(image, scale, doc, index, width, height)):
             tables, image_flags = mark_ink(image.convert("L"), scale, extra)
@@ -2009,6 +2011,18 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
                            layer_is_ocr="text_layer_is_ocr" in flags, digests=stats.image_digests)
     if regions.pop("layer_scan_short_for_ink", 0):
         flags = flags + ["ocr_short_for_ink"]
+        if layer_scan and not (t_blocks or unruled or regions.get("image_region_tables") or time_up(doc)):
+            # The scan route also looks for rulings after deskew. Use that grid for notices
+            # only: reflowing or re-reading the page here could lose correct layer text.
+            from heocr.pdf.ocrlayertables import deskewed_ink
+
+            for box, value in deskewed_ink(*layer_scan, text.atoms):
+                if not value:
+                    doc.unread.append(Unread(scope="block", reason="table_cell_ink_unread", page=index, bbox=box,
+                                             detail="Ink in a tilted grid cell with no text in the OCR layer"))
+                elif _mark_like(value):
+                    doc.unread.append(Unread(scope="block", reason="table_cell_unconfirmed", page=index, bbox=box,
+                                             detail="A short OCR layer reading in a tilted grid cell may be a pen mark"))
     if regions.get("redaction_boxes"):
         flags = flags + ["redaction_box"]
     headings = outlined_headings(page, layer, built.lines) if stats.paths and not time_up(doc) else []
