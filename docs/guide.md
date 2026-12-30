@@ -47,6 +47,14 @@ speaker notes and spreadsheet comments have separate roles in the record.
 The record retains explicit bidi directions and logical signed numbers.
 See [Office text direction](record.md#office-text-direction) for the fields.
 
+Excel text and Markdown include hidden values by default. Look for the bilingual
+label on a hidden sheet's title and the hidden row and column counts above each
+affected table. For a copy of the visible cells, use
+`heocr book.xlsx --xlsx-visible-only -f markdown` or
+`heocr.extract(path, xlsx_visible_only=True).text`. The copy reports omissions.
+JSON and other exports still include the hidden data. See
+[Excel visibility](record.md#excel-visibility) before sharing a copy.
+
 ### Tesseract
 
 heocr needs Tesseract's `heb` model, and `eng` for the second reading of numbers.

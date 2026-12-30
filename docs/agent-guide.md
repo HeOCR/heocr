@@ -119,7 +119,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | Flag | Meaning and consumer action |
 |---|---|
 | `merged_above`, `merged_cell_has_text`, `span_capped` | Cell continues a vertical merge, has text under a merge, or a span was capped; inspect source and spans before rebuilding the table. |
-| `hidden_row`, `hidden_column` | Cell was in a hidden spreadsheet row/column; decide whether to include it. |
+| `hidden_row`, `hidden_column` | Cell was in a hidden spreadsheet row or column. Text and Markdown include it with a table notice by default. Use `xlsx_visible_only=True` to omit hidden Excel content from those two views. JSON retains it. |
 | `formula_not_cached`, `formula_error`, `shared_string_missing` | Cached formula result is missing or an error, or shared text is missing; inspect the workbook. |
 | `number_not_numeric`, `number_format_unknown` | Numeric value or format could not be interpreted; verify the original. |
 | `nested_table`, `image_not_read`, `hidden_text_dropped`, `white_text_dropped` | Nested or hidden content was flattened or omitted; inspect the source. |

@@ -693,7 +693,7 @@ class _Book:
         cells: dict[tuple[int, int], Cell] = {}
         dropped_cells, first_dropped_row = 0, None
         hidden_rows: set[int] = set()
-        hidden_cols: list[tuple[int, int]] = []  # column ranges, 0-based and inclusive
+        hidden_ranges: list[tuple[int, int]] = []  # column ranges, 0-based and inclusive
         merges: set[tuple[int, int, int, int]] = set()
         dropped_merges = 0
         rtl = False
@@ -730,7 +730,7 @@ class _Book:
             elif tag == S + "col":
                 if element.get("hidden", "0").lower() in ("1", "true"):
                     lo, hi = _int(element.get("min"), 1), _int(element.get("max"), 1)
-                    hidden_cols.append((max(lo, 1) - 1, min(hi, MAX_COLUMNS) - 1))
+                    hidden_ranges.append((max(lo, 1) - 1, min(hi, MAX_COLUMNS) - 1))
             elif tag == S + "mergeCell":
                 a, _, b = (element.get("ref") or "").partition(":")
                 start, end = _ref(a), _ref(b or a)
@@ -749,7 +749,21 @@ class _Book:
                 if element.text:
                     header_footer.append(("header" if "Header" in tag else "footer", element.text))
         blocks = [Block(kind="heading", text=name, level=2, source="office_xml", tool=TOOL, direction="rtl" if rtl or _HEBREW.search(name) else "ltr", flags=["sheet_name"] + (["hidden_sheet"] if state != "visible" else []))]
+        # Expand each hidden column at most once, even with overlapping ranges.
+        hidden_cols: set[int] = set()
+        end = -1
+        for lo, hi in sorted(hidden_ranges):
+            hidden_cols.update(range(max(lo, end + 1), hi + 1))
+            end = max(end, hi)
         comments = self._comments(part, name)
+        if comments and (hidden_rows or hidden_cols):
+            # A comment can belong to an empty cell outside the compact table.
+            for comment in comments:
+                ref = (comment.note_id or "").rsplit("!", 1)[-1].replace("$", "").upper()
+                position = _ref(ref)
+                if position is not None:
+                    r, c = position
+                    comment._xlsx_hidden_comment = r in hidden_rows or c in hidden_cols
         if legacy_drawings:
             vml_parts = {rid: target for rid, typ, target in self.pkg.rels(part) if typ.endswith("/vmlDrawing")}
             drawings += sum(not comments or not self._comment_art(vml_parts.get(rid)) for rid in legacy_drawings)
@@ -817,10 +831,6 @@ class _Book:
         if skipped:
             self.doc.unread.append(Unread(scope="block", reason="merges_not_applied", detail=f"sheet {name!r}: {skipped} merged ranges overlap others or exceed the limit of {MAX_MERGE_POSITIONS} positions; their cells are read unmerged"))
 
-        hidden_col_set = set()
-        for lo, hi in hidden_cols:
-            for j in range(bisect.bisect_left(cols_kept, lo), bisect.bisect_right(cols_kept, hi)):
-                hidden_col_set.add(cols_kept[j])
         rows: list[list[Cell]] = []
         for i, r in enumerate(rows_kept):
             row: list[Cell] = []
@@ -841,16 +851,20 @@ class _Book:
                 cell.rowspan, cell.colspan = spans.get((i, j), (1, 1))
                 if r in hidden_rows:
                     cell.flags.append("hidden_row")
-                if c in hidden_col_set:
+                if c in hidden_cols:
                     cell.flags.append("hidden_column")
                 row.append(cell)
                 j += cell.colspan
             rows.append(row)
-        if hidden_rows & set(rows_kept):
+        row_indices = {i for i, r in enumerate(rows_kept) if r in hidden_rows}
+        col_indices = {j for j, c in enumerate(cols_kept) if c in hidden_cols}
+        if row_indices:
             flags.append("hidden_rows_read")
-        if hidden_col_set:
+        if col_indices:
             flags.append("hidden_columns_read")
-        return Block(kind="table", cells=rows, source="office_xml", tool=TOOL, direction="rtl" if rtl else "ltr", flags=flags)
+        axes = (row_indices, col_indices) if row_indices or col_indices else None
+        return Block(kind="table", cells=rows, source="office_xml", tool=TOOL, direction="rtl" if rtl else "ltr", flags=flags,
+                     _xlsx_hidden_axes=axes)
 
     def _comment_art(self, part: str | None) -> bool:
         if part is None:
@@ -1033,13 +1047,16 @@ def read_xlsx(body: bytes, doc: Document) -> None:
         blocks: list[Block] = []
         for name, rid, state in book.sheets:
             typ, target = book.rels.get(rid, ("", ""))
+            first_unread = len(doc.unread)
             if typ.endswith("/chartsheet"):
                 blocks += book.chartsheet(name, target, state)
-                continue
-            if not typ.endswith("/worksheet"):
+            elif typ.endswith("/worksheet"):
+                blocks += book.sheet(name, target, state)
+            else:
                 doc.unread.append(Unread(scope="block", reason="sheet_not_read", detail=f"sheet {name!r} of type {posixpath.basename(typ) or 'unknown'}"))
-                continue
-            blocks += book.sheet(name, target, state)
+            if state != "visible":
+                for item in doc.unread[first_unread:]:
+                    item._xlsx_hidden_sheet = True
     except (zipfile.BadZipFile, DocxError, XlsxError, ElementTree.ParseError, defusedxml.DefusedXmlException) as exc:
         doc.unread.append(Unread(scope="document", reason="xlsx_unreadable", detail=f"{type(exc).__name__}: {exc}"[:300]))
         doc.flags.append("not_read")

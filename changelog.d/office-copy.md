@@ -1,0 +1,1 @@
+- **Copying Office tables.** Excel text and Markdown label hidden sheets and count hidden rows and columns. Use `--xlsx-visible-only` or `xlsx_visible_only=True` to omit hidden content from these views with counts. JSON keeps the full record.

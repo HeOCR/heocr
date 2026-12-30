@@ -189,6 +189,7 @@ def extract(
     pptx_hidden_slides: bool = False,
     xlsx_merge_spans: bool = False,
     xlsx_split_tables: bool = False,
+    xlsx_visible_only: bool = False,
     text_form: str = "as_read",
     progress: Callable[[Progress], object] | None = None,
     _ocr_fallback_to_stock: bool = False,
@@ -197,6 +198,8 @@ def extract(
 
     ``source`` is a file path or the file's bytes. The format is decided from the
     content, never from the file name, and the file name is not recorded.
+    With ``xlsx_visible_only=True``, the text and Markdown views omit hidden
+    Excel sheets, rows and columns. The record still contains their values.
 
     ``repairs=False`` turns every repair rule off (``heocr.repairs``): the output is then
     the extracted text, byte for byte.
@@ -1088,6 +1091,7 @@ def extract(
     doc._pptx_hidden_slides = pptx_hidden_slides and read_as == "pptx"
     doc._xlsx_merge_spans = xlsx_merge_spans and read_as == "xlsx"
     doc._xlsx_split_tables = xlsx_split_tables and read_as == "xlsx"
+    doc._xlsx_visible_only = xlsx_visible_only and read_as == "xlsx"
     if progress is not None:
         doc._progress = Reporter(progress)
     callback_error = None
