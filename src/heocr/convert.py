@@ -10,7 +10,11 @@ bundled, like Tesseract. Its output is **an OOXML file, never text**: the text e
 that ends with a table and drops footnotes (eval's findings), and it would bypass the DOCX
 reader's numbering, notes, hidden text and repairs.
 
-Every call is bounded:
+On macOS only, when no LibreOffice is installed and no command is specified,
+DOC and RTF can fall back to sandboxed system text extraction (mac_text.py).
+Explicitly disabling conversion disables both routes.
+
+Every LibreOffice call is bounded:
 
 - **an isolated profile:** a throwaway ``-env:UserInstallation`` in a temporary folder, removed
   afterwards. The user's own profile is never touched, and one stuck run cannot block the next
@@ -59,6 +63,11 @@ class ConversionError(Exception):
         self.detail = detail
 
 
+def _installed() -> str | None:
+    cmd = os.environ.get("HEOCR_SOFFICE") or shutil.which("soffice") or shutil.which("libreoffice")
+    return cmd or (_MAC_APP if Path(_MAC_APP).is_file() else None)
+
+
 @dataclass
 class LibreOffice:
     cmd: list[str]
@@ -69,9 +78,7 @@ class LibreOffice:
     @classmethod
     def find(cls, cmd: str | Sequence[str] | None = None, *, timeout: float = CONVERT_TIMEOUT) -> "LibreOffice":
         if cmd is None:
-            cmd = os.environ.get("HEOCR_SOFFICE") or shutil.which("soffice") or shutil.which("libreoffice")
-            if not cmd and Path(_MAC_APP).is_file():
-                cmd = _MAC_APP
+            cmd = _installed()
         if not cmd:
             raise ConversionError("converter_unavailable", "LibreOffice (soffice) not found; install it, or pass soffice=")
         argv = [cmd] if isinstance(cmd, str) else list(cmd)
@@ -188,8 +195,16 @@ def read_converted(body: bytes, doc) -> None:
         doc.unread.append(Unread(scope="document", reason="converter_unavailable", detail=f"format {doc.format}; conversion turned off"))
         doc.flags.append("not_read")
         return
+    cmd = settings["cmd"]
+    if sys.platform == "darwin" and doc.format in ("doc", "rtf") and cmd is None:
+        cmd = _installed()
+        if cmd is None:
+            from heocr.mac_text import read_text
+
+            read_text(body, doc)
+            return
     try:
-        office = LibreOffice.find(settings["cmd"], timeout=settings["timeout"])
+        office = LibreOffice.find(cmd, timeout=settings["timeout"])
         doc.components.update(office.provenance())
         converted = office.convert(body, doc.format)
     except ConversionError as exc:

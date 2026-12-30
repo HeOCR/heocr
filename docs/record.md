@@ -125,6 +125,7 @@ Only `body` (and `textbox`) make up `doc.text`'s main flow. The other roles foll
 |---|---|
 | `text_layer` | A PDF's own text layer |
 | `office_xml` | A native DOCX, XLSX or PPTX. `tool` names the reader. |
+| `textutil` | Text only, from DOC or RTF on macOS without LibreOffice. The record carries `textutil_text_only` and identifies the system utility in `options.convert` and `producer.components`. |
 | `converted_docx`, `converted_xlsx`, `converted_pptx` | A DOC, RTF, ODT, ODS, XLS, ODP or PPT, converted by LibreOffice first |
 | `html` | A web page |
 | `ocr` | OCR (`tool` names the engine; `ocr` gives its settings and confidence) |
@@ -418,6 +419,7 @@ Reasons are an open list. Those in use:
 |---|---|
 | `format_not_supported` | A format with no route (EPUB, email, archives). For recognised email (`eml`, `msg`), the detail suggests printing to PDF and opening attachments separately. |
 | `pdf_encrypted`, `pdf_unreadable`, `docx_unreadable`, `xlsx_unreadable`, `pptx_unreadable`, `html_unreadable`, `image_unreadable` | A file that does not open or parse |
+| `office_text_only` | The Mac text reader cannot preserve tables, notes or fields. When it detects embedded pictures, the same warning uses `image_not_read` and explains both losses. |
 | `converter_unavailable`, `conversion_failed`, `conversion_timeout` | LibreOffice missing, refusing the file, or stopped at its time limit |
 | `ocr_route_unavailable`, `ocr_failed`, `ocr_found_no_text`, `ocr_short_for_ink` | Tesseract missing or failing, or a page whose ink OCR did not read. A photo whose words average a confidence under 70 has it too. On a photo read piece by piece (`ocr_photo_pieces`), `ocr_short_for_ink` is about the text that was found, not the ink: at least a tenth of it, by length, gave no words or only doubtful ones |
 | `ocr_skipped_no_ink` | OCR is enabled, and a standalone image or frame has next to no ink and no marks shaped like letters or digits. A page with a few of them, such as a page number, is read (page signal `few_text_marks`: how many) |

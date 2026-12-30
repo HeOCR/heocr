@@ -88,6 +88,8 @@ brew install --cask libreoffice
 
 heocr also finds it in `/Applications`.
 
+Without LibreOffice, macOS can still read text from DOC and RTF. HeOCR uses the built-in `textutil` in a sandbox and warns that tables, notes and fields lose their structure. It cannot read pictures this way. For an editable version, open the original in Word or LibreOffice and save a DOCX copy. `--no-convert` disables both routes. An explicitly configured converter or a failed LibreOffice conversion never triggers this fallback.
+
 **Debian and Ubuntu:**
 
 ```sh
