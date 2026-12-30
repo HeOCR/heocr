@@ -1,0 +1,1 @@
+- **Short statistical tables in native PDFs can keep their figures in separate rows.** When the header rules show the columns and each line below has a label and aligned figures, the reader can separate the rows even without horizontal lines between them.

@@ -638,19 +638,22 @@ def _release_unruled_body(table: Table, inside: list[Atom]) -> Table:
 def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
     """Statistics tables rule their columns and their header but not their body's rows: the body closes as one tall row. Its
     frame says where it ends and its columns are known, so each of its text lines is a row. Only for a body of numbers: at
-    least ``UNRULED_BODY_LINES`` text lines, half of them with bare numbers in two columns or more. A cell that spans columns
+    least ``UNRULED_BODY_LINES`` text lines, half of them with bare numbers in two columns or more, or a short final
+    body with a separate label and aligned figures on every line (``_short_number_rows``). A cell that spans columns
     of the header is cut at them; a heading that crosses one, a year alone on its line too, stays whole in its own row. A
     row of numbers that crosses one says the columns are not those of the header: the table stays as it was. A row with more
     ruled rows below it is cut only if it has no label of its own: a timetable's row holds many lines and is one row."""
     if table.ink is not None or not table.xs or "tableformer_proposed" in table.flags:
         return table
     out, cut, points, seen = [], False, {}, set()
+    short = False
     for row in table.rows:
         lines = _body_lines(table, row, inside)
         if not lines or row is not table.rows[-1] and _one_label(table, lines):
             out.append(row)
             continue
         cut = True
+        short |= len(lines) < UNRULED_BODY_LINES
         seen.update(id(a) for line in lines for word in line for a in word)
         middles = [sum(a.y0 + a.y1 for w in line for a in w) / (2 * sum(map(len, line))) for line in lines]
         heads = _row_heads(table, lines)
@@ -686,7 +689,10 @@ def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
         return table
     out = [part for row in out for part in _under_headings(row)]
     kept = _words_whole([a for a in inside if id(a) not in seen], [cell["box"] for row in out for cell in row if cell["box"]])
-    return Table(table.bbox, out, [*table.flags, "table_body_unruled", "table_rows_unruled"], table.xs, table.ink, {**kept, **points})
+    flags = [*table.flags, "table_body_unruled", "table_rows_unruled"]
+    if short:
+        flags.append("table_short_number_rows")
+    return Table(table.bbox, out, flags, table.xs, table.ink, {**kept, **points})
 
 
 def _words_whole(atoms: list[Atom], boxes: list[list[float]]) -> dict[int, tuple[float, float]]:
@@ -905,6 +911,53 @@ def _middle(word: list[Atom]) -> float:
     return (min(a.x0 for a in word) + max(a.x1 for a in word)) / 2
 
 
+def _short_number_rows(table: Table, row: list[dict], lines: list[list[list[Atom]]], inside: list[Atom], height: float) -> bool:
+    """A short body needs a ruled heading for each column and a full set of aligned figures beside each row label.
+
+    Look only below the header, with space between successive lines. A stack of values beside one shared label,
+    a wrapped cell or the hours in a timetable gives too little evidence to divide a ruled row.
+    """
+    if len(lines) < 2 or row is not table.rows[-1] or len(table.rows) not in (2, 3):
+        return False
+    header = table.rows[-2]
+    if len(header) < 3 or len(header) != len(table.xs) - 1:
+        return False
+    for cell in header:
+        if not cell["box"] or cell["colspan"] != 1 or cell["rowspan"] != 1:
+            return False
+        if not any(not a.is_space and _within(a, cell["box"], 0) for a in inside):
+            return False
+
+    # Fit each word wholly under its heading, even when only the header has column rulings.
+    columns = [[[] for _ in lines] for _ in header]
+    previous = None
+    for i, line in enumerate(lines):
+        top = min(a.y0 for word in line for a in word)
+        if previous is not None and top - previous < 0.25 * height:
+            return False
+        previous = max(a.y1 for word in line for a in word)
+        for word in line:
+            k = next((c for c, (x0, x1) in enumerate(zip(table.xs, table.xs[1:]))
+                      if x0 - INSIDE <= word[0].x0 and word[-1].x1 <= x1 + INSIDE), None)
+            if k is None:
+                return False
+            columns[k][i].append(word)
+
+    def labels(column):
+        return all(any(a.text.isalpha() for word in cell for a in word) for cell in column)
+
+    def figures(column):
+        if not all(len(cell) == 1 and _bare(cell[0]) and any(a.text.isdigit() for a in cell[0])
+                   and not any(a.text in (":", "/") for a in cell[0]) for cell in column):
+            return False
+        # Numeric columns can be left-aligned, centered or right-aligned.
+        edges = [(word[0].x0, _middle(word), word[-1].x1) for (word,) in column]
+        return any(max(xs) - min(xs) <= 0.35 * height for xs in zip(*edges))
+
+    return (labels(columns[0]) and all(map(figures, columns[1:]))
+            or labels(columns[-1]) and all(map(figures, columns[:-1])))
+
+
 def _body_lines(table: Table, row: list[dict], inside: list[Atom]) -> list[list[list[Atom]]]:
     """The text lines, top to bottom and each as its words, of a row that is a whole body of numbers; else nothing."""
     if len(row) < 2 or any(cell["placeholder"] or cell["rowspan"] != 1 or not cell["box"] for cell in row):
@@ -913,9 +966,10 @@ def _body_lines(table: Table, row: list[dict], inside: list[Atom]) -> list[list[
     if not ink:
         return []
     heights = sorted(a.y1 - a.y0 for a in ink)
-    lines = [_overprinted(visual_words(line), table.xs) for line in _text_rows(ink, heights[len(heights) // 2])]
+    height = heights[len(heights) // 2]
+    lines = [_overprinted(visual_words(line), table.xs) for line in _text_rows(ink, height)]
     if len(lines) < UNRULED_BODY_LINES:
-        return []
+        return lines if _short_number_rows(table, row, lines, inside, height) else []
     columns = [{next((c for c in range(len(table.xs) - 1) if table.xs[c] <= _middle(run[0]) < table.xs[c + 1]), None)
                 for run in _runs(line) if len(run) == 1 and _bare(run[0]) and any(a.text.isdigit() for a in run[0])}
                for line in lines]  # a number in a phrase is text: a ruled row of wrapped text stays one row
