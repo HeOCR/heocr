@@ -64,7 +64,9 @@ def read_text(body: bytes, doc: Document) -> None:
     pictures = "\ufffc" in text or _pictures(body, doc.format)
     text = text.replace("\ufffc", "").replace("\r\n", "\n").replace("\r", "\n").strip("\n")
     if text.strip():
-        doc.blocks.append(Block(kind="text", text=text, source="textutil", tool="textutil"))
+        for line in text.split("\n"):
+            if line.strip():
+                doc.blocks.append(Block(kind="text", text=line, source="textutil", tool="textutil"))
         doc.flags.append("textutil_text_only")
         message = _WARNING
     else:

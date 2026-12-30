@@ -6,6 +6,9 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
+
+from defusedxml import ElementTree
 
 import heocr
 from heocr.cli import main
@@ -86,3 +89,17 @@ class MacTextTest(unittest.TestCase):
         self.assertFalse(doc.text)
         self.assertIn("not_read", doc.flags)
         self.assertEqual(doc.unread[0].reason, "image_not_read")
+
+    def test_word_paragraphs_keep_tabs_and_skip_blank_lines(self):
+        self.run_tool.return_value.stdout = "אחד\tשתיים\r\n \t\nשלוש\rארבע\n".encode()
+        doc = heocr.extract(RTF)
+        expected = ["אחד\tשתיים", "שלוש", "ארבע"]
+        self.assertEqual([block.text for block in doc.blocks], expected)
+        self.assertEqual(len(doc.unread), 1)
+        with ZipFile(io.BytesIO(doc.to_docx())) as word:
+            root = ElementTree.fromstring(word.read("word/document.xml"))
+        ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        paragraphs = ["".join("\t" if part.tag == ns + "tab" else part.text or ""
+                              for part in para.iter() if part.tag in (ns + "t", ns + "tab"))
+                      for para in root.iter(ns + "p")]
+        self.assertEqual(paragraphs, expected)
