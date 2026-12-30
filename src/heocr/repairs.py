@@ -198,6 +198,7 @@ OCR_ADMIN_MARKS = Rule(
     evidence="A localized crop confirms page OCR or both crop readers agree on a partially read clause marker. "
              "The words used to locate the edit agree with the line reading. A detached number or a "
              "disputed final comma needs a visible low dot and a matching crop to restore a period. "
+             "A gap between aligned list items needs both isolated crop readers to agree on the missing marker. "
              "Email domain capitals require matching page and crop readings of the complete address "
              "with identical spelling and local part.",
 )
