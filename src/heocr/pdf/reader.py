@@ -6419,6 +6419,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
     for part, block in outside_rows:
         if block.kind == "table":
             numeric_edges.as_text(part, block, scale, row_unread)
+    if page_class == "T5" and doc._rtl and not (doc._photo or camera_jpeg or page_failed or quarter_turn):
+        from heocr.ocr.bold_openings import collect as collect_bold_openings
+
+        collect_bold_openings(gray, doc.blocks[first:], scale)
     small_lists = [(table, given) for table in small_lists if (given := cells_from_text(doc.blocks, first, table, scale))]
     # Use the same upright coordinates as the OCR. Never send a masked column back to a reader.
     if (doc._rtl and settings.get("auto_numeric") and settings.get("scan_tables") and _ordinary_reading(doc)

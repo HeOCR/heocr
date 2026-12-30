@@ -1,0 +1,1 @@
+- **Bold headings on scans.** Short Hebrew headings can now stand apart from the paragraph below in JSON, Markdown and Word even when their letters are the same height as the body text. Plain text stays unchanged.
