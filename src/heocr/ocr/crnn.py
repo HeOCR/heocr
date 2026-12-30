@@ -1705,12 +1705,28 @@ def _apart_at_boxes(image, line, text: str) -> str:
     return text
 
 
+def _refused_number_list(reader, image, line, box) -> LineReading | None:
+    """Confirm an exact reversal of Tesseract's groups against both the comma ink and the refused reading."""
+    if not re.fullmatch(r"[0-9]+(?: ,[0-9]+){3,}", line.text) or not isinstance(reader, CrnnReader):
+        return None
+    from heocr.models import TABLE_LINE_READER
+    from heocr.ocr.rtl_number_commas import restore
+
+    if reader.sha256 != TABLE_LINE_READER.sha256 or re.fullmatch(r"[0-9]{1,3}(?: ,[0-9]{3})+", line.text):
+        return None
+    expected = ", ".join(reversed(line.text.split(" ,")))
+    if restore(line.text, line.words, image) != expected:
+        return None
+    (other,) = reader.read_many([image.crop(box)], gated=False)
+    return other if other and other.text == expected else None
+
+
 def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> list[LineReading] | None:
     """Read OCR lines (boxes in pixels of ``image``) with the CRNN; None when any line cannot be read.
 
     Used for table cells, where Tesseract found the lines. A line Tesseract read as blank stays blank (a CRNN
     invents text for rules and specks). A line below the model's minimum confidence, with print the model has no
-    character for, or where the model saw nothing keeps Tesseract's text (with the decimal point of the model's number, ``with_point``),
+    character for, or where the model saw nothing keeps Tesseract's text (except for a confirmed decimal point or list order),
     and a group where the CRNN read no line, a line whose box is empty, or an expired time limit leaves the
     whole group to Tesseract. ``cells`` says which cell each line is in, when they are not all of one.
     """
@@ -1737,6 +1753,12 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> 
             read_any = True
             continue
         reading = found[k] if k in found else LineReading("")
+        if reading is None and not whole_rows and getattr(doc, "options", {}).get("repairs", True):
+            confirmed = _refused_number_list(reader, image, line, boxes[k])
+            if confirmed is not None:
+                readings.append(confirmed)
+                read_any = True
+                continue
         seen = [(word.text, word.confidence) for word in line.words]
         reading = reading and ordered_as(reading, line.text, seen, restore_slashes=_settles_words(reader), english_above=partial(above, k))
         if reading and (whole_rows or not _settles_words(reader)):

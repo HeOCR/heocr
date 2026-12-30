@@ -1,0 +1,1 @@
+- **Number lists in scanned cells.** The reader can recover right-to-left order after a low-confidence reading when the printed commas and both readings agree on the digits.

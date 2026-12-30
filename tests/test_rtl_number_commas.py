@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from io import BytesIO
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -10,8 +11,8 @@ from PIL import Image, ImageDraw
 import heocr
 from heocr import repairs
 from heocr.contract import Block, Line, Page
-from heocr.models import LINE_READER
-from heocr.ocr.crnn import LineReading
+from heocr.models import LINE_READER, TABLE_LINE_READER
+from heocr.ocr.crnn import CrnnReader, LineReading, reread_lines
 from heocr.ocr.rtl_number_commas import apply_falling, falling_apart, restore
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 
@@ -38,6 +39,34 @@ def fixture(*, side="left", gaps=10, trailing=False, y=0):
 
 
 class RtlNumberCommasTest(unittest.TestCase):
+    def refused_cell(self, text="78 ,62 ,51 ,47", *, raw="47, 51, 62, 78", repairs=True, whole_rows=False,
+                     model=TABLE_LINE_READER, **settings):
+        image, words = fixture(**settings)
+        words = [replace(w, text=w.text.rstrip(",") if i == 0 else "," + w.text.rstrip(","))
+                 for i, w in enumerate(reversed(words))]
+        line = OcrLine(text, [0, 0, *image.size], [95] * len(words), words=words)
+        reader = Mock(spec=CrnnReader, sha256=model.sha256, settles_words=True, alphabet=tuple("0123456789, "))
+        reader.read_many.side_effect = lambda crops, gated=True, **kw: [None if gated else LineReading(raw, confidence=.8)]
+        doc = SimpleNamespace(_crnn=reader, _deadline=None, options={"repairs": repairs})
+        return reread_lines(doc, image, [line], whole_rows=whole_rows)
+
+    def test_cell_refusal_needs_both_printed_commas_and_exact_reverse_reading(self):
+        result = self.refused_cell()
+        self.assertIsNotNone(result)
+        self.assertEqual(result[0].text, "47, 51, 62, 78")
+        self.assertEqual(result[0].confidence, .8)
+        for change in ({"raw": "47, 51, 63, 78"}, {"raw": "47, 62, 51, 78"}, {"side": "right"},
+                       {"gaps": 2}, {"repairs": False}, {"whole_rows": True}, {"model": LINE_READER}):
+            with self.subTest(change=change):
+                self.assertIsNone(self.refused_cell(**change))
+
+    def test_cell_refusal_leaves_other_number_forms_and_hebrew_alone(self):
+        for text, raw in (("78–92", "92–78"), ("12/03/2024", "2024/03/12"), ("-1,234.56", "234.56, -1"),
+                          ("1 ,234 ,567 ,890", "890, 567, 234, 1"), ("פריטים 78 ,62 ,51 ,47", "47, 51, 62, 78 פריטים"),
+                          ("78, 62, 51, 47", "47, 51, 62, 78"), ("78 ,62 ,51", "51, 62, 78")):
+            with self.subTest(text=text):
+                self.assertIsNone(self.refused_cell(text, raw=raw))
+
     def test_visual_list_boundaries_and_order(self):
         image, words = fixture()
         self.assertEqual(restore(BEFORE, words, image), AFTER)
