@@ -477,7 +477,10 @@ small raised number. Each note is its own block with role `footnote` and the fla
 
 A PDF does not say what is a list. On pages with a text layer, lines that start with
 a bullet sign, and lines whose numbers or letters count on (`1.` `2.`, `א.` `ב.`,
-`(1)` `(2)`), become `list_item` blocks with a `label` and a `level`. Lines that
+`(1)` `(2)`), become `list_item` blocks with a `label` and a `level`. This includes
+the medium square `◼` and right-to-left sequences whose parenthesis is mirrored
+in the text layer. Short lines with the same hanging indent in adjacent numbered
+records stay with their item. Lines that
 start with a dash stay text, and so do numbered headings with their sections between
 them and tables of contents with dot leaders. The words, their order and the plain
 text stay as they are. `--no-pdf-wide-lists` (Python `pdf_wide_lists=False`) goes

@@ -112,6 +112,58 @@ class PdfWideListsTest(unittest.TestCase):
         self.assertEqual(self.items(_page("12.5.2031 פגישה בדויה", "13.5.2031 פגישה נוספת")), [])
         self.assertEqual(self.items(_page("1. שורה אחת", ("2. שורה במקום אחר", RIGHT - 90))), [])
 
+    def test_rtl_markers_with_an_open_parenthesis_count_on(self):
+        # The printed parentheses are mirrored by the native line builder.
+        for a, b in (("1", "2"), ("א", "ב")):
+            with self.subTest(first=a):
+                page = _page(f"{a}) קופסה כחולה", f"{b}) קופסה ירוקה")
+                self.assertEqual(self.items(page), [(a + "(", "קופסה כחולה"), (b + "(", "קופסה ירוקה")])
+                self.assertEqual(self.items(page, pdf_wide_lists=False), [])
+
+    def test_medium_square_bullets(self):
+        page = _page("◼ מפתח קטן", "◼ מנעול חדש")
+        self.assertEqual(self.items(page), [("◼", "מפתח קטן"), ("◼", "מנעול חדש")])
+        self.assertEqual(self.items(page, pdf_wide_lists=False), [])
+
+    def test_hanging_numbered_records_with_short_lines(self):
+        rows = ["1. המחסן המזרחי ובו ציוד רב לעבודה בגינה",
+                ("סוג הציוד", RIGHT - 24), ("כלי גינה", RIGHT - 24), ("יעד המשלוח", RIGHT - 24)]
+        page = _page(*rows, top=760)
+        page.lines.extend(_page("2. המחסן המערבי ובו ציוד רב לעבודה בגינה",
+                                ("ארגזים", RIGHT - 24), ("צבע כחול", RIGHT - 24),
+                                ("מועד המשלוח", RIGHT - 24), top=660).lines)
+        self.assertEqual(self.items(page), [
+            ("1.", "המחסן המזרחי ובו ציוד רב לעבודה בגינה\nסוג הציוד\nכלי גינה\nיעד המשלוח"),
+            ("2.", "המחסן המערבי ובו ציוד רב לעבודה בגינה\nארגזים\nצבע כחול\nמועד המשלוח"),
+        ])
+
+    def test_marker_lookalikes_stay_text(self):
+        for rows in [
+            ("2031 הייתה שנה גשומה", "2032 הייתה שנה קרה"),
+            ("12 פרחים צמחו בגינה", "13 עצים ניטעו בחורשה"),
+            ("– האם ירד גשם", "– השמש זרחה"),
+            ("12.04.2031 יום טיול", "13.04.2031 יום חופשי"),
+            ("לפי סעיף 1) אפשר לצאת", "לפי סעיף 2) אפשר לחזור"),
+            ("1) כתובת בלבד", "3) כותרת אחרת"),
+            ("1) שורה אחת", ("2) שורה בהזחה שונה", RIGHT - 50)),
+            ("1) שורה אחת", "2. סימון אחר"),
+        ]:
+            with self.subTest(rows=rows):
+                self.assertEqual(self.items(_page(*rows)), [])
+
+    def test_tables_and_footnotes_do_not_form_a_sequence(self):
+        from heocr.contract import Block, Line
+        from heocr.pdf.list_items import mark
+        from types import SimpleNamespace
+
+        for kind, role in (("table", "body"), ("text", "footnote")):
+            blocks = []
+            for i, t in enumerate(("1( קופסה כחולה", "2( קופסה ירוקה", "◼ מנעול חדש")):
+                box = [100, 50 + 16 * i, 300, 62 + 16 * i]
+                blocks.append(Block(kind=kind, role=role, text=t, lines=[Line(t, box, "rtl")],
+                                    page=0, bbox=box, source="text_layer", direction="rtl"))
+            self.assertFalse(mark(SimpleNamespace(blocks=blocks, _plain_blocks=None)))
+
     def test_the_command_line_has_the_switch(self):
         for arguments, count in (([], 2), (["--no-pdf-wide-lists"], 0)):
             with self.subTest(arguments), tempfile.TemporaryDirectory() as folder:
