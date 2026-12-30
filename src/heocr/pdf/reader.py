@@ -5274,7 +5274,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     direction of a table that another reading of the page found, with several rows of print in one of its rows: the page
     holds a table then, whose names may be long, and its columns run the way they did there. ``inked`` is the page in its
     colours, to take stamps out of: their rings and strokes can hide figures, or make text look like a sheet."""
-    from heocr.ocr import amount_marks
+    from heocr.ocr import amount_marks, empty_amounts
     from heocr.pdf import numeric_grid, numeric_stacks, numeric_wraps
 
     dpi = round(scale * 72)
@@ -5377,6 +5377,7 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
     read += _ocr_blocks(doc, index, engine, OcrResult(other), scale)
     flags = flags + ["ocr_tables", "ocr_numeric_grid"] + ["ocr_two_lists" if beside else "ocr_tables_below"] * (len(tables) > 1)
     amount_marks.check(doc, doc.blocks[first:], gray, scale, flags, signals)
+    empty_amounts.check(doc, doc.blocks[first:], gray, scale, flags, signals)
     if edge_lines:
         flags.append("ocr_numeric_edge_prose")
         signals["ocr_numeric_edge_prose"] = edge_lines
