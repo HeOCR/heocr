@@ -1,0 +1,1 @@
+- **Captions and notes outside a scanned number table can now appear as text.** HeOCR uses the printed rules to tell where the table starts and ends.
