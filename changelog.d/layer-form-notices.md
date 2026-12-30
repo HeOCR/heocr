@@ -1,0 +1,1 @@
+- **Locate possible pen marks on tilted searchable scans.** When a page warns of uncovered ink and has no table in its output, the reader checks the straightened image for a ruled grid. It can now point to an inked cell whose text is missing or may be a misread mark. The existing text and reading order stay in place.
