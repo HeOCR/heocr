@@ -1907,13 +1907,14 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
 
         doc.form_fields.extend(boxed_fields(index, text.atoms, field_boxes))
     table_flags = sorted({f for t in tables if not t.rows for f in t.flags if f == "table_grid_unresolved"})
-    layer_render = None
+    layer_scan = None
     if not tables and "text_layer_is_ocr" in flags and not layer.sideways and not page.get_rotation():
         # Someone's OCR over a scan: the rulings are in the image (an outside retest's light-ruled forms).
         from heocr.pdf.ocrlayertables import image_tables, mark_ink, text_grids
         from heocr.pdf.table_edges import faint_forms, recover
 
-        layer_render = image, scale = _render(page)
+        image, scale = _render(page)
+        layer_scan = (image, scale)
         tables, image_flags = image_tables(page, lambda _: (image, scale))
         if not tables and (extra := faint_forms(image, scale, doc, index, width, height)):
             tables, image_flags = mark_ink(image.convert("L"), scale, extra)
@@ -2028,7 +2029,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
             and compact_table_hint(built.lines) and not time_up(doc)):
         from heocr.pdf.layer_numbers import recover as number_rows
 
-        segments = number_rows(lambda: layer_render or _render(page), text.atoms, index, doc._rtl, repairs_on)
+        segments = number_rows(lambda: layer_scan or _render(page), text.atoms, index, doc._rtl, repairs_on)
         if segments and not time_up(doc):
             moved = _replace_number_rows(doc, index, layer_start, layer_end, segments, in_lines)
             if moved:
