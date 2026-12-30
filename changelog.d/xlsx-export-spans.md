@@ -1,0 +1,1 @@
+- **Keep merged headings aligned in Excel exports.** A worksheet exported back to XLSX retains blank rows and columns inside bounded merged cells. Copied text, Markdown and Word keep their compact tables.

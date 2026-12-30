@@ -213,6 +213,12 @@ With `--xlsx-split-tables` or `heocr.extract(..., xlsx_split_tables=True)`, each
 
 ### Excel merged ranges
 
+For a native XLSX source, `to_xlsx()` restores empty rows and columns inside
+bounded merges by default. Values beneath a merged heading follow the same
+column positions. Other gaps stay compact. The export uses the same size and
+overlap checks as the option below. The record, text, Markdown, CSV and Word
+views keep their existing layout.
+
 With `--xlsx-merge-spans` or `heocr.extract(..., xlsx_merge_spans=True)`, the
 native XLSX reader keeps otherwise empty rows and columns inside declared
 merges with a populated top-left cell. The table records the full
