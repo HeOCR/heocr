@@ -455,6 +455,30 @@ def _second_word(probabilities, choices, alphabet, visual, left, right, text, st
     return None
 
 
+# This review cut applies to heocr-reader-pointed v2.0 only.
+_REVIEW_READER = "03d83ac70f09017ae4d05502a6a24add2699e4ef7ee5d394edae01dd8113bfc1"
+_REVIEW_MARK = re.compile("[\u05b0-\u05bd\u05bf\u05c1\u05c2\u05c7]")
+_REVIEW_GAP = 0.90486332  # lead over the next mark, excluding blank and base letters
+
+
+def _pointed_word(text: str) -> bool:
+    return bool(_REVIEW_MARK.search(text) and re.search("[א-ת]", text))
+
+
+def _check_point_changes(words, second: str) -> None:
+    """A wider view may change the points. Never transfer a warning across a word split or a letter change."""
+    other = second.split()
+    if len(words) != len(other):
+        return
+    for word, again in zip(words, other, strict=True):
+        first = word["text"]
+        if first == again or not _pointed_word(first):
+            continue
+        if (_REVIEW_MARK.sub("", first) == _REVIEW_MARK.sub("", again)
+                and unicodedata.normalize("NFD", first) != unicodedata.normalize("NFD", again)):
+            word["check_points"] = True
+
+
 class CrnnReader:
     """A local SHA-256-pinned CRNN model with a dynamic-width, batch-one interface."""
 
@@ -596,6 +620,9 @@ class CrnnReader:
             quoted = samekh_in_words(quoted)
         return LineReading(text, found, samekh_in_words(left), confidence, words, scored, unsure, quoted=None if quoted == text else quoted)
 
+    def _reviews_points(self):
+        return getattr(self, "sha256", None) == _REVIEW_READER and self.pointing_prior is None
+
     def _words(self, tokens, probabilities, visual: str, alternatives: bool) -> tuple[str, list[dict]]:
         """The model's own text, before any repair, and its words with their scores."""
         np = self._np
@@ -610,6 +637,14 @@ class CrnnReader:
         winners = probabilities[peaks, tokens[peaks]]
         runner_up = np.partition(probabilities[peaks], -2, axis=-1)[:, -2]
         scores = (winners, winners - runner_up, probabilities[peaks, 0])
+        close = set()
+        if self._reviews_points() and _pointed_word(text):
+            marks = [i for i, char in enumerate(self.alphabet, 1) if _REVIEW_MARK.fullmatch(char)]
+            for i, char in enumerate(visual):
+                if _REVIEW_MARK.fullmatch(char):
+                    second = max(probabilities[peaks[i], j] for j in marks if j != tokens[peaks[i]])
+                    if winners[i] - second <= _REVIEW_GAP:
+                        close.add(i)
         words = []
         for match in re.finditer(r"\S+", text):
             start, end = match.span()
@@ -617,6 +652,8 @@ class CrnnReader:
             sure, margin, blank = ([round(100 * float(values[i]), 4) for i in indices] for values in scores)
             word = {"text": match[0], "start": start, "end": end, "confidence": min(sure),
                     "letter_confidences": sure, "letter_margins": margin, "letter_blank_confidences": blank}
+            if close.intersection(indices) and _pointed_word(match[0]):
+                word["check_points"] = True
             left, right = min(indices), max(indices) + 1
             if alternatives and min(margin) < ALTERNATIVE_MARGIN and right - left == len(indices):
                 first, last = spans[left][0], spans[right - 1][1]
@@ -672,10 +709,32 @@ class CrnnReader:
                 readings = self.pointing_prior.reread(self, frames, readings, tags)
             for i, line, reading in zip(group, frames, readings, strict=True):
                 results[i] = self._with_high(reading, crops[i], line)
+            if word_confidence and self._reviews_points():
+                self._check_points(crops, group, readings, convention_evidence)
             read += len(group)
             if progress is not None:
                 progress(read)
         return results
+
+    def _check_points(self, crops, group, readings, evidence):
+        """Review scored pointed words only. The second read supplies no text or scores to the result."""
+
+        chosen = [(i, reading.words) for i, reading in zip(group, readings, strict=True)
+                  if reading and reading.words and any(_pointed_word(w["text"]) and not w.get("check_points")
+                                                       for w in reading.words)]
+        if not chosen:
+            return
+        wider = [crops[i].resize((round(crops[i].width * 1.04), crops[i].height), Image.Resampling.LANCZOS)
+                 for i, _ in chosen]
+        hints = [evidence[i] for i, _ in chosen] if evidence is not None else None
+        try:
+            # No word scores here, so the check cannot recurse.
+            again = self.read_many(wider, alternatives=False, convention_evidence=hints, gated=False)
+        except ValueError:
+            return  # An optional second inference must not cost us the original reading.
+        for (_, words), second in zip(chosen, again, strict=True):
+            if second:
+                _check_point_changes(words, second.text)
 
     def frames_many(self, crops, *, convention_evidence=None, progress=None) -> list:
         """Each line's frames as log-probabilities over the model's classes (blank first), left to right as the image runs:
