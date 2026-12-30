@@ -7725,6 +7725,7 @@ def _ocr_regions(
     if not boxes:
         return counts
     digest_of = {id(b): d for b, d in zip(boxes, digests or [])}
+    image, scale = None, 1.0
     sized = [b for b in boxes if (b[2] - b[0]) * (b[3] - b[1]) >= REGION_MIN_PAGE_SHARE * width * height]
     if ocr_wanted:
         large = sized
@@ -7747,6 +7748,7 @@ def _ocr_regions(
             if large:
                 counts["image_regions_text_below_figure_share"] = len(large)
     counts["image_regions_small"] = len(boxes) - len(large)
+    ordinary = large
     rest_read: list[list[float]] = []  # the scans read around a partial layer: every image inside them was read too
     if layer_is_ocr:
         scans = [b for b in large if (b[2] - b[0]) * (b[3] - b[1]) >= PAGE_IMAGE * width * height]
@@ -7869,8 +7871,49 @@ def _ocr_regions(
     for box in large:
         if digest_of.get(id(box)):
             doc._regions_read.setdefault(digest_of[id(box)], {"page": index, "box": box, "blocks": []})
-    if not large:
+
+    def labels():
+        nonlocal image, scale
+        if counts["image_regions_small"] and not layer_is_ocr:
+            from heocr.pdf import image_labels
+
+            for box, tab in image_labels.candidates(boxes, ordinary, drawn_boxes, width, height):
+                if time_up(doc):
+                    break
+                if image is None:
+                    image, scale = _render(page, frame_of(page))
+                crop = [round(v * scale) for v in box]
+                row = image_labels.label_row(image.crop(crop), tab)
+                if row is None:
+                    continue
+                gray, band = row
+                # A tab can sit on a bigger background image. The background
+                # reader sometimes already kept this line.
+                overlaps = [line.text for block in doc.blocks if block.page == index and block.source == "ocr"
+                            for line in block.lines or [] if _box_covered(box, [line.bbox], share=.15)]
+                label_engine = engine_for(doc) if band else None
+                line = image_labels.confirmed(label_engine, gray, round(scale * 72), band) if label_engine else None
+                if overlaps:
+                    if not tab or (line and any(line.text in text for text in overlaps)):
+                        continue
+                    line = None  # uncertain overlap: warn without printing a possible duplicate
+                counts["image_regions_small"] -= 1
+                if line is None:
+                    counts["image_regions_unread"] += 1
+                    doc.unread.append(Unread(scope="page", reason="image_label_unread", page=index, bbox=box,
+                                             detail="Possible section label or legend in a picture. Check the original."))
+                    continue
+                first = len(doc.blocks)
+                counts["chars_ocr"] += _ocr_blocks(doc, index, label_engine, OcrResult([line]), scale,
+                                                    offset=(crop[0] / scale, crop[1] / scale),
+                                                    flags=("from_image_region", "image_label", "reading_order_region_appended"))
+                counts["image_regions_ocr"] += 1
+                if _place_region(doc, index, first, box):
+                    counts["image_regions_placed"] = counts.get("image_regions_placed", 0) + 1
         return counts
+
+    if not large:
+        return labels()
 
     def unread(reason: str, box, detail: str | None = None) -> None:
         doc.unread.append(Unread(scope="page", reason=reason, page=index, bbox=box, detail=detail))
@@ -7986,7 +8029,7 @@ def _ocr_regions(
             record["print"] = _visible_print((image, scale), box, drawn_boxes)
         if _place_region(doc, index, mark, box):
             counts["image_regions_placed"] = counts.get("image_regions_placed", 0) + 1
-    return counts
+    return labels()
 
 
 def _place_region(doc: Document, index: int, mark: int, box) -> bool:
