@@ -803,13 +803,44 @@ def _load_line_reader(doc, model) -> CrnnReader:
     """The pinned reader; the pointed one is downloaded on its first use. An older pointed reader never stands in for it."""
     from http.client import HTTPException
 
-    from heocr.models import POINTED_LINE_READER, ModelError, locate
+    from heocr.models import FULLYPOINTED_LINE_READER, POINTED_LINE_READER, ModelError, locate
 
     try:
-        path = _specialist_path(doc, model) if model is POINTED_LINE_READER else locate(model)
+        path = _specialist_path(doc, model) if model in (POINTED_LINE_READER, FULLYPOINTED_LINE_READER) else locate(model)
     except HTTPException as exc:
         raise ModelError(f"the download of {model.public_id} failed") from exc
     return CrnnReader(path, model.sha256)
+
+
+def _pointing_prior(doc, reader):
+    if getattr(doc, "_deadline", None) is None:
+        from heocr.ocr.nakdan import installed_prior
+
+        prior = installed_prior()
+        if prior is not None:
+            reader.pointing_prior = prior
+            doc.components["pointing_prior:dicta-menaked"] = f"sha256:{prior.sha256}"
+
+
+def _fullypointed_reader(doc):
+    """Load only after a positive routing decision. Try at most once per document, even on failure."""
+    if (getattr(doc, "options", {}).get("ocr") or {}).get("pointed_reader") != "fullypointed":
+        return None
+    from heocr.models import FULLYPOINTED_LINE_READER as model, ModelError
+
+    key = ("line_reader", model.name)
+    if key not in doc._ocr_engines:
+        try:
+            reader = _load_line_reader(doc, model)
+            _pointing_prior(doc, reader)
+            reader.canonical_marks = True
+            reader.settles_words = False
+            doc.components[f"line_reader:{model.name}"] = f"sha256:{reader.sha256}"
+        except (ModelError, OSError, ValueError):
+            doc.flags.append("fullypointed_line_reader_unavailable")
+            reader = None
+        doc._ocr_engines[key] = reader
+    return doc._ocr_engines[key]
 
 
 def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
@@ -822,14 +853,14 @@ def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
     key = ("line_reader", tesseract_model)
     if key not in doc._ocr_engines:
         try:
+            if model is POINTED_LINE_READER:
+                selected = _fullypointed_reader(doc)
+                if selected is not None:
+                    doc._ocr_engines[key] = selected
+                    return selected
             reader = _load_line_reader(doc, model)
-            if model is POINTED_LINE_READER and getattr(doc, "_deadline", None) is None:
-                from heocr.ocr.nakdan import installed_prior
-
-                prior = installed_prior()
-                if prior is not None:
-                    reader.pointing_prior = prior
-                    doc.components["pointing_prior:dicta-menaked"] = f"sha256:{prior.sha256}"
+            if model is POINTED_LINE_READER:
+                _pointing_prior(doc, reader)
             reader.canonical_marks = getattr(reader, "canonical_marks", False) or model.name == PRINT_LINE_READER.name  # convention readers set it
             if limit is not None:
                 reader.min_confidence = limit
@@ -920,14 +951,8 @@ def _local_pointed_reader(doc):
             reader = CrnnReader(_pointed_reader_path(doc), POINTED_LINE_READER.sha256)
         except (ModelError, OSError, ValueError):
             reader = None
-        if reader is not None and getattr(doc, "_deadline", None) is None:
-            from heocr.ocr.nakdan import installed_prior
-
-            prior = installed_prior()
-            if prior is not None:
-                reader.pointing_prior = prior
-                doc.components["pointing_prior:dicta-menaked"] = f"sha256:{prior.sha256}"
         if reader is not None:
+            _pointing_prior(doc, reader)
             reader.canonical_marks = True
             reader.settles_words = False
             doc.components[f"line_reader:{POINTED_LINE_READER.name}"] = f"sha256:{reader.sha256}"
@@ -1180,7 +1205,7 @@ def pointed_lines(doc, reader, readings):
     if len(marked) >= POINTED_PAGE_LINES:
         marked = [i for i, reading in enumerate(readings) if reading is not None]
     pointed = _local_pointed_reader(doc)
-    return None if pointed is None else (pointed, marked)
+    return None if pointed is None else (_fullypointed_reader(doc) or pointed, marked)
 
 
 # One page path for all print. With the default model and the pointed line reader here, every page read by OCR is probed:
@@ -1245,7 +1270,7 @@ def probe_page(doc, crop, texts):
         return None
     found, signal = marks_appear(pointed.read_many([crop(i) for i in probe], alternatives=False,
                                                    convention_evidence=[texts[i] for i in probe]))
-    return (pointed, signal) if found else None
+    return (_fullypointed_reader(doc) or pointed, signal) if found else None
 
 
 def _modern_readings(doc, crops, texts) -> list[str | None]:

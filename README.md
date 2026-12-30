@@ -116,6 +116,12 @@ Offline or under a time limit,
 HeOCR uses local files only: v2.0 if it is there, otherwise the bundled print reader. The older v1.0 and v1.1 files are no longer used. Use `--no-ocr-pointed` or `ocr_pointed=False`
 to keep the default model and skip both.
 
+Use `heocr --download-model fullypointed` once, then `heocr book.pdf --ocr-pointed fullypointed`
+or `heocr.extract("book.pdf", ocr_pointed="fullypointed")`. For scans of pages that are pointed throughout. On partly pointed pages it can leave marks out. For those, and for phone photos, keep the default reader.
+This selects [heocr-reader-fullypointed v1.0](https://huggingface.co/HeOCR/heocr-reader-fullypointed)
+only where HeOCR already reads pointed print. Detection stays the same. If the file is unavailable,
+HeOCR flags it and follows the usual pointed route.
+
 The sample misses most phone photos and pages that point only some words. So when it
 finds no sustained marks and the pointed line reader is installed
 (`heocr --download-model pointed`), heocr also reads five lines of every page with
