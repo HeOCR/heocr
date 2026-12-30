@@ -54,7 +54,34 @@ class DocxError(ValueError):
     pass
 
 
-def _open_image(data: bytes):
+_Crop = tuple[float, float, float, float]
+
+
+def _crop_fraction(value: str, vml: bool) -> float:
+    value = value.strip()
+    if value.endswith("%"):
+        return float(value[:-1]) / 100
+    if vml:
+        return int(value[:-1]) / 65536 if value.endswith("f") else float(value)
+    return int(value) / 100000
+
+
+def _picture_crop(element, *, vml=False) -> _Crop | None:
+    """Insets on this drawing, independent of other uses of the same image."""
+    if element is None:
+        return None
+    keys = ("cropleft", "croptop", "cropright", "cropbottom") if vml else ("l", "t", "r", "b")
+    try:
+        left, top, right, bottom = (_crop_fraction(element.get(key, "0"), vml) for key in keys)
+    except (ValueError, OverflowError):
+        return None
+    # Negative insets extend the canvas. Only remove pixels inside the image.
+    if not all(-1 <= x <= 1 for x in (left, top, right, bottom)):
+        return None
+    return max(0, left), max(0, top), max(0, right), max(0, bottom)
+
+
+def _open_image(data: bytes, crop: _Crop | None = None):
     """(grey image on white, dpi, problem): the image Pillow can open, flattened and capped in size."""
     from PIL import Image, UnidentifiedImageError
 
@@ -74,6 +101,22 @@ def _open_image(data: bytes):
         flat.alpha_composite(rgba)
         image = flat
     image = image.convert("L")
+    if crop and any(crop):
+        left, top, right, bottom = crop
+        w, h = image.size
+        box = round(w * left), round(h * top), round(w * (1 - right)), round(h * (1 - bottom))
+        if box[0] < box[2] and box[1] < box[3]:
+            # Erase cropped pixels before resampling. Tight bounds alone can
+            # split a word at the edge or change the segmentation of a line.
+            visible = image.crop(box)
+            image = Image.new("L", (w, h), 255)
+            image.paste(visible, box[:2])
+            # When a small inset occupies less than half of each axis,
+            # give its lettering more pixels without exceeding the usual cap.
+            if (2 * visible.width < w and 2 * visible.height < h
+                    and max(visible.size) < 2 * RENDER_DPI and 4 * w * h <= MAX_RENDER_PIXELS):
+                image = image.resize((2 * w, 2 * h), Image.Resampling.LANCZOS)
+                dpi *= 2
     pixels = image.size[0] * image.size[1]
     if pixels > MAX_RENDER_PIXELS:
         factor = (MAX_RENDER_PIXELS / pixels) ** 0.5
@@ -82,7 +125,8 @@ def _open_image(data: bytes):
     return image, dpi, None
 
 
-def image_blocks(doc: Document, data: bytes, role: str, note_id: str | None, *, source: str, tool: str) -> list[Block]:
+def image_blocks(doc: Document, data: bytes, role: str, note_id: str | None, *, source: str, tool: str,
+                 crop: _Crop | None = None) -> list[Block]:
     """An embedded image (DOCX, an HTML data URI) read by OCR, as text blocks; or a figure block recorded as unread."""
 
     def unread(reason: str, detail: str | None = None) -> list[Block]:
@@ -95,7 +139,7 @@ def image_blocks(doc: Document, data: bytes, role: str, note_id: str | None, *, 
     if time_up(doc):
         time_limit_reached(doc, "an embedded image not read", scope="block")
         return [Block(kind="figure", role=role, source=source, tool=tool, note_id=note_id, flags=["time_limit"])]
-    image, dpi, problem = _open_image(data)
+    image, dpi, problem = _open_image(data, crop)
     if image is None:
         return unread("image_format_not_supported", problem)
     if image.size[0] < MIN_REGION_PX or image.size[1] < MIN_REGION_PX:
@@ -191,7 +235,7 @@ class _Paragraph(OfficeText):
     visible_chars: int = 0
     hidden_chars: int = 0
     white_chars: int = 0
-    figures: list = field(default_factory=list)  # relationship ids of embedded images (None if absent)
+    figures: list[tuple[str | None, _Crop | None]] = field(default_factory=list)
     textboxes: list = field(default_factory=list)
     field_events: list[tuple[str, str]] | None = None
 
@@ -399,11 +443,13 @@ class _Reader:
         if boxes:
             para.textboxes.extend(boxes)
         else:
+            crops = {blip: _picture_crop(parent.find(_DML + "srcRect"))
+                     for parent in element.iter() for blip in parent.findall(_BLIP)}
             for e in element.iter():
                 if e.tag == _BLIP:
-                    para.figures.append(e.get(R + "embed") or e.get(R + "link"))
+                    para.figures.append((e.get(R + "embed") or e.get(R + "link"), crops[e]))
                 elif e.tag == _IMAGEDATA:
-                    para.figures.append(e.get(R + "id"))
+                    para.figures.append((e.get(R + "id"), _picture_crop(e, vml=True)))
 
     def _textboxes(self, element, filled: bool):
         """The outermost text boxes in a drawing, each with whether its shape has a fill of its
@@ -581,8 +627,8 @@ class _Reader:
                 if paged:
                     block.page = self.page
                 out.append(block)
-        for rel_id in para.figures:
-            figures = self.image(rel_id, role, note_id)
+        for rel_id, crop in para.figures:
+            figures = self.image(rel_id, role, note_id, crop)
             if paged:
                 for block in figures:
                     block.page = self.page
@@ -590,14 +636,14 @@ class _Reader:
         return out
 
     # -- embedded images --------------------------------------------------------
-    def image(self, rel_id: str | None, role: str, note_id: str | None) -> list[Block]:
+    def image(self, rel_id: str | None, role: str, note_id: str | None, crop: _Crop | None) -> list[Block]:
         """An embedded image read by OCR, as text blocks; or a figure block recorded as unread."""
         target = self.part_rels.get(rel_id or "")
         data = self.pkg.read(target) if target else None
         if data is None:
             self.doc.unread.append(Unread(scope="block", reason="image_not_read", detail="embedded image without a readable part (linked or missing)"))
             return [Block(kind="figure", role=role, source="office_xml", tool=TOOL, note_id=note_id, flags=["image_not_read"])]
-        return image_blocks(self.doc, data, role, note_id, source="office_xml", tool=TOOL)
+        return image_blocks(self.doc, data, role, note_id, source="office_xml", tool=TOOL, crop=crop)
 
     # -- tables ---------------------------------------------------------------
     def _cell(self, tc, table_repairs: Counter) -> Cell:

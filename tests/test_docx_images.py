@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 import heocr
 from tests.synth.docx import Docx, image_run, para
@@ -48,6 +48,41 @@ class DocxImageTest(unittest.TestCase):
         self.assertEqual(block.ocr["dpi"], 200)
         self.assertEqual(doc.unread, [])
         self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_crop_belongs_to_the_drawing_and_precedes_ocr(self) -> None:
+        cropped = image_run(1).replace("<a:blip", "<a:blipFill><a:blip").replace(
+            "</a:graphicData>", '<a:srcRect l="25000" t="40%" r="10000" b="5000"/></a:blipFill></a:graphicData>')
+        # The top band is the only ink. Reusing the picture uncropped must still read it.
+        doc = self.extract([png()], [para(cropped), para(image_run(1))])
+        self.assertEqual([u.reason for u in doc.unread], ["image_blank"])
+        self.assertEqual(doc.blocks[0].kind, "figure")
+        self.assertEqual(doc.text.count("שלום עולם"), 1)
+
+    def test_visible_rectangle_and_uncertain_crops(self) -> None:
+        from heocr.docx.reader import _open_image, _picture_crop
+        from defusedxml.ElementTree import fromstring
+
+        for xml, vml, ink in (
+            ('<crop l="25000" t="10%" r="10000" b="5000"/>', False, (150, 20, 540, 61)),
+            ('<pic cropleft="16384f" croptop=".1" cropright="10%" cropbottom=".05"/>', True, (150, 20, 540, 61)),
+            ('<crop l="50000" r="50000"/>', False, (20, 20, 581, 61)),
+            ('<crop l="oops" t="25%"/>', False, (20, 20, 581, 61)),
+            ('<crop l="NaN%"/>', False, (20, 20, 581, 61)),
+        ):
+            with self.subTest(xml=xml):
+                image, dpi, error = _open_image(png(), _picture_crop(fromstring(xml), vml=vml))
+                self.assertEqual((image.size, dpi, error), ((600, 200), 200, None))
+                self.assertEqual(ImageOps.invert(image).getbbox(), ink)
+
+    def test_small_inset_is_masked_before_resampling(self) -> None:
+        from heocr.docx.reader import _open_image
+
+        blank, dpi, _ = _open_image(png(), (.3, .4, .3, .2))
+        self.assertEqual((blank.size, dpi), ((1200, 400), 400))
+        self.assertEqual(blank.getextrema(), (255, 255))
+        with mock.patch("heocr.docx.reader.MAX_RENDER_PIXELS", 150000):
+            capped, dpi, _ = _open_image(png(), (.3, .4, .3, .2))
+            self.assertEqual((capped.size, dpi), ((600, 200), 200))
 
     def test_transparent_logo_is_flattened_on_white(self) -> None:
         doc = self.extract([png(mode="RGBA")], [para(image_run(1))])
