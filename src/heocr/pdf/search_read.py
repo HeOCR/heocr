@@ -111,18 +111,27 @@ def _blocks(lines, index):
                         source="text_layer", tool="pypdfium2", direction=part[0].direction, lines=part,
                         flags=["ocr_rows"] if rows == "1" else [])
             continue
-        cells = None
+        # A title can occupy a single cell above rows with several cells.
+        # Validate every declared width before allocating the grid.
+        widths = {}
+        positions = []
+        height = None
         for _, location, line in entries:
             if not re.fullmatch(r"[0-9]+(?:,[0-9]+){3}", location):
                 raise ValueError("Invalid search layer cell")
             i, j, nr, nc = map(int, location.split(","))
-            if cells is None:
-                remaining -= nr * nc
-                if remaining < 0 or not nr or not nc:
-                    raise ValueError("Oversize search layer table")
-                cells = [[Cell("") for _ in range(nc)] for _ in range(nr)]
-            if nr != len(cells) or nc != len(cells[0]) or i >= nr or j >= nc:
+            if height is None:
+                height = nr
+            if nr != height or i >= nr or j >= nc or widths.setdefault(i, nc) != nc:
                 raise ValueError("Invalid search layer table bounds")
+            positions.append((i, j, line))
+        # Empty rows have no text objects. Allow for the widest row there.
+        width = max(widths.values())
+        remaining -= height * width
+        if remaining < 0:
+            raise ValueError("Oversize search layer table")
+        cells = [[Cell("") for _ in range(widths.get(i, width))] for i in range(height)]
+        for i, j, line in positions:
             c = cells[i][j]
             c.text = f"{c.text}\n{line.text}" if c.text else line.text
             c.bbox = list(union([c.bbox, line.bbox])) if c.bbox else line.bbox

@@ -11,7 +11,7 @@ import pypdfium2 as pdfium
 
 import heocr
 from heocr.cli import main
-from heocr.contract import Block, Document, Line, Page
+from heocr.contract import Block, Cell, Document, Line, Page
 from heocr.pdf.frame import frame_of
 from heocr.pdf.searchable import searchable_pdf
 from tests.synth.layout_export import raster
@@ -73,6 +73,26 @@ class SearchablePdfTest(unittest.TestCase):
                     with closing(text.search(query)) as search:
                         self.assertIsNotNone(search.get_next())
                 self.assertEqual(heocr.extract(out, ocr=False).text, doc.text)
+
+    def test_table_with_full_width_title_and_multiline_cells(self):
+        data = make_pdf([PdfPage(images=[(0, 0, 595, 842)])])
+        doc = record(data, "טבלה")
+        doc.blocks = [Block("table", page=0, bbox=[50, 50, 450, 200], source="ocr",
+                            cells=[[Cell("תחזית")], [Cell("יום"), Cell("טמפרטורה\nממוצעת")],
+                                   [Cell("שני"), Cell("21")]])]
+        out = searchable_pdf(doc, data)
+        back = heocr.extract(out, ocr=False)
+        self.assertEqual(back.text, doc.text)
+        self.assertEqual([len(row) for row in back.blocks[0].cells], [1, 2, 2])
+
+    def test_reject_inconsistent_or_oversize_cell_grid(self):
+        from heocr.pdf.search_read import _blocks
+
+        line = Line("ערך", [1, 2, 3, 4])
+        for location in ("0,0,2,3", "1,0,3,2", "1,0,2,1000000", "1,2,2,2"):
+            with self.subTest(location=location), self.assertRaises(ValueError):
+                list(_blocks([(("0", "body", "0"), cell, line)
+                              for cell in ("0,0,2,2", location)], 0))
 
     def test_picture_and_cli(self):
         doc, data = raster()
