@@ -34,18 +34,18 @@ def _rect(raw, segment):
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def _plain(raw, obj, frame):
+def _clip(raw, obj, frame):
     if raw.FPDFPageObj_HasTransparency(obj):
-        return False
+        return None
     clip = raw.FPDFPageObj_GetClipPath(obj)
     n = raw.FPDFClipPath_CountPaths(clip) if clip else 0
     if n == -1:
-        return True
+        return (0, 0, frame.width, frame.height)
     # Some identity forms explicitly clip to the entire visible page.
     if n != 1 or raw.FPDFClipPath_CountPathSegments(clip, 0) != 5:
-        return False
+        return None
     rect = _rect(raw, lambda i: raw.FPDFClipPath_GetPathSegment(clip, 0, i))
-    return rect and frame.box(*rect) == (0, 0, frame.width, frame.height)
+    return rect and frame.box(*rect)
 
 
 def _unconditional(raw, obj):
@@ -64,12 +64,14 @@ def _unconditional(raw, obj):
     return True
 
 
-def _simple(raw, obj, frame):
+def _simple_clip(raw, obj, frame):
     parent = obj.container
-    if parent is not None and (parent.container is not None or parent.get_matrix().get() != SAME
-                               or not _unconditional(raw, parent) or not _plain(raw, parent.raw, frame)):
-        return False
-    return _plain(raw, obj.raw, frame)
+    if parent is not None and (
+        parent.container is not None or parent.get_matrix().get() != SAME or not _unconditional(raw, parent)
+        or _clip(raw, parent.raw, frame) != (0, 0, frame.width, frame.height)
+    ):
+        return None
+    return _clip(raw, obj.raw, frame)
 
 
 BLACK = ((0, 0, 0), (35, 31, 32))  # RGB black and PDFium's conversion of process black
@@ -94,10 +96,11 @@ def black_fill(raw, obj):
 def _box(raw, obj, frame):
     fill, stroke = ctypes.c_int(), ctypes.c_int()
     if (raw.FPDFPath_CountSegments(obj) != 5 or not raw.FPDFPath_GetDrawMode(obj, fill, stroke)
-            or not fill.value or not _unconditional(raw, obj) or not _simple(raw, obj, frame)):
+            or not fill.value or not _unconditional(raw, obj)):
         return None
+    clip = _simple_clip(raw, obj, frame)
     color = _color(raw, obj)
-    if color not in BLACK and color != (255, 255, 255):
+    if not clip or (color not in BLACK and color != (255, 255, 255)):
         return None
     matrix = obj.get_matrix().get()
     if (matrix[1] or matrix[2]) and (matrix[0] or matrix[3]):
@@ -108,6 +111,13 @@ def _box(raw, obj, frame):
     # Use the fill alone. Object bounds include the stroke outside it.
     a, b, c, d = frame.box(*placed(matrix, rect))
     x, y, u, v = max(0, a), max(0, b), min(frame.width, c), min(frame.height, d)
+    # A marked bar can have its own rectangular clip, rounded separately.
+    # Require the whole interior and use only the intersection, never a
+    # tolerance outside the painted area.
+    left, top, right, bottom = clip
+    if left > x + 1 or top > y + 1 or right < u - 1 or bottom < v - 1:
+        return None
+    x, y, u, v = max(x, left), max(y, top), min(u, right), min(v, bottom)
     if u - x >= 4 and v - y >= 4 and (u - x) * (v - y) <= 500_000:
         return (x, y, u, v), color
     return None
@@ -188,7 +198,7 @@ def _candidates(raw, objects, frame):
             # A clip on the letters themselves can only shrink their ink.
             # Still require a plain cover and an untransformed container.
             if obj.container is not None or not same_black:
-                if not _simple(raw, obj, frame):
+                if _simple_clip(raw, obj, frame) != (0, 0, frame.width, frame.height):
                     continue
             elif raw.FPDFPageObj_HasTransparency(obj):
                 continue

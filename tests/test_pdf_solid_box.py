@@ -108,6 +108,16 @@ class SolidBox(unittest.TestCase):
         doc = heocr.extract(notice(clip="40 136 110 22 re"), ocr=False)
         self.assertNotIn("ORCHID", doc.to_json())
 
+    def test_matching_clip_limits_the_box(self):
+        bar = "/P BMC q 30.25 130 184.75 35 re W n 0 g " + BOX + " Q EMC"
+        doc = heocr.extract(notice("", before=bar), ocr=False)
+        self.assertNotIn("ORCHID", doc.to_json())
+        self.assertEqual(doc.pages[0].signals["text_under_box"][0]["bbox"], [30.25, 85, 215, 120])
+        # A crop through the text is not a rounding difference.
+        cut = "q 30 130 28 35 re W n 0 g " + BOX + " Q"
+        doc = heocr.extract(notice("", before=cut), ocr=False)
+        self.assertIn("ORCHID", doc.text)
+
     def test_keep_visible_labels_and_uncertain_backgrounds(self):
         for background in ("0 g " + BOX + " 1 g", "0 g " + BOX + " 0.1 g", "1 g " + BOX + " 0 g",
                            "/OC /Switch BDC 0 g " + BOX + " EMC", "/Fade gs 0 g " + BOX):
