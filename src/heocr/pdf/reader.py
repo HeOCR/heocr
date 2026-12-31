@@ -3696,7 +3696,14 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
     """Read a page by OCR (``_ocr_page_routed``). What was read of it before its route was chosen is kept no longer than that."""
     doc._hw_kept = doc._first_reading = None
     try:
+        first = len(doc.blocks)
         _ocr_page_routed(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
+        if (doc._default_model and (doc._ocr_settings or {}).get("lang") == "heb" and page is not None
+                and doc.pages and doc.pages[-1].index == index and doc.pages[-1].route == "ocr"
+                and "chars_ocr" in doc.pages[-1].coverage and not time_up(doc)):
+            from heocr.pdf.foreign import review
+
+            review(doc, doc.pages[-1], doc.blocks[first:], lambda: rendered or _render(page))
     finally:
         doc._hw_kept = doc._first_reading = None
 
