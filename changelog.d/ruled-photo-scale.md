@@ -1,0 +1,1 @@
+- **An option for photos of widely ruled paper.** If handwriting comes out in short pieces, try `--hw-page-ruled-photo` with the local ONNX handwriting line finder. It can look at a smaller copy of the page while the reader still sees the original writing.

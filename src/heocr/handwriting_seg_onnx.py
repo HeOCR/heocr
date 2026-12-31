@@ -20,18 +20,48 @@ def _sha256(path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def _wide_ruled_photo(image) -> bool:
+    """Look for repeated long guides on unevenly lit paper, before any landscape padding."""
+    import numpy as np
+
+    from heocr.handwriting_notebook import _ridges
+    from heocr.handwriting_ruled import WIDTH, _trace
+    from heocr.ocr.regions import is_photo
+
+    w, h = image.size
+    if min(w, h) < 480 or not .5 <= w / h <= 2 or not is_photo(image):
+        return False
+    height = round(h * WIDTH / w)
+    gray = np.asarray(image.convert("L").resize((WIDTH, height)), dtype=np.float32)
+    _, paths, strength = _trace(_ridges(gray, faint=True), 312)
+    guides = paths[(strength > .35).mean(axis=1) >= .65]
+    if len(guides) < 6:
+        return False
+    gaps = np.diff(np.sort(np.median(guides, axis=1)))
+    gaps = gaps[gaps >= 10]  # ignore duplicate traces of the same rule
+    if len(gaps) < 5:
+        return False
+    pitch = np.median(gaps)
+    # A dense page can merge adjacent lines at half scale. Measure pitch against
+    # the long edge, which is the network's input height after padding.
+    return bool(pitch >= .03 * max(WIDTH, height) and (abs(gaps - pitch) <= .2 * pitch).sum() >= 5)
+
+
 class OnnxBllaSegmenter:
     """``name`` is ``kraken-own``: the automatic routes treat it as the same segmenter, with ``runtime`` ``onnx``."""
 
     name = "kraken-own"
     runtime = "onnx"
 
-    def __init__(self, model, sha256: str, session=None, height: int = HEIGHT):
+    ruled_photo = False
+
+    def __init__(self, model, sha256: str, session=None, height: int = HEIGHT, *, ruled_photo: bool = False):
         """``session``: an object with ``run(None, {"image": array})`` that serves the network (the phone apps' native
         runtime); without it the model runs in ONNX Runtime for Python."""
         if _sha256(model) != sha256:
             raise ValueError(f"{Path(model).name}: sha256 does not match its pin")
         self.height = height  # the network's input height (the width follows the aspect ratio)
+        self.ruled_photo = ruled_photo
         if session is not None:
             self.session, self.sha256, self.version = session, sha256, "onnxruntime native"
             return
@@ -112,7 +142,12 @@ class OnnxBllaSegmenter:
         view = image
         if image.width > image.height:
             view = ImageOps.expand(image, (0, 0, 0, image.width - image.height), fill="white")
-        heat, grey = self._maps(view.convert("RGB"))
+        rgb = view.convert("RGB")
+        if self.ruled_photo and _wide_ruled_photo(image):
+            # At the usual scale large writing can break into word-sized baselines.
+            heat, grey = self._maps(rgb, self.height // 2)
+        else:
+            heat, grey = self._maps(rgb)
         scale = np.divide(view.size, grey.shape[::-1])
         regions = scale_regions(vectorize_regions(heat[REGION]), scale)
         regions = scale_regions(regions, 1 / scale)  # Kraken hands the polygons back at network scale

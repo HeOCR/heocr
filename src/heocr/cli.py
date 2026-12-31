@@ -98,7 +98,7 @@ def _parser() -> argparse.ArgumentParser:
     handwriting.add_argument("--hw-page-path", choices=HW_PAGE_SEGMENTERS, metavar="SEGMENTER",
                         help="read image-only pages whole as handwriting: find the lines with SEGMENTER (kraken-blla: "
                              "Kraken's bundled blla, needs the handwriting extra, probe only; kraken-own: the same Kraken "
-                             "path with a local .safetensors model from --hw-page-segmenter; heocr: a local ONNX segmenter, "
+                             "path with a local .safetensors or .onnx model from --hw-page-segmenter; heocr: a local ONNX segmenter, "
                              "provisional; ruled: read only the response bands on a ruled worksheet, requires SciPy)")
     handwriting.add_argument("--hw-page-mode", choices=("force", "auto", "confident", "guarded", "competing"),
                         help="force (default) reads every image-only page this way; auto reads every page as today and "
@@ -108,8 +108,10 @@ def _parser() -> argparse.ArgumentParser:
                              "(guarded and competing require the handwriting-guard extra)")
     handwriting.add_argument("--hw-page-rectify", action="store_true",
                         help="flatten bent sheets before handwriting line detection and return boxes on the original page")
+    handwriting.add_argument("--hw-page-ruled-photo", action="store_true",
+                        help="use a smaller view to find lines on widely ruled photos with the kraken-own ONNX model")
     handwriting.add_argument("--hw-page-segmenter", metavar="MODEL",
-                        help="local segmentation model: .safetensors for kraken-own, ONNX for heocr")
+                        help="local segmentation model: .safetensors or .onnx for kraken-own, ONNX for heocr")
     handwriting.add_argument("--hw-page-segmenter-sha256", metavar="HEX", help="expected SHA-256 of --hw-page-segmenter")
     handwriting.add_argument("--hw-page-reader", metavar="MODEL",
                         help="local ONNX handwriting line reader to use instead of the bundled one (same inputs and outputs)")
@@ -484,8 +486,9 @@ def _main(argv: list[str] | None = None) -> int:
             handwriting = HandwritingPageConfig(
                 args.hw_page_path, args.hw_page_mode or "force", args.hw_page_segmenter, args.hw_page_segmenter_sha256,
                 args.hw_page_reader, args.hw_page_reader_sha256, reader_nc=args.hw_nc_bundle or args.hw_nc or None,
-                reader_nc_half_char_lm=args.hw_nc_half_char_lm, rectify=args.hw_page_rectify)
-        elif args.hw_page_rectify or any(value is not None for value in (
+                reader_nc_half_char_lm=args.hw_nc_half_char_lm, rectify=args.hw_page_rectify,
+                ruled_photo=args.hw_page_ruled_photo)
+        elif args.hw_page_rectify or args.hw_page_ruled_photo or any(value is not None for value in (
                 args.hw_page_mode, args.hw_page_segmenter, args.hw_page_segmenter_sha256,
                 args.hw_page_reader, args.hw_page_reader_sha256)):
             raise ValueError("the --hw-page-* options require --hw-page-path SEGMENTER")

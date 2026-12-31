@@ -464,6 +464,7 @@ class HandwritingPageConfig:
     replaces it with the non-commercial line reader instead: ``True`` for heocr-reader-handwriting-nc (CC BY-NC-SA
     4.0), or the folder of a local NC bundle (``heocr.ocr.handwriting_nc.load``).
     ``rectify=True`` asks the local sheet flattener to straighten bent pages before detecting lines.
+    ``ruled_photo=True`` lets the local ONNX line finder use a smaller view of widely ruled photos.
     Returned OCR boxes stay in the original page coordinates.
     ``reader_nc_half_char_lm=True`` halves the character language model's contribution for that reader.
     The NC manuscript path (kraken-own) already uses this setting.
@@ -478,6 +479,7 @@ class HandwritingPageConfig:
     reader_nc: bool | str | Path | None = None
     reader_nc_half_char_lm: bool = False
     rectify: bool = False
+    ruled_photo: bool = False
 
     def __post_init__(self):
         if self.segmenter not in SEGMENTERS:
@@ -500,6 +502,8 @@ class HandwritingPageConfig:
             if self.segmenter == "ruled":
                 raise ValueError("ruled does not take a segmenter model")
             raise ValueError("kraken-blla uses Kraken's bundled weights: give no segmenter model")
+        if self.ruled_photo and (self.segmenter != "kraken-own" or Path(self.segmenter_model).suffix != ".onnx"):
+            raise ValueError("ruled photo mode requires kraken-own with a local .onnx segmenter")
         if (self.reader_model is None) != (self.reader_sha256 is None) or (
                 self.reader_model is not None and not SHA256.fullmatch(self.reader_sha256)):
             raise ValueError("a local handwriting line reader needs its model file and its lowercase SHA-256 together")
@@ -519,6 +523,8 @@ class HandwritingPageConfig:
         pins = {"path": "page_lines", "mode": self.mode, "segmenter": self.segmenter}
         if self.rectify:
             pins["rectify"] = True
+        if self.ruled_photo:
+            pins["ruled_photo"] = True
         if self.segmenter_sha256:
             pins["segmenter_sha256"] = f"sha256:{self.segmenter_sha256}"
         if self.reader_nc:
@@ -561,7 +567,7 @@ def load_segmenter(config: HandwritingPageConfig) -> Segmenter:
         if Path(config.segmenter_model).suffix == ".onnx":
             from heocr.handwriting_seg_onnx import OnnxBllaSegmenter
 
-            return OnnxBllaSegmenter(config.segmenter_model, config.segmenter_sha256)
+            return OnnxBllaSegmenter(config.segmenter_model, config.segmenter_sha256, ruled_photo=config.ruled_photo)
         return KrakenBllaSegmenter(config.segmenter_model, config.segmenter_sha256)
     return HeocrSegmenter(config.segmenter_model, config.segmenter_sha256)
 
