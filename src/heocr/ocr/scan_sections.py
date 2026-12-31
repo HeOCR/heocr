@@ -60,7 +60,10 @@ def _opens(title: Line, below: Line, previous: Line | None, page: Page) -> bool:
     if words == text and (not _centred(title, page) or any(c.isdigit() for c in words)):
         return False
     x, y, right, bottom = title.bbox
-    a, top, edge, _ = below.bbox
+    a, top, edge, end = below.bbox
+    # An underlined list item flush with the lines below is not a section.
+    if words != text and right - edge < end - top:
+        return False
     h = bottom - y
     if previous and y - previous.bbox[3] < .45 * h:
         return False

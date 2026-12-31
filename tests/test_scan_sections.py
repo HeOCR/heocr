@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from io import BytesIO
 from zipfile import ZipFile
 
@@ -31,6 +32,7 @@ class ScannedSectionTest(unittest.TestCase):
     def test_numbered_at_the_edge(self):
         for prefix in ("א.", "12)"):
             image, doc = section(prefix + " הקמת הגינה", left=610)
+            doc.blocks[1].lines[0].bbox[2] -= 40
             doc.blocks[0].checks = {"number_readings": []}
             self.read(image, doc)
             self.assertEqual(doc.blocks[0].kind, "heading")
@@ -38,7 +40,7 @@ class ScannedSectionTest(unittest.TestCase):
 
     def test_lookalikes(self):
         for options in (dict(underline=False), dict(y=30), dict(y=1090), dict(left=610),
-                        dict(title="17"), dict(title="תאריך הגשה:"), dict(title="פתיחת הגינה הסתיימה."),
+                        dict(title="2. קטיף פירות", left=610), dict(title="17"), dict(title="תאריך הגשה:"), dict(title="פתיחת הגינה הסתיימה."),
                         dict(title="1. 25.12.2025"), dict(title="1. טבלה חדשה"), dict(title="שם המבקש")):
             with self.subTest(options=options):
                 image, doc = section(**options)
@@ -49,8 +51,6 @@ class ScannedSectionTest(unittest.TestCase):
     def test_not_a_heading_inside_a_paragraph(self):
         image, doc = section()
         first = doc.blocks[0]
-        from dataclasses import replace
-
         line = replace(first.lines[0], bbox=[100, 213, 900, 236])
         doc.blocks.insert(0, replace(first, lines=[line]))
         self.read(image, doc)
