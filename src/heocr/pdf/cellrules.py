@@ -60,6 +60,34 @@ def _mark_shape(band, scale: float, across: float, uncertain: bool) -> bool:
     return False
 
 
+def _short_diagonals(ink, scale: float) -> bool:
+    """A small tick or cross can be too short to pass the area check.
+
+    Look for a pair of sloping strokes. A printed stem or bar fills most
+    of a column or row. Several letters or the arms of a W can also make
+    a wide box, but have more strokes across its interior.
+    """
+    from PIL import Image
+
+    box = ink.getbbox()
+    if not box:
+        return False
+    width, height = box[2] - box[0], box[3] - box[1]
+    if width < MARK_WIDTH_PT * scale or not height <= width <= 2 * height:
+        return False
+    shape = ink.crop(box)
+    for plane in (shape, shape.transpose(Image.Transpose.TRANSPOSE)):
+        # In the binary mask the mean grey value is the fraction inked times 255.
+        rows = plane.resize((1, plane.height), Image.Resampling.BOX)
+        if rows.getextrema()[1] > 2 * 255 / 3:
+            return False
+        for y in (plane.height // 3, 2 * plane.height // 3):
+            row = plane.crop((0, y, plane.width, y + 1))
+            if len(_spans(row.getprojection()[0])) > 2:
+                return False
+    return True
+
+
 def broad_mark(crop, scale: float, *, uncertain: bool = False) -> bool:
     """Measure the original cell before OCR padding or resizing. White gaps separate neighbouring letters."""
     from heocr.ocr.regions import INK_LEVEL
@@ -73,7 +101,7 @@ def broad_mark(crop, scale: float, *, uncertain: bool = False) -> bool:
         band = ink.crop((left, 0, right, ink.height))
         if _mark_shape(band, scale, across, uncertain):
             return True
-    return False
+    return _short_diagonals(ink, scale)
 
 
 def _upright_lines(ink, scale: float, at_side: bool) -> list[tuple[int, int, int, int]]:
