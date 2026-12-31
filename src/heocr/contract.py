@@ -389,6 +389,7 @@ class Document:
     _ocr_numbers: bool | str = field(default=True, repr=False, compare=False)  # whether the numbers of OCR pages are read a second time ("scans": not a photo's)
     _photo: bool = field(default=False, repr=False, compare=False)  # the page being read is a photo
     _keep_points: bool = field(default=False, repr=False, compare=False)  # preserve points, figures and speech punctuation on scans with hidden text
+    _rejected_sheet: tuple | None = field(default=None, init=False, repr=False, compare=False)  # one sideways grid probe, cleared after the page
     _sheet_turn: int = field(default=0, repr=False, compare=False)  # the sure quarter turn of a page no number sheet was made of
     _order: str = field(default="", repr=False, compare=False)  # the order network's model file; empty: the rules order the page alone
     _route: Any = field(default=None, repr=False, compare=False)  # ocr_model="auto": the probe's state, then its decision

@@ -3694,11 +3694,11 @@ def _ocr_over_layer(doc: Document, index: int, page, width, height, page_class, 
 def _ocr_page(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
               rendered=None, **options) -> None:
     """Read a page by OCR (``_ocr_page_routed``). What was read of it before its route was chosen is kept no longer than that."""
-    doc._hw_kept = doc._first_reading = None
+    doc._hw_kept = doc._first_reading = doc._rejected_sheet = None
     try:
         _ocr_page_routed(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
     finally:
-        doc._hw_kept = doc._first_reading = None
+        doc._hw_kept = doc._first_reading = doc._rejected_sheet = None
 
 
 LOOK_WEAK = 40.0  # one whole-page print reading averaging under this confidence is noise: well under PRINT_WEAK_CONFIDENCE, near which the full print reading can still end up
@@ -5267,6 +5267,17 @@ def _text_by_word(words, text: str) -> list[str]:
     return [" ".join(part) for part in out]
 
 
+def _sheet_probe_key(image, dpi, engine, rtl, index):
+    """The exact grey pixels sent to the number-sheet reader, in small strips."""
+    import hashlib
+
+    digest = hashlib.sha256()
+    for top in range(0, image.height, 64):
+        digest.update(image.crop((0, top, image.width, min(top + 64, image.height))).tobytes())
+    return (index, image.size, image.mode, dpi, rtl, engine.lang, engine.hebrew_page,
+            engine.read_marks, engine.photo_gray_otsu, digest.digest())
+
+
 def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, signals, text, flags,
                    quarter_turn, route_probed, stacked=None, inked=None):
     """Take one supported full-page numeric grid, otherwise leave ordinary table detection in charge. ``stacked`` is the
@@ -5290,10 +5301,24 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         gray, stripped, angle = numeric_grid.prepare(image, dpi)
         if time_up(doc):
             return False
+        # A sideways sheet can be tried once while choosing the turn and
+        # again when print takes that turn. Only the early rejection below
+        # precedes routing and number checks. PSM 6 leaves hebrew_page alone.
+        repeatable = (quarter_turn and quarter_turn == doc._sheet_turn and not without_stamps
+                      and stacked is None and doc._deadline is None and isinstance(engine, Tesseract))
+        if repeatable:
+            key = _sheet_probe_key(stripped, dpi, engine, doc._rtl, index)
+            previous = doc._rejected_sheet
+            if previous is not None and previous[0] is engine and previous[1] == key:
+                return False
         try:
             result = engine.recognize(stripped, dpi=dpi, psm=6)
             found = numeric_grid.reconstruct(result, image.width, default_rtl=doc._rtl, wordy=stacked is not None)
-            if not found or numeric_grid.text_columns(found[0]) or time_up(doc):
+            if not found or numeric_grid.text_columns(found[0]):
+                if repeatable:
+                    doc._rejected_sheet = engine, key
+                return False
+            if time_up(doc):
                 return False
             if not route_probed and routes.pending(doc):
                 route_probed = True
