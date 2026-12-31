@@ -1533,7 +1533,9 @@ def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], 
             printed.flags.append("handwriting_page_uncertain")
             return
     del doc.blocks[first_block:]
-    del doc.unread[first_unread:]
+    # a number or a tick in a box that print could not read stays reported: the handwriting reader does not read those
+    doc.unread[first_unread:] = [entry for entry in doc.unread[first_unread:]
+                                 if entry.reason in ("digit_boxes_unsure", "checkbox_state_unsure")]
     del doc.pages[first_page:]
     signals, flags = before
     page = Page(printed.index, printed.width, printed.height, printed.page_class, "ocr", signals,
