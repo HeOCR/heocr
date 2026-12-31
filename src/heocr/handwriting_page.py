@@ -691,13 +691,7 @@ def lines_at_once(reader) -> int:
     return getattr(type(getattr(reader, "reads_with", reader)), "lines_at_once", 1)
 
 
-def _line_vote(line: LineReading) -> tuple[bool, int]:
-    length = len(line.text)
-    return length >= 4 and line.confidence >= .85, max(4, min(64, length))
-
-
-def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count=lambda total: None,
-               retry=False) -> PageReading:
+def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count=lambda total: None) -> PageReading:
     """Segment one page image and read each line with ``reader`` (``read(image) -> (text, confidence)``). ``count(total)`` gives
     what to call with the number of lines handled so far, or None (``heocr.progress.lines``). A reader whose
     ``lines_at_once`` is above 1 is called from that many threads; the lines are still taken, and reported, in order."""
@@ -724,15 +718,8 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count
     ahead = min(lines_at_once(reader), len(lines))
     pool = ThreadPoolExecutor(ahead, "heocr-line") if ahead > 1 else None
     waiting = deque()  # the readings of the lines from ``index`` on: the one taken next and those read meanwhile
-    confident = support = weight = 0
     try:
         for index, line in enumerate(lines):
-            if retry:
-                # Even perfect, full-length lines from here on cannot save this trial.
-                left = len(lines) - index
-                if not _retry_enough(confident + left, support + 64 * left, weight + 64 * left):
-                    break
-                weight += 4  # includes failed crops and empty lines
             if tell is not None:
                 tell(index)
             if stop():
@@ -752,12 +739,6 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count
                 _notify(index + 1, len(lines), "")
                 continue
             page.lines.append(LineReading(line, " ".join(text.split()), confidence))
-            if retry:
-                strong, length = _line_vote(page.lines[-1])
-                weight += length - 4
-                if strong:
-                    confident += 1
-                    support += length
             _notify(index + 1, len(lines), page.lines[-1].text)
         else:
             if tell is not None:
@@ -881,7 +862,7 @@ class HandwritingPageReader:
                                                     self.rectification, self.segmenter, list(noted or ()))
         return status, readings
 
-    def _read(self, doc, image, *, mapped_only=False, retry=False) -> tuple[str, list]:
+    def _read(self, doc, image, *, mapped_only=False) -> tuple[str, list]:
         from heocr.ocr.regions import MAX_RENDER_PIXELS
         from heocr.ocr.tesseract import OcrLine
 
@@ -912,7 +893,7 @@ class HandwritingPageReader:
                 segmenter = (_Segmented(self.segmenter, memo[1]) if memo is not None and memo[0] == _image_key(image)
                              else self.segmenter)
                 reading = read_lines(image, segmenter, self.reader, stop=lambda: time_up(doc),
-                                     count=lambda total: progress.lines(doc, total), retry=retry)
+                                     count=lambda total: progress.lines(doc, total))
                 boxes = [_bbox(r.line, image.size) for r in reading.read]
             else:
                 reading, boxes = flat
@@ -1409,9 +1390,9 @@ def _confidence_votes(reading: PageReading) -> tuple[int, int, int]:
     count = supported = 0
     total = 4 * reading.lines_detected
     for line in reading.lines:
-        strong, length = _line_vote(line)
-        total += length - 4
-        if strong:
+        length = min(64, len(line.text))
+        total += max(0, length - 4)
+        if length >= 4 and line.confidence >= .85:
             count += 1
             supported += length
     return count, supported, total
@@ -1551,11 +1532,6 @@ def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], 
                 printed.signals["hw_page_auto"]["veto"] = "line_confidence"
             printed.flags.append("handwriting_page_uncertain")
             return
-    _keep_handwriting(doc, printed, gray, scale, first, before, chars_total, decision, reader, status, readings)
-
-
-def _keep_handwriting(doc, printed, gray, scale, first, before, chars_total, decision, reader, status, readings):
-    first_block, first_unread, first_page = first
     del doc.blocks[first_block:]
     # a number or a tick in a box that print could not read stays reported: the handwriting reader does not read those
     doc.unread[first_unread:] = [entry for entry in doc.unread[first_unread:]
@@ -1598,117 +1574,3 @@ def reconsider_manuscript(doc: Document, image, scale: float, first, before, cha
         page.signals["hw_page_manuscript"] = page.signals.pop("hw_page_auto", decision)
         if kept is not None:
             page.signals["hw_page_auto"] = kept
-
-
-def _retry_enough(confident: int, support: int, total: int) -> bool:
-    return confident >= 12 and total > 0 and 100 * support >= 70 * total
-
-
-def _retry_reason(page: Page, blocks, geometry) -> str | None:
-    """Only weak scored print or a single empty row can lose a second decision."""
-    auto = page.signals.get("hw_page_auto", {})
-    manuscript = page.signals.get("hw_page_manuscript", auto)
-    if geometry is None or auto.get("veto") in ("code", "code_check_unavailable"):
-        return None
-    tables = [b for b in blocks if b.kind == "table" or b.cells]
-    if tables:
-        if (geometry >= 2 and len(tables) == 1 and len(tables[0].cells or ()) == 1
-                and "ocr_found_no_text" in page.flags and not any((b.text or "").strip() for b in blocks)
-                and not any(c.text.strip() for c in tables[0].cells[0])):
-            return "empty_row"
-        return None
-    if any(d.get("veto") in ("code", "code_check_unavailable", "print") for d in (auto, manuscript)):
-        return None
-    # print_settles() can protect a reading before the geometry gate prevents
-    # reconsider() from writing a print veto to the page signals.
-    if _guarded_print(page, blocks, ruled=False):
-        return None
-    confidence = manuscript.get("print_confidence", auto.get("print_confidence"))
-    if "print_confidence" not in manuscript and "print_confidence" not in auto:
-        _, confidence = print_weak(page, blocks)
-    return "weak_print" if confidence is not None and confidence < PRINT_WEAK_CONFIDENCE else None
-
-
-def _response_ink(image) -> bool:
-    """On sheets vetoed before line OCR, look for ink just above repeated response guides."""
-    try:
-        from heocr.handwriting_ruled import RuledSegmenter
-
-        # Bound the work even on large photos. Exclude the guide itself and
-        # the printed prompt above the answer band.
-        gray = image.convert("L")
-        gray.thumbnail((1000, 1400))
-        segmenter = RuledSegmenter()
-        lines = segmenter.segment(gray)
-        if len(lines) < 5:
-            return False
-        marked = 0
-        for line in lines:
-            crop = segmenter.crop(gray, line)
-            if crop is None or crop.height < 8:
-                continue
-            strip = crop.crop((0, crop.height // 4, crop.width, crop.height // 2))
-            ink = sum(strip.histogram()[:160]) / (strip.width * strip.height)
-            if .01 < ink < .35:
-                marked += 1
-                if marked >= 3:
-                    return True
-    except Exception:
-        # The optional response detector must not affect the print reading.
-        return False
-    return False
-
-
-def _notice(doc, page, blocks, image, geometry, votes):
-    auto = page.signals.get("hw_page_auto", {})
-    scores = auto.get("scores", {})
-    responses = max(scores.get("forced", 0), scores.get("rectified", 0)) >= .7
-    if (not responses and not any(b.kind == "table" or b.cells for b in blocks)
-            and (auto.get("veto") == "code" or auto.get("veto") == "print" and auto.get("print_weak"))):
-        responses = _response_ink(image)
-    count, support, total = votes
-    manuscript = (count >= 5 and total > 0 and support * 10 >= 4 * total
-                  or geometry is not None and geometry >= 2 and count >= 3)
-    if not (responses or manuscript):
-        return
-    option = "ruled" if responses else "kraken-own and a pinned segmenter"
-    doc.unread.append(Unread(scope="page", page=page.index, reason="handwriting_page_uncertain",
-                             detail="Possible handwriting was left out. To read this page as handwriting, "
-                                    f"use --hw-page-mode force with --hw-page-path {option}."))
-    page.coverage["status"] = "partial"
-
-
-def retry_manuscript(doc, image, upright, scale, first, before, chars_total, initial_gate, last_gate):
-    """A final trial on the original image, as in force mode. No print or code veto is relaxed."""
-    start, _, prior = first
-    if time_up(doc) or len(doc.pages) != prior + 1:
-        return
-    page = doc.pages[-1]
-    auto = page.signals.get("hw_page_auto", {})
-    if (page.page_class != "T5" or page.route != "ocr" or "form_registration" in page.signals
-            or auto.get("routed") or doc._hw_manuscript.config.reader_nc):
-        return
-    blocks = doc.blocks[start:]
-    geometry = max((g["gate"] for g in (initial_gate, last_gate) if g.get("gate") is not None), default=None)
-    reason = _retry_reason(page, blocks, geometry)
-    previous = page.signals.get("hw_page_manuscript", {})
-    votes = tuple(previous.get(key, 0) for key in ("confident_lines", "confident_weight", "total_weight"))
-    # A full manuscript trial in this same view already failed a weaker
-    # confidence requirement. It cannot pass the retry.
-    tried = (previous if image is upright else initial_gate).get("veto") == "line_confidence"
-    if (reason and not tried and not any(g.get("veto") in ("code", "code_check_unavailable")
-                                         for g in (initial_gate, last_gate))):
-        reader = doc._hw_manuscript
-        gray = image.convert("L")
-        # This is the final attempt. Never cache a deliberately shortened
-        # reading for the ordinary routes or for another page.
-        status, readings = reader._read(doc, gray, retry=True)
-        if reader.last is not None:
-            votes = _confidence_votes(reader.last)
-        if (readings and not time_up(doc) and not reader.last.lines_unread_time and _retry_enough(*votes)):
-            decision = dict(gate=geometry, handwritten=True, retry=reason, confident_lines=votes[0],
-                            confident_weight=votes[1], total_weight=votes[2])
-            _keep_handwriting(doc, page, gray, scale, first, before, chars_total, decision, reader, status, readings)
-            return
-    if not time_up(doc):
-        _notice(doc, page, blocks, upright, geometry, votes)
