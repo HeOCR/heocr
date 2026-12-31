@@ -113,6 +113,19 @@ class CellRules(unittest.TestCase):
                 self.assertTrue(made([(12, 10), (17, 15), (26, 4)]))
                 self.assertTrue(made([(13, 4), (25, 16)], [(13, 16), (25, 4)]))
 
+    def test_a_turned_stroke_needs_an_uncertain_reading(self):
+        from heocr.pdf.reader import _mark_like
+
+        image, draw = self.cell()
+        draw.line((100, 22, 100, 78), fill=30, width=7)
+        for confidence in (None, 50, 93):
+            self.assertFalse(_mark_like("|", image, SCALE, confidence))
+        self.assertTrue(_mark_like("|", image, SCALE, 40))
+        broken, draw = self.cell()
+        for y in (12, 44, 76):
+            draw.line((100, y, 100, y + 12), fill=30, width=7)
+        self.assertFalse(_mark_like("|", broken, SCALE, 40))
+
     def test_a_blank_cell_holds_no_lines(self):
         self.assertFalse(self.empty(self.cell()[0]))
 

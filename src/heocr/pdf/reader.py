@@ -7075,7 +7075,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                                              detail=f"row {len(rows)}, column {len(out_row)}: a straight line across the cell, read as "
                                                     "a sign; it can be a divider or a pen stroke"))
                 if (doc._crnn is not None and not cell_crnn and "table_cell_unconfirmed" not in cell_flags
-                        and _mark_like(text, cell_image, scale) and not time_up(doc)):
+                        and _mark_like(text, cell_image, scale, first["confidence"]) and not time_up(doc)):
                     # Of a tick, a cross or a scribble Tesseract makes a sign or two; the line reader makes nothing of it.
                     cell_flags.append("table_cell_unconfirmed")
                     doc.unread.append(Unread(scope="block", reason="table_cell_unconfirmed", page=index, bbox=cell_bbox.copy(),
@@ -7202,7 +7202,7 @@ _LINE_SIGN = re.compile(r"[\d\s\-–—−_וןיIl|/\\]+$")
 _CELL_NUMBER_SHAPE = re.compile(r"^[\d.,/%₪\-]+$")
 
 
-def _mark_like(text, crop, scale):
+def _mark_like(text, crop, scale: float, confidence: float | None) -> bool:
     """One or two characters, as OCR makes of a pen mark. Not figures, which short cells mostly hold and OCR reads well, nor
     the dash and the two dots that tables print for "none" and "not available"."""
     from heocr.pdf.cellrules import broad_mark
@@ -7210,7 +7210,7 @@ def _mark_like(text, crop, scale):
     seen = "".join(text.split())
     if not 0 < len(seen) <= 2 or seen in ("-", "–", "—", "−", "..") or any(ch.isdigit() for ch in seen):
         return False
-    return broad_mark(crop, scale)
+    return broad_mark(crop, scale, uncertain=confidence is not None and confidence < 50)
 
 
 def _prose_cell(text):

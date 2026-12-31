@@ -29,11 +29,12 @@ def _spans(row) -> list[tuple[int, int]]:
     return spans
 
 
-def broad_mark(crop, scale: float) -> bool:
+def broad_mark(crop, scale: float, *, uncertain: bool = False) -> bool:
     """A tick, cross or scribble spreads sideways in a cell. Look at the original ink, before padding or resizing for OCR.
 
     A gap of white paper separates printed letters. Require an unbroken span across at least a third of the
     shorter side. A tall narrow sign can be wide enough in a large font, so check its aspect ratio too.
+    A turned tick or dash can stand upright. Count such a stroke only for an uncertain reading.
     """
     from heocr.ocr.regions import INK_LEVEL
 
@@ -41,10 +42,15 @@ def broad_mark(crop, scale: float) -> bool:
     ink = crop.convert("L").point(lambda value: 255 if value < INK_LEVEL else 0)
     for left, right in _spans(ink.getprojection()[0]):
         width = right - left
-        if width >= across:
-            _, top, _, bottom = ink.crop((left, 0, right, ink.height)).getbbox()
-            if width >= 0.6 * (bottom - top):
-                return True
+        if width < scale or (width < across and not uncertain):
+            continue
+        band = ink.crop((left, 0, right, ink.height))
+        _, top, _, bottom = band.getbbox()
+        if width >= across and width >= 0.6 * (bottom - top):
+            return True
+        # A hairline along the border is often a grid remnant. Look for a substantial uninterrupted stroke.
+        if uncertain and any(end - start >= across for start, end in _spans(band.getprojection()[1])):
+            return True
     return False
 
 
