@@ -23,8 +23,10 @@ def write_docx(doc: Document, path) -> None:
 
 
 def write_xlsx(doc: Document, path) -> None:
-    """Write the tables of ``doc`` as an Excel workbook at ``path``: a sheet per table, every position as
-    read (text, never reparsed), merges for spans, right-to-left sheets for right-to-left tables."""
+    """Write an Excel sheet per table, preserving merged cells and reading direction.
+
+    Recognized amounts, percentages and currency values become numeric cells.
+    Dates, codes, ambiguous values and flagged readings stay as text."""
     from pathlib import Path
 
     Path(path).write_bytes(doc.to_xlsx())
