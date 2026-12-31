@@ -152,6 +152,7 @@ class Line:
     _scan_digits: tuple = field(default=(), repr=False, compare=False, kw_only=True)
     _inserted: bool = field(default=False, repr=False, compare=False)  # one of them was put in by another step (``OcrWord.inserted``)
     _scan_folio: bool = field(default=False, repr=False, compare=False, kw_only=True)  # line with a possible Hebrew folio
+    _bold_heading: bool = field(default=False, repr=False, compare=False, kw_only=True)  # print evidence before margin roles
     _scan_verified: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _raised: tuple = field(default=(), repr=False, compare=False)  # candidate raised numbers held until page order is final
     _before_note: str | None = field(default=None, repr=False, compare=False, kw_only=True)  # retain the reading for paragraph layout

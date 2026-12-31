@@ -493,6 +493,16 @@ them and tables of contents with dot leaders. The words, their order and the pla
 text stay as they are. `--no-pdf-wide-lists` (Python `pdf_wide_lists=False`) goes
 back to the older rule: numbered lists only, on a page where all the numbers count on.
 
+### Printed headings on scans
+
+On a scanned page or a PDF read by OCR because the letters are drawn as outlines,
+heocr can put a short Hebrew title in its own heading block. The line must open a
+block and stand out in both height and letter width above several aligned lines
+of smaller prose. The check uses the existing reading order, including where a
+title extends over a second column. It leaves broken titles and headings printed
+at body size for review. Markdown and Word show the heading. Plain text keeps
+the original reading and line breaks.
+
 ### Headings in a PDF
 
 Word, LibreOffice and other programs can write tags into a PDF that name its headings.
@@ -529,6 +539,19 @@ A level is the tag's own, also where the levels skip one. Empty tags give nothin
 a list item stays a list item. A heading that looks like the text around it is missed,
 and so is a bold one on a page that is mostly bold.
 The words, their order and the plain text stay as they are.
+
+### Bold headings on scans
+
+A short Hebrew line can be a heading even when its letters are the same
+height as the paragraph below. On upright printed scans heocr compares
+the thickness of its strokes with nearby prose. An underline, centring
+or extra space above and below helps distinguish it from ordinary print.
+Numbered lines also need an underline and indented prose. The check skips
+doubtful lines, including labels beside a blank and titles whose block
+cannot be split safely.
+
+The heading appears in JSON, Markdown and Word. Plain text keeps the
+original reading, line breaks and paragraph joins.
 
 ### Geometric OCR layout
 
