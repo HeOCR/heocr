@@ -3,7 +3,7 @@ import unittest
 from zipfile import ZipFile
 
 import heocr
-from tests.synth.solid_box import BOX, notice
+from tests.synth.solid_box import BOX, booklet, notice
 
 
 class SolidBox(unittest.TestCase):
@@ -66,3 +66,12 @@ class SolidBox(unittest.TestCase):
         layer = heocr.extract(notice(mode=3), ocr=False)
         self.assertIn("ORCHID", layer.text)
         self.assertNotIn("text_under_box", layer.pages[0].flags)
+
+    def test_hidden_folio_does_not_move_visible_folios_into_the_body(self):
+        doc = heocr.extract(booklet(), ocr=False)
+        self.assertEqual([b.text for b in doc.blocks if b.role == "footer"], ["20", "21", "22", "23", "24"])
+        self.assertNotIn("25", [b.text for b in doc.blocks])
+        self.assertEqual([p.index for p in doc.pages if "text_under_box" in p.flags], [5])
+        for data in (booklet(offset=7), booklet(cover=False)):
+            control = heocr.extract(data, ocr=False)
+            self.assertNotIn("21", [b.text for b in control.blocks if b.role == "footer"])

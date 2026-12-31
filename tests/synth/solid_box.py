@@ -40,3 +40,23 @@ def notice(paint="0 g " + BOX, *, text="ORCHID", mode=0, table=False, form=False
         pdf.extend(b"%010d 00000 n \n" % offset)
     pdf.extend(b"trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % start)
     return bytes(pdf)
+
+
+def booklet(*, offset=0, cover=True):
+    """Alternating page numbers. A box hides the last left-hand folio."""
+    import io
+
+    import pypdfium2 as pdf
+
+    buf = io.BytesIO()
+    with pdf.PdfDocument.new() as doc:
+        for i in range(6):
+            x = 40 if i % 2 else 390
+            n = 20 + i + (offset if i == 3 else 0)
+            paint = f"0 g BT /F1 10 Tf {x} 10 Td ({n}) Tj ET"
+            if i == 5:
+                paint = (paint + " 1 g 25 5 60 19 re f") if cover else "1 g 25 110 250 60 re f"
+            with pdf.PdfDocument(notice(paint, text=f"Line {i}")) as src:
+                doc.import_pages(src, [0])
+        doc.save(buf)
+    return buf.getvalue()
