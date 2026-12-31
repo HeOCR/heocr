@@ -460,12 +460,16 @@ class Document:
 
         return to_docx(self)
 
-    def to_xlsx(self) -> bytes:
-        """The document's tables as an Excel workbook (XLSX), one sheet per table: its bytes. See
-        :mod:`heocr.table_export`."""
+    def to_xlsx(self, *, page_text: bool = False, padded_amounts: bool = False,
+                accounting_percent: bool = False) -> bytes:
+        """The document's tables as an Excel workbook (XLSX), one sheet per table.
+
+        Use page_text for a separate sheet of surrounding text. Only select padded_amounts
+        or accounting_percent when the source uses those conventions. See :mod:`heocr.table_export`."""
         from heocr.table_export import to_xlsx
 
-        return to_xlsx(self)
+        return to_xlsx(self, page_text=page_text, padded_amounts=padded_amounts,
+                       accounting_percent=accounting_percent)
 
     def tables_csv(self) -> list[str]:
         """Each table as CSV text, in reading order. See :mod:`heocr.table_export`."""

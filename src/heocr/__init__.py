@@ -29,14 +29,17 @@ def write_searchable_pdf(doc: Document, source, path) -> None:
     write(doc, source, path)
 
 
-def write_xlsx(doc: Document, path) -> None:
+def write_xlsx(doc: Document, path, *, page_text: bool = False, padded_amounts: bool = False,
+               accounting_percent: bool = False) -> None:
     """Write an Excel sheet per table, preserving merged cells and reading direction.
 
     Recognized amounts, percentages and currency values become numeric cells.
-    Dates, codes, ambiguous values and flagged readings stay as text."""
+    Dates, codes, ambiguous values and flagged readings stay as text. See Document.to_xlsx
+    for optional page text and accounting conventions."""
     from pathlib import Path
 
-    Path(path).write_bytes(doc.to_xlsx())
+    Path(path).write_bytes(doc.to_xlsx(page_text=page_text, padded_amounts=padded_amounts,
+                                      accounting_percent=accounting_percent))
 
 
 __all__ = ["SCHEMA_ID", "Cancelled", "ContractError", "Document", "HandwritingConfig", "HandwritingPageConfig", "Progress", "VlmConfig", "VlmUnavailable", "__version__", "extract", "extract_images", "validate", "write_docx",
