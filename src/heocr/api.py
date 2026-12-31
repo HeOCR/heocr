@@ -159,6 +159,7 @@ def extract(
     pdf_wide_lists: bool = True,
     pdf_tagged_headings: bool = False,
     docx_fields: bool = True,
+    docx_pictures: bool = False,
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
     force_ocr: bool = False,
@@ -368,6 +369,9 @@ def extract(
     Its first use can download the pinned reader unless offline or under a time limit.
     Without it the print reader reads pointed print and the document is flagged ``pointed_line_reader_unavailable``.
     ``ocr_line_reader=False`` leaves the reading to Tesseract.
+    ``docx_pictures=True`` keeps isolated artwork from the scan as it is read for the Word export.
+    It can increase file size. The text, Markdown and JSON views are unchanged.
+
     ``join_paragraphs`` (on by default) makes the text, Markdown and Word views join the printed lines of an OCR or PDF
     text-layer paragraph into one paragraph (``heocr.paragraphs``); ``False`` keeps every line as it was read. The record
     is the same either way.
@@ -1043,6 +1047,10 @@ def extract(
     doc._join_form_pages = whole_document
     doc._pdf_inline_brackets = pdf_inline_brackets and repairs and kind.format == "pdf"
     doc._join_paragraphs = join_paragraphs
+    if docx_pictures and ocr and (kind.format == "pdf" or kind.format in IMAGE_FORMATS):
+        from heocr.docx.pictures import ScanPictures
+
+        doc._docx_pictures = ScanPictures()
     photo_options = photo_preprocess is not None or ocr_phone_geometry or ocr_phone_tables or ocr_phone_max_edge is not None
     if photo_options and kind.format in IMAGE_FORMATS:
         from heocr.ocr.routes import PHOTO_CAPTURES, classify_capture

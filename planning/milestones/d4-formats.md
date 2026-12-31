@@ -125,6 +125,12 @@ Expose offsets for generated list prefixes in Word and PowerPoint cells so
 consumers can separate them from authored paragraph text. Preserve the
 rendered cell reading and the existing offset and grid conventions.
 
+## D4r — Isolated scan pictures in Word
+
+For 0.4.34, let an editor request isolated artwork alongside editable scan text.
+Use the existing page image and avoid duplicating words. Leave the record and
+default exports unchanged.
+
 ## D4l — Preserve native Word table header rows
 
 Record the count of consecutive leading rows Word repeats across pages.
