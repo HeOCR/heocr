@@ -6520,6 +6520,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         # The copy for reading prose has the ruled tables painted out.
         amount_marks.check(doc, doc.blocks[first:], image, scale, flags, signals)
+    if review_admin_marks and numbers is not None and not time_up(doc):
+        from heocr.ocr import currency_sign
+
+        currency_sign.check(doc, doc.blocks[first:], line_records.by_line, gray, scale, numbers)
     small_lists = [(table, given) for table in small_lists if (given := cells_from_text(doc.blocks, first, table, scale))]
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)

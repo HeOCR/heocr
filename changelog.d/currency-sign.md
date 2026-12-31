@@ -1,0 +1,1 @@
+- **Check the last digit of a scanned amount.** HeOCR now warns when the last digit of a comma-grouped number looks like a dollar sign and a separate reading supports that. It leaves the amount as read.
