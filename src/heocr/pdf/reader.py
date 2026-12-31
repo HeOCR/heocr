@@ -4958,6 +4958,10 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
             count = 0
             for in_rows, group in _row_runs(part):
                 joined = [_one_line(row, group[0][1] if in_rows else number) for row, number in group]
+                if not in_rows and doc._rtl and _line_model_reads(doc) and image is not None and len(group) >= 3:
+                    from heocr.ocr.list_stops import close_stops
+
+                    close_stops(group, joined, image)
                 signers = order_signatories(joined, width, captions_only=True) if in_rows and doc._rtl else None
                 flags = ["ocr_photo_pieces", *(["ocr_rows"] if in_rows else []), *(["reading_order_ocr_items"] if with_notes else [])]
                 if signers is not None:
