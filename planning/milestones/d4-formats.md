@@ -136,3 +136,9 @@ For 0.4.17, preserve a paragraph’s outline level and numbering when it starts
 with a manual page break. Keep the explicit page inventory and avoid marking
 continuations as extra headings. Compare paired native and resaved DOCX inputs
 and check that the corresponding PDF text layers read as before.
+
+## D4n — Editable Word pages
+
+Use recorded geometry for table widths, place page furniture on the pages
+that own it, and support native footnotes for explicit links. Keep the
+structured record and the other views unchanged.
