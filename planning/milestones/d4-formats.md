@@ -97,6 +97,11 @@ All slices are merged (D4a–D4h, #34–#42), plus the fixes #40 and #43. Dev sp
 - **Limits:** every limit is recorded in `unread` or a flag when it is reached: pages, conversion timeout, HTML size and depth, XLSX cells and merges, PPTX group depth.
 - **Open:** the 340 pages; tables in image regions on text-layer pages (T6); the site's footer menu on a browser print's last page; D2g.
 
+## D4t — Keep printed list labels in Word copies of scans
+
+In the Word export, use line positions and consecutive labels to separate Hebrew list
+items. Keep literal numbering, preserve the reading order and skip ambiguous rows.
+
 ## D4i — Native Office fidelity for 0.4.7
 
 Extend the existing DOCX, PPTX and XLSX readers in one PR. Preserve explicit

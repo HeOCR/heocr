@@ -252,7 +252,8 @@ def _inline(text: str, rtl: bool, bold: bool, points: int, calls: list[tuple[int
 
 
 def _paragraph(text: str, rtl: bool, *, style: str | None = None, page_break: bool = False, indent: int = 0,
-               bold: bool = False, points: int = 12, calls: list[tuple[int, Note]] | None = None, lead: str = "") -> str:
+               compact: bool = False, bold: bool = False, points: int = 12,
+               calls: list[tuple[int, Note]] | None = None, lead: str = "") -> str:
     ppr = []
     if style:
         ppr.append(f"<w:pStyle w:val={quoteattr(style)}/>")
@@ -260,6 +261,8 @@ def _paragraph(text: str, rtl: bool, *, style: str | None = None, page_break: bo
         ppr.append("<w:pageBreakBefore/>")
     # Always said, either way: a paragraph style or a reader's default must not turn it.
     ppr.append("<w:bidi/>" if rtl else '<w:bidi w:val="0"/>')
+    if compact:
+        ppr.append('<w:spacing w:after="0" w:line="240" w:lineRule="auto"/>')
     if indent:
         ppr.append(f'<w:ind w:start="{indent}"/>')
     runs = _inline(text, rtl, bold, points, calls) if calls else _runs(text, rtl, bold, points)
@@ -407,6 +410,10 @@ def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = ""
             rtl = default_rtl if around is None else around
     else:
         rtl = _is_rtl(text, block.direction, default_rtl)
+    if block.kind == "list_item" and block.source == "ocr" and block.role == "body":
+        # Splitting a single paragraph should not add prose spacing after each marker.
+        return [_paragraph(text, rtl, page_break=page_break, indent=LIST_INDENT, compact=True,
+                           calls=calls, lead=lead)]
     if block.kind == "heading":
         level = min(max(block.level or 1, 1), 6)
         return [_paragraph(text, rtl, style=f"Heading{level}", page_break=page_break, calls=calls, lead=lead)]
@@ -494,15 +501,21 @@ def _footnotes(stories: Stories, notes: dict[str, Note], rtl: bool) -> None:
 
 
 def _word_blocks(doc: "Document"):
+    from heocr.docx.scan_lists import scan_items
+
+    def paragraphs_for(blocks):
+        joined = (block for block, _ in view_blocks(doc, blocks))
+        yield from scan_items(blocks, joined)
+
     # Paragraph joining can remove or move an offset. Keep an anchored
     # paragraph intact and join the surrounding prose independently.
     start = 0
     for i, block in enumerate(doc.blocks):
         if block.note_refs:
-            yield from (b for b, _ in view_blocks(doc, doc.blocks[start:i]))
+            yield from paragraphs_for(doc.blocks[start:i])
             yield block
             start = i + 1
-    yield from (b for b, _ in view_blocks(doc, doc.blocks[start:]))
+    yield from paragraphs_for(doc.blocks[start:])
 
 
 def _body(doc: "Document", stories: Stories) -> str:
