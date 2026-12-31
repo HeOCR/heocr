@@ -92,6 +92,11 @@ def _email_headers(body: bytes) -> bool:
         if not colon or not re.fullmatch(rb"[!-9;-~]+", name):  # printable ASCII except colon
             return False
         fields.add(name.lower())
+    # Saved drafts can lack every address and the send date. Require
+    # Outlook conversation headers as well as an actual MIME envelope.
+    draft = {b"thread-topic", b"thread-index", b"subject", b"mime-version", b"content-type"}
+    if draft <= fields and re.search(rb"(?im)^content-type:[ \t]*multipart/[^;\n]+;", header):
+        return True
     return (b"from" in fields and bool(fields & {b"mime-version", b"message-id"})
             and len(fields & {b"date", b"subject", b"to", b"content-type"}) >= 2)
 

@@ -242,11 +242,23 @@ class _Envelope:
             except (htmlread._Truncated, AssertionError, ValueError):
                 return [plain]
             shown = htmlread._raw_text(tree.root)
-            richer = any(e.tag == "img" and not htmlread._hidden(e)
-                         and e.attrs.get("src", "").lower().startswith(("cid:", "data:")) for e in tree.root.iter())
-            visible, fallback = "".join(shown.split()), "".join(plain.text.split())
-            if len(visible) <= len(fallback) and not (richer and visible == fallback):
-                return [plain]
+            pictures = [e for e in tree.root.iter() if e.tag == "img" and not htmlread._hidden(e)
+                        and e.attrs.get("src", "").lower().startswith(("cid:", "data:"))]
+            # Outlook expands links into long angle-bracketed destinations
+            # in the fallback. They say nothing about the length on screen.
+            unexpanded = re.sub(r"(?i)<(?:https?://|mailto:|tel:|cid:)[^<>]*>", "", plain.text)
+            visible = "".join(shown.split())
+            fallback = "".join(unexpanded.split())
+            if len(visible) <= len(fallback):
+                if not pictures:
+                    return [plain]
+                # Generated separators, direction marks and image labels
+                # can also make a fallback longer than the illustrated body.
+                labels = "".join(e.attrs.get("alt", "") for e in pictures)
+                words = re.compile(r"[^\W_]+")
+                content = set(words.findall(shown + " " + labels))
+                if fallback != visible and any(word not in content for word in words.findall(unexpanded)):
+                    return [plain]
         return [html or plain] if html or plain else choices[:1]
 
     def read(self, raw, *, outlook=False):

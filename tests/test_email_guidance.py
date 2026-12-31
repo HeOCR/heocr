@@ -233,6 +233,23 @@ class EmailGuidance(unittest.TestCase):
         with mock.patch("heocr.mail.time_up", return_value=True):
             self.assertIn("time_limit", [u.reason for u in extract(raw, time_limit=1).unread])
 
+    def test_saved_draft_with_inline_picture_and_expanded_link(self):
+        message = EmailMessage()
+        message["Subject"] = "הזמנה"
+        message["Thread-Topic"] = "המועדון"
+        message["Thread-Index"] = "YWJjZA=="
+        message.set_content("מפה <https://example.invalid/location>")
+        message.add_alternative('<a href="https://example.invalid/location">מפה</a><img src="cid:map">', subtype="html")
+        message.get_payload()[1].add_related(b"pixels", maintype="image", subtype="png", cid="<map>")
+        with mock.patch("heocr.docx.reader.image_blocks", return_value=[Block("text", text="צפון")]):
+            doc = extract(message.as_bytes())
+        self.assertEqual(doc.format, "eml")
+        self.assertIn("Subject: הזמנה", doc.text)
+        self.assertNotIn("From:", doc.text)
+        self.assertEqual(doc.text.count("מפה"), 1)
+        self.assertIn("צפון", doc.text)
+        self.assertNotIn("https", doc.text)
+
     def test_outlook_ministream_and_larger_body(self):
         raw = outlook()
         doc = extract(raw)
