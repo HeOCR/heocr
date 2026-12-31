@@ -1,7 +1,7 @@
 """Check isolated amounts against the ink even when OCR readers agree.
 
 Only an extra mark counts. A faint or broken mark can vanish from the mask,
-so absence of ink never contradicts a reading. Leave the text untouched.
+so absence of ink never contradicts a reading. The warning keeps the reading. A separate repair checks crosses inside numeric grids.
 """
 
 from __future__ import annotations
@@ -82,6 +82,9 @@ def conflict(image, text: str) -> str | None:
 
 def check(doc, blocks, image, scale, flags, signals):
     """Use cell boxes while they are still in the deskewed scan's coordinates."""
+    from heocr.ocr import grid_plus
+
+    grid_plus.review(doc, blocks, image, scale)
     count = 0
     for block in blocks:
         if block.source != "ocr" or not {"ocr_numeric_grid", "ruled_table"}.intersection(block.flags):

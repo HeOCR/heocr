@@ -362,6 +362,14 @@ OCR_NUMERIC_ALTERNATIVES = Rule(
              "Signed values keep their sign, unit, and separators. An unsigned pair keeps its two values and marker roles.",
 )
 
+OCR_GRID_PLUS = Rule(
+    rule_id="ocr_grid_plus",
+    reason="A line reader can mistake a printed plus for a minus in a scanned table.",
+    example=("-", "+"),
+    formats=("ocr",),
+    evidence="Two rules enclose a separate cross and one row of digit shapes matching the whole amount.",
+)
+
 OCR_SIGN_ORDER = Rule(
     rule_id="ocr_sign_order",
     reason="An OCR engine can emit a signed number in visual instead of logical order.",
@@ -520,7 +528,7 @@ RULES: dict[str, Rule] = {
                  OCR_ADMIN_MARKS, OCR_BULLET_COLON, OCR_UNDERLINED_COMMA, OCR_SLANTED_QUOTES, OCR_CONTACT_FIELDS, OCR_CONTACT_SEPARATORS,
                  OCR_DETACHED_HEH, OCR_LATIN_PARENTHESES, OCR_PAIRED_QUOTES, OCR_REPEATED_HEADING, OCR_HEADING_LETTERS,
                  OCR_HEADER_GRAPHIC, OCR_STAMP_BORDER, OCR_SMALL_HEADING, OCR_CELL_FINAL_NUN,
-                 OCR_SCAN_WORD_BOUNDARIES, OCR_RTL_NUMBER_COMMAS, OCR_FALLING_LIST_NUMBERS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, OCR_PERCENTAGE_RANGE_STOP, OCR_RANGE_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
+                 OCR_SCAN_WORD_BOUNDARIES, OCR_RTL_NUMBER_COMMAS, OCR_FALLING_LIST_NUMBERS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_GRID_PLUS, OCR_SIGN_ORDER, OCR_PERCENTAGE_RANGE_STOP, OCR_RANGE_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
                  PDF_CELL_AMOUNT_ORDER, REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT, FONT_DIGIT_GLYPHS, FONT_DIGITS_BY_OCR)
 }
 

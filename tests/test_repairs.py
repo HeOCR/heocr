@@ -134,6 +134,7 @@ class RuleListTest(unittest.TestCase):
                 repairs.OCR_STAMP_BORDER,
                 repairs.OCR_SCAN_WORD_BOUNDARIES,
                 repairs.OCR_RTL_NUMBER_COMMAS,
+                repairs.OCR_GRID_PLUS,
                 repairs.OCR_PERCENTAGE_RANGE_STOP,
                 repairs.OCR_FALLING_LIST_NUMBERS,
                 repairs.OCR_NUMERIC_ALTERNATIVES,
