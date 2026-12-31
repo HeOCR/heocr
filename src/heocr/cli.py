@@ -28,9 +28,9 @@ from heocr.ocr.vlm import (ARMS as VLM_ARMS, BASE_MODEL as VLM_BASE, BASE_REVISI
 from heocr.ocr.vlm_vllm import VlmUnavailable
 
 
-_FORMATS = ("text", "markdown", "json", "docx", "xlsx", "csv", "forms", "hocr", "alto")
+_FORMATS = ("text", "markdown", "json", "docx", "xlsx", "csv", "forms", "hocr", "alto", "pdf")
 _BY_SUFFIX = {".md": "markdown", ".markdown": "markdown", ".json": "json", ".txt": "text", ".docx": "docx", ".xlsx": "xlsx", ".csv": "csv",
-              ".hocr": "hocr", ".alto": "alto"}
+              ".hocr": "hocr", ".alto": "alto", ".pdf": "pdf"}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -56,7 +56,7 @@ def _parser() -> argparse.ArgumentParser:
         "-f",
         "--format",
         choices=_FORMATS,
-        help="output format: text, markdown, hocr, alto, json, forms (hdoc_form.v1 JSON), docx (a Word file), xlsx (the tables, a sheet each) or csv (the tables: one file each with -o NAME.csv as NAME-1.csv, NAME-2.csv..., else separated by an empty line) (default: from the output suffix, else text)",
+        help="output format: text, markdown, hocr, alto, json, forms (hdoc_form.v1 JSON), pdf (searchable PDF), docx (a Word file), xlsx (the tables, a sheet each) or csv (the tables: one file each with -o NAME.csv as NAME-1.csv, NAME-2.csv..., else separated by an empty line) (default: from the output suffix, else text)",
     )
     reading.add_argument(
         "--no-repairs",
@@ -454,6 +454,8 @@ def _main(argv: list[str] | None = None) -> int:
     if not args.format and len(args.file) == 1 and args.output:
         fmt = ("alto" if args.output.name.lower().endswith(".alto.xml")
                else _BY_SUFFIX.get(args.output.suffix.lower(), "text"))
+    if fmt == "pdf" and not args.output and sys.stdout.isatty():
+        parser.error("give -o FILE.pdf or redirect the PDF output")
     if fmt in ("docx", "xlsx") and not args.output and sys.stdout.isatty():
         parser.error(f"a {'Word' if fmt == 'docx' else 'workbook'} file is not shown on a terminal: give -o FILE.{fmt}, or redirect the output")
     try:
@@ -534,7 +536,7 @@ def _main(argv: list[str] | None = None) -> int:
     for name, output in outputs:
         try:
             source = _input_source(name)
-            if fmt in ("hocr", "alto"):
+            if fmt in ("hocr", "alto", "pdf"):
                 # Use exactly the same bytes for recognition and ink fitting.
                 source = _source_bytes(source)
             doc = extract(
@@ -641,7 +643,15 @@ def _main(argv: list[str] | None = None) -> int:
                 join_tables=args.join_tables,
                 join_paragraphs=args.join_paragraphs,
             )
-            if fmt == "hocr":
+            if fmt == "pdf":
+                from heocr.pdf.searchable import searchable_pdf, write_searchable_pdf
+
+                if output:
+                    write_searchable_pdf(doc, source, output)
+                    layout = None
+                else:
+                    layout = searchable_pdf(doc, source)
+            elif fmt == "hocr":
                 layout = doc.to_hocr(source)
             elif fmt == "alto":
                 layout = doc.to_alto(source)
@@ -657,7 +667,7 @@ def _main(argv: list[str] | None = None) -> int:
             status = 1
             continue
         try:
-            if fmt in ("hocr", "alto"):
+            if fmt in ("hocr", "alto", "pdf"):
                 out = layout
             elif fmt == "csv":
                 text = _csv(doc, output, name, csv_written)
