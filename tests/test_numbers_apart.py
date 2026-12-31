@@ -46,7 +46,7 @@ class NumbersApartTests(unittest.TestCase):
             reader, cells = (Mock(sha256="0" * 64, version="test", alphabet=tuple("חלקות0123456789,: ")) for _ in range(2))
             reader.read_many.return_value = [LineReading(second), LineReading("5, 6, 7, 8")]
             cells.read_many.return_value = [LineReading(other)]
-            read_page_lines(SimpleNamespace(_crnn=reader, _deadline=None, unread=[], options={}), [block],
+            read_page_lines(SimpleNamespace(_crnn=reader, _deadline=None, _keep_points=False, unread=[], options={}), [block],
                             Image.new("L", (100, 40), 255), 1.0, lists_reader=(lambda: cells) if other else None)
             self.assertEqual([line.text for line in block.lines], [expected, "5, 6, 7, 8"])
             if other:
@@ -59,7 +59,7 @@ class NumbersApartTests(unittest.TestCase):
             reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("0123456789, "))
             reader.read_many.return_value = [LineReading(text)]
             load = Mock(return_value=reader)  # no other model here: the page's own comes back
-            read_page_lines(SimpleNamespace(_crnn=reader, _deadline=None, unread=[], options={}), [block], Image.new("L", (100, 20), 255), 1.0, lists_reader=load)
+            read_page_lines(SimpleNamespace(_crnn=reader, _deadline=None, _keep_points=False, unread=[], options={}), [block], Image.new("L", (100, 20), 255), 1.0, lists_reader=load)
             self.assertEqual((load.call_count, block.text), (asked, text))
 
 

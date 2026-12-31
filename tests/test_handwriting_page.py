@@ -389,6 +389,45 @@ class ReadLinesTest(unittest.TestCase):
         self.assertEqual(reader.crops[0].size, (321, 25))
 
 
+class VotesTest(unittest.TestCase):
+    """A sure reading speaks for handwriting only when the image of its line can hold handwriting."""
+
+    def votes(self, *written, confidence=.97):
+        from heocr.handwriting_page import _confidence_votes, _guarded_votes
+
+        lines = [box_line(20, 20 + 40 * k, 380, 45 + 40 * k) for k in range(len(written))]
+        reader = SimpleNamespace(read=lambda crop: ("מילים בדויות לגמרי", confidence))
+        with patch("heocr.handwriting_page.can_be_handwriting", side_effect=written) as look:
+            page = read_lines(Image.new("L", (400, 60 + 40 * len(written)), 255), FakeSegmenter(lines), reader)
+        return _guarded_votes(*_confidence_votes(page), ruled=False), look.call_count, page
+
+    def test_a_printed_page_read_with_confidence_has_no_votes(self):
+        accepted, _, page = self.votes(*[False] * 8)
+        self.assertFalse(accepted)
+        self.assertEqual(len(page.read), 8)  # what was read is still told, only not believed
+
+    def test_a_handwritten_page_keeps_its_votes(self):
+        self.assertTrue(self.votes(*[True] * 7, False)[0])
+
+    def test_the_lines_of_a_ruled_sheet_are_judged_together(self):
+        from heocr.handwriting_page import _confidence_votes, _guarded_votes
+        from heocr.ocr.writing_ink import MAYBE, YES
+
+        lines = [box_line(20, 20 + 40 * k, 380, 45 + 40 * k) for k in range(7)]
+        segmenter = FakeSegmenter(lines)
+        segmenter.name = "ruled"
+        reader = SimpleNamespace(read=lambda crop: ("מילים לגמרי בדויות", .97))
+        page = Image.new("L", (400, 340), 255)
+        for doubted, accepted in ((3, True), (4, False)):
+            judged = [MAYBE] * doubted + [YES] * (7 - doubted)
+            with (self.subTest(doubted=doubted), patch("heocr.ocr.writing_ink.letter_places", return_value=9),
+                  patch("heocr.ocr.writing_ink.judge", side_effect=judged)):
+                self.assertEqual(_guarded_votes(*_confidence_votes(read_lines(page, segmenter, reader)), ruled=True), accepted)
+
+    def test_unsure_lines_are_not_looked_at(self):
+        self.assertEqual(self.votes(*[True] * 6, confidence=.5)[1], 0)
+
+
 class PagePathTest(unittest.TestCase):
     def test_force_reads_every_line_in_order_with_line_counts_in_the_record(self):
         segmenter, reader = patched()
