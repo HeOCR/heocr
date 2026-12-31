@@ -87,11 +87,17 @@ def _upright_lines(ink, scale: float, at_side: bool) -> list[tuple[int, int, int
         if across / count * height < LONG_PT * scale:
             continue
         if across < CROSSES * count:
-            # A leaning rule can leave the crop at the side. An isolated stroke halfway along that side,
-            # clear of both ends, can instead be a clipped character.
+            # A leaning rule may leave the crop at the side.
             first, last = line[0], line[-1]
-            if not ((first[0] == 0 and beside(last[1])) or (last[0] == count - 1 and beside(first[1]))):
+            if not ((first[0] == 0 or beside(first[1])) and (last[0] == count - 1 or beside(last[1]))):
                 continue
+            if first[0] != 0 and last[0] != count - 1:
+                # Partway along a side, keep a clipped stem. A broken hairline can span the same
+                # distance, so measure ink per unit length rather than the enclosing box.
+                length = last[2][3] - first[2][1]
+                pixels = sum(ink.crop(box).histogram()[255] for _, _, box in line)
+                if pixels >= 0.5 * scale * length:
+                    continue
         if at_side and not beside(sorted(middle for _, middle, _ in line)[len(line) // 2]):
             continue
         boxes += [box for _, _, box in line]

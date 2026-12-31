@@ -66,6 +66,13 @@ class CellRules(unittest.TestCase):
                 self.assertFalse(self.empty(image))
             image = image.transpose(Image.Transpose.ROTATE_90)
 
+    def test_a_broken_hairline_midway_along_the_edge_is_still_a_rule(self):
+        image, draw = self.cell(20, 120)
+        for y in range(180, 280, 5):
+            draw.rectangle((0, y, 2, y + 1), fill=80)
+        self.assertTrue(self.empty(image, at_side=True))
+        self.assertTrue(self.empty(image))
+
     def test_other_ink_beside_a_line_keeps_the_cell(self):
         for colour in (30, 170):  # 170: too light for the ink test, darker than the paper
             image, draw = self.cell()
