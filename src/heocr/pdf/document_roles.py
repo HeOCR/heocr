@@ -7,6 +7,7 @@ from itertools import groupby
 import re
 
 from heocr.contract import Block, Document, Line, Page
+from heocr.pdf import running_titles
 
 _ROLES = {"header": 0, "footnote": 2, "footer": 3}
 _NOTE_START = re.compile(r"^\s*(?:[\[ (]?\d{1,2}[\].)]?|[*†‡]|[¹²³⁴⁵⁶⁷⁸⁹])\s+[^\W\d_]", re.UNICODE)
@@ -108,7 +109,7 @@ def _edge_text(text: str) -> tuple[str, int | None] | None:
     if not title:
         return ("", number) if number else None
     # A changing section label may count up once per page too.
-    if number is not None and title in {"פרק", "שיעור", "סעיף", "סימן", "תרגיל", "חלק"}:
+    if number is not None and title in running_titles.SECTION_LABELS:
         return None
     if any(c.isdigit() for c in title):
         return None
@@ -119,12 +120,10 @@ def _edge_text(text: str) -> tuple[str, int | None] | None:
     return title, number
 
 
-def _scan_edges(blocks: list[Block], page: Page) -> Iterator[tuple[str, Line, float, str, int | None]]:
+def _scan_edges(
+    blocks: list[Block], page: Page, lines: list[Line],
+) -> Iterator[tuple[str, Line, float, str, int | None]]:
     """One isolated outer line per end. Compare with the print below or above it."""
-    lines = [line for b in blocks if b.source == "ocr" and _split_safe(b) for line in b.lines
-             if line.text.strip()]
-    if len(lines) < 5 or not any(len(line.text) >= 20 for line in lines):
-        return
     for role in ("header", "footer"):
         top = role == "header"
         line = min(lines, key=lambda l: l.bbox[1]) if top else max(lines, key=lambda l: l.bbox[3])
@@ -156,7 +155,7 @@ def _scan_edges(blocks: list[Block], page: Page) -> Iterator[tuple[str, Line, fl
 
 
 def _running_print(groups: dict[int, list[Block]], pages: dict[int, Page]) -> dict[int, dict[int, str]]:
-    """Require two other leaves with the same text and, where present, counting folios.
+    """Look for nearby repetitions and for corroboration across a whole volume.
 
     Opposite sides can carry different titles. Some scans store the leaves in reverse.
     Each decision belongs to the observed line, never to a predicted page number.
@@ -164,9 +163,19 @@ def _running_print(groups: dict[int, list[Block]], pages: dict[int, Page]) -> di
     found: dict[int, dict[int, str]] = defaultdict(dict)
     if len(groups) < 3:
         return found
-    candidates = {(i, role): (line, distance, title, number)
-                  for i, blocks in groups.items()
-                  for role, line, distance, title, number in _scan_edges(blocks, pages[i])}
+    heads: list[running_titles.Head] = []
+    candidates = {}
+    for i, blocks in groups.items():
+        lines = [line for b in blocks if b.source == "ocr" and _split_safe(b) for line in b.lines
+                 if line.text.strip()]
+        if len(lines) < 5 or not any(len(line.text) >= 20 for line in lines):
+            continue
+        for role, line, distance, title, number in _scan_edges(blocks, pages[i], lines):
+            candidates[i, role] = line, distance, title, number
+        limit = min((b.bbox[1] for b in blocks if b.bbox and (b.source != "ocr" or not _split_safe(b))),
+                    default=pages[i].height)
+        if head := running_titles.top(pages[i], lines, limit):
+            heads.append(head)
     for (i, role), (line, distance, title, number) in candidates.items():
         for step in ((1, -1) if number is not None else (0,)):
             matches = 0
@@ -185,6 +194,9 @@ def _running_print(groups: dict[int, list[Block]], pages: dict[int, Page]) -> di
             if matches >= 2:
                 found[i][id(line)] = role
                 break
+    for head in running_titles.repeated(heads):
+        for part in head.parts:
+            found[head.page][id(part)] = "header"
     return found
 
 

@@ -1,0 +1,1 @@
+- **Running titles across a scanned book.** The structured record recognises more recurring titles and folios, including Hebrew page numbers and headings split across boxes. Plain text keeps the original reading.
