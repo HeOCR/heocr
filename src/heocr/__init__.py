@@ -12,9 +12,11 @@ from heocr.progress import Cancelled, Progress  # noqa: E402
 
 
 def write_docx(doc: Document, path) -> None:
-    """Write ``doc`` as a Word file (DOCX) at ``path``: right-to-left paragraphs, headings in Word's
-    heading styles, list labels as read, real tables, a page break between pages, and the notes,
-    comments, headers and footers in their own sections at the end."""
+    """Write a Word file with heading styles, literal list labels and editable tables.
+
+    Where the record identifies the source page, headers and footers appear on that page.
+    Linked notes become Word footnotes. Unlinked notes, comments and unplaced material
+    follow the body."""
     from pathlib import Path
 
     Path(path).write_bytes(doc.to_docx())
