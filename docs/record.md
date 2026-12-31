@@ -399,6 +399,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
 - **Office and web:**
   - `hidden_text_dropped`, `white_text_dropped`, `hidden_rows_read`, `hidden_columns_read`, `hidden_sheets_read`, `hidden_slides_read`, `hidden_slides_not_read`;
   - `converted_by_libreoffice`;
+  - `html_archive_root` (the first HTML part of a saved browser archive was read locally, with no other parts fetched or opened),
   - `html_nesting_flattened`, `group_depth_flattened`;
   - `site_menu`, `site_footer_menu`, `browser_print`.
 - **Furniture and structure:** `page_furniture`, `columns_were_page_furniture`, `section_number_joined`.

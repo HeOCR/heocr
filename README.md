@@ -202,6 +202,7 @@ The format is decided from the content, never from the file name. The file name 
 | **ODP, PPT** | LibreOffice converts to PPTX, then the PPTX reader. | |
 | **HTML** | The standard library's parser. | Encoding from the BOM, `<meta>` or windows-1255. Menus, page headers and footers get the role `navigation`. A page filled in by script is reported unread. Legislation's section numbers and margin headings are kept with their sections. |
 | **Images** (PNG, JPEG, TIFF with all frames, GIF, BMP, JPEG 2000, WebP) | OCR, each frame a page. | DPI from the file, else 300 (flagged). |
+| **Saved web pages** | HTML, HTM and the main HTML part of a browser snapshot (MHTML or MHT). | External pictures stay offline. Scripts do not run. |
 
 PDF page classes:
 

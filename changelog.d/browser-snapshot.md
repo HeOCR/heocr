@@ -1,0 +1,1 @@
+- Read saved web pages with leading scripts and the main HTML part of a browser snapshot. Scripts stay inactive and external resources stay offline.
