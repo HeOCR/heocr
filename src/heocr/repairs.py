@@ -45,6 +45,14 @@ SYMBOL_FONT_BULLET = Rule(
     evidence="a private-use code at the start of a line, cell or list label, followed by a space or nothing; in PPTX also a letter or mark set as a Wingdings or Webdings bullet",
 )
 
+PDF_SYMBOL_SHAPE = Rule(
+    rule_id="pdf_symbol_shape",
+    reason="A symbol font can draw a mark without giving it a Unicode value.",
+    example=("� Item", "▪ Item"),
+    formats=("pdf",),
+    evidence="the rendered ink in an unmapped symbol's own box is an isolated solid square or diamond",
+)
+
 DIRECTION_MARKS = Rule(
     rule_id="direction_marks",
     reason="Word inserts invisible RLM, LRM and ALM marks around numbers and Latin runs; they split tokens such as a section number from its word.",
@@ -515,7 +523,7 @@ def cp1255_letter(code: int) -> str | None:
 
 RULES: dict[str, Rule] = {
     rule.rule_id: rule
-    for rule in (SYMBOL_FONT_BULLET, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, TURNED_BRACKET_PAIR, PDF_BIDI_PUNCTUATION, PDF_INLINE_BRACKETS, PDF_CELL_DATE_ORDER,
+    for rule in (SYMBOL_FONT_BULLET, PDF_SYMBOL_SHAPE, DIRECTION_MARKS, LATIN1_ETH_NUN, RTL_BRACKET_ORDER, TURNED_BRACKET_PAIR, PDF_BIDI_PUNCTUATION, PDF_INLINE_BRACKETS, PDF_CELL_DATE_ORDER,
                  LATIN_WRAP_BRACKETS, HEBREW_COMMA_SPACING, OCR_DATE_BRACKET_ORDER, OCR_MARK_SHAPE, OCR_BOUNDARY_PUNCTUATION, OCR_HEBREW_ELLIPSIS,
                  OCR_ADMIN_MARKS, OCR_BULLET_COLON, OCR_UNDERLINED_COMMA, OCR_SLANTED_QUOTES, OCR_CONTACT_FIELDS, OCR_CONTACT_SEPARATORS,
                  OCR_DETACHED_HEH, OCR_LATIN_PARENTHESES, OCR_PAIRED_QUOTES, OCR_REPEATED_HEADING, OCR_HEADING_LETTERS,
