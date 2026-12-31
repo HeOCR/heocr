@@ -40,6 +40,30 @@ class RaisedFigures(unittest.TestCase):
         image, rows = scan(small_height=21)
         self.assertEqual(_review_word(image, rows[1].words[-1], "915%"), UNCERTAIN)
 
+    def test_minor_units_and_notes_after_amounts(self):
+        for text, small, expected in (
+            ("₪5,71299", (6, 7), "₪5,71299"),
+            ("5,71299₪", (5, 6), "5,71299₪"),
+            ("₪5,7129", (6,), "9 ₪5,712"),
+            ("₪5,712.2513", (9, 10), "13 ₪5,712.25"),
+            ("5,71213", (5, 6), "13 5,712"),
+            ("2.25%13", (5, 6), "13 2.25%"),
+        ):
+            with self.subTest(text=text):
+                value, _, flags = logical_text(atoms(text, small))
+                self.assertEqual(value, "ב " + expected)
+                self.assertNotIn(UNCERTAIN, flags)
+
+    def test_decimal_power_or_note(self):
+        for text in ("2.253", "6.3852"):
+            small = (len(text) - 1,)
+            value, _, flags = logical_text(atoms(text, small))
+            self.assertEqual(value, "ב " + text)
+            self.assertIn(UNCERTAIN, flags)
+            self.assertNotIn(UNCERTAIN, logical_text(atoms(text, ()))[2])
+            image, rows = scan(text, small)
+            self.assertEqual(_review_word(image, rows[1].words[-1], text), UNCERTAIN)
+
     def test_scan_keeps_both_ends_of_a_range_together(self):
         for text, small, expected in (("132001-2008", (0, 1), "2001-2008 13"),
                                       ("2001-200813", (9, 10), "13 2001-2008"),
@@ -53,21 +77,31 @@ class RaisedFigures(unittest.TestCase):
 
     def test_scan_record(self):
         for enabled, height, expected in ((True, 15, "15% 9"), (False, 15, "915%"), (True, 21, "915%")):
-            image, rows = scan(small_height=height)
-            buf = BytesIO()
-            image.save(buf, "PNG", dpi=(192, 192))
-            engine = Mock(lang="heocr_modern_measured", route=None, version="fixture", psm=3)
-            engine.recognize.return_value = OcrResult(rows)
-            reader = Mock(sha256=LINE_READER.sha256, alphabet=tuple("".join(r.text for r in rows)),
-                          version="fixture", settles_words=False)
-            reader.read_many.return_value = [LineReading(r.text) for r in rows]
-            with (patch("heocr.pdf.reader.engine_for", return_value=engine),
-                  patch("heocr.ocr.crnn.line_reader_for", return_value=reader),
-                  patch("heocr.pdf.reader._taken_by_camera", return_value=False),
-                  patch("heocr.pdf.reader.short_for_ink", return_value=(False, 0))):
-                doc = heocr.extract(buf.getvalue(), repairs=enabled, check_numbers=False,
-                                    ocr_try_turns=False, ocr_recover_lines=False)
-            self.assertIn("השיעור היה " + expected, doc.text)
-            self.assertEqual(doc.pages[0].signals.get("ocr_raised_number", 0), int(enabled and height == 15))
-            self.assertEqual(any(UNCERTAIN in b.flags for b in doc.blocks), height == 21)
-            self.assertEqual(heocr.validate(doc.to_dict()), [])
+            self.assert_scan(scan(small_height=height), expected, enabled=enabled,
+                             changed=enabled and height == 15, uncertain=height == 21)
+
+    def test_scan_prices_and_decimal_powers(self):
+        self.assert_scan(scan("5,71299", (5, 6), prefix="₪ "), "₪ 5,71299")
+        self.assert_scan(scan("5,71299", (5, 6)), "99 5,712", changed=True)
+        self.assert_scan(scan("2.253", (4,)), "2.253", uncertain=True)
+        self.assert_scan(scan("2.253", (4,), prefix="₪ "), "₪ 3 2.25", changed=True)
+
+    def assert_scan(self, fixture, expected, *, enabled=True, changed=False, uncertain=False):
+        image, rows = fixture
+        buf = BytesIO()
+        image.save(buf, "PNG", dpi=(192, 192))
+        engine = Mock(lang="heocr_modern_measured", route=None, version="fixture", psm=3)
+        engine.recognize.return_value = OcrResult(rows)
+        reader = Mock(sha256=LINE_READER.sha256, alphabet=tuple("".join(r.text for r in rows)),
+                      version="fixture", settles_words=False)
+        reader.read_many.return_value = [LineReading(r.text) for r in rows]
+        with (patch("heocr.pdf.reader.engine_for", return_value=engine),
+              patch("heocr.ocr.crnn.line_reader_for", return_value=reader),
+              patch("heocr.pdf.reader._taken_by_camera", return_value=False),
+              patch("heocr.pdf.reader.short_for_ink", return_value=(False, 0))):
+            doc = heocr.extract(buf.getvalue(), repairs=enabled, check_numbers=False,
+                                ocr_try_turns=False, ocr_recover_lines=False)
+        self.assertIn("השיעור היה " + expected, doc.text)
+        self.assertEqual(doc.pages[0].signals.get("ocr_raised_number", 0), int(changed))
+        self.assertEqual(any(UNCERTAIN in b.flags for b in doc.blocks), uncertain)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])

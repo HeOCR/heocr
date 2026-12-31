@@ -19,11 +19,11 @@ def atoms(text, raised, *, height=15, lift=10):
     return out
 
 
-def scan(text="915%", raised=(0,), *, small_height=15):
+def scan(text="915%", raised=(0,), *, small_height=15, prefix=""):
     image = Image.new("L", (720, 900), 255)
     draw = ImageDraw.Draw(image)
     rows = []
-    for j, sentence in enumerate(("לפי הדוח השנתי", "השיעור היה " + text, "בתקופה הנוכחית")):
+    for j, sentence in enumerate(("לפי הדוח השנתי", "השיעור היה " + prefix + text, "בתקופה הנוכחית")):
         words = []
         top = 120 + 55 * j
         right = 640
@@ -34,6 +34,8 @@ def scan(text="915%", raised=(0,), *, small_height=15):
                 h = small_height if token == text and i in raised else 25
                 if ch == "-":
                     draw.rectangle((x, top + 11, x + 11, top + 14), fill=0)
+                elif ch in ".,":
+                    draw.rectangle((x, top + 21, x + 3, top + 24), fill=0)
                 else:
                     draw.rectangle((x, top, x + 11, top + h - 1), fill=0)
             words.append(OcrWord(token, [left, top, right, top + 25], 95))

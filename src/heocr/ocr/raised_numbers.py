@@ -7,7 +7,7 @@ import numpy as np
 
 from heocr import repairs
 from heocr.ocr.boundary_punctuation import MAX_WORD_HEIGHT
-from heocr.raised_numbers import FIGURE, UNCERTAIN, boundary
+from heocr.raised_numbers import FIGURE, UNCERTAIN, beside_currency, boundary
 
 _TOKEN = re.compile(r"\S+")
 _PREFIX = re.compile(r"(?:[א-ת'״׳\"]+[-־–])?[.(]*")
@@ -35,7 +35,7 @@ def _groups(gray, box):
     return groups
 
 
-def _check(text, group):
+def _check(text, group, *, currency=False):
     symbols = [ch for ch in text if ch not in ".,"]
     if not group:
         return None
@@ -52,7 +52,7 @@ def _check(text, group):
         return None
     shapes = iter(group)
     boxes = [(0, 0) if ch in ".," else next(shapes)[:2] for ch in text]
-    found = boundary(text, boxes)
+    found = boundary(text, boxes, currency=currency)
     if not found:
         return None
     cut, sure = found
@@ -65,7 +65,7 @@ def _check(text, group):
     return first, last, False
 
 
-def _review_word(gray, word, token):
+def _review_word(gray, word, token, *, currency=False):
     if len(token) > 32:
         return None
     parts = list(FIGURE.finditer(token))
@@ -83,7 +83,7 @@ def _review_word(gray, word, token):
         if len(groups[0]) != len(parts[0].group()) and len(groups[0]) == len(parts[1].group()):
             parts.reverse()
     for match, group in zip(parts, groups):
-        fixed = _check(match.group(), group)
+        fixed = _check(match.group(), group, currency=currency and len(parts) == 1)
         if fixed == UNCERTAIN:
             return fixed
         if fixed:
@@ -135,7 +135,7 @@ def review(gray, blocks, sources):
                 token = match.group()
                 if word.inserted or not re.search(r"[0-9].*[0-9]", token):
                     continue
-                fixed = _review_word(gray, word, token)
+                fixed = _review_word(gray, word, token, currency=beside_currency(line.text, *match.span()))
                 if not fixed:
                     continue
                 if fixed == UNCERTAIN or line.words or line.number_boxes:

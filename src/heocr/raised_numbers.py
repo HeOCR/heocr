@@ -7,9 +7,16 @@ UNCERTAIN = "raised_number_uncertain"
 FIGURE = re.compile(r"[0-9]+(?:[.,][0-9]+)*(?:%[0-9]*)?")
 _YEAR = re.compile(r"(?:18|19|20|21)[0-9]{2}")
 _AMOUNT = re.compile(r"[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{2})?|[0-9]+\.[0-9]{2}")
+_CURRENCY = ("₪", "$", "€", "£")
 
 
-def boundary(text, boxes):
+def beside_currency(text, start, end):
+    """A sign on either side of this figure, possibly across a single space."""
+    return (text[max(0, start - 2):start].rstrip().endswith(_CURRENCY)
+            or text[end:end + 2].lstrip().startswith(_CURRENCY))
+
+
+def boundary(text, boxes, *, currency=False):
     """Return (visual break index, sure) or None. Boxes are (top, bottom) in visual order.
 
     Compare both size and position. Small digits on the baseline, as in a change
@@ -45,6 +52,13 @@ def boundary(text, boxes):
         return n, sure
     if raised == list(range(len(text) - n, len(text))):
         body = text[:-n]
+        # A whole price can carry its minor units in smaller type. Once the
+        # price already includes decimals, a raised suffix is still a note.
+        if currency and n == 2 and "." not in body and not body.endswith("%"):
+            return None
+        # Without a price cue the same ink can mean a power or a note.
+        if not currency and re.fullmatch(r"[0-9]+\.[0-9]+", body):
+            return len(body), False
         if body.endswith("%") or _YEAR.fullmatch(body) or _AMOUNT.fullmatch(body):
             return len(body), sure
     return None

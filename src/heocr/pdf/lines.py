@@ -65,7 +65,7 @@ _NEUTRAL_DASHES = frozenset("\u2010\u2011\u2012\u2013\u2014")
 _PUNCT_HUG = _OPENING | _CLOSING
 
 from heocr.pdf.formulas import resolve_formulas
-from heocr.raised_numbers import FIGURE, UNCERTAIN, boundary
+from heocr.raised_numbers import FIGURE, UNCERTAIN, beside_currency, boundary
 from heocr.repairs import PDF_SIGN_PAIRS, other_of_pair
 
 
@@ -384,7 +384,8 @@ def _note_breaks(component, flags):
         group = component[start:end]
         if any(b.x0 - a.x1 > WORD_GAP_EM * _pair_em(a, b) for a, b in zip(group, group[1:])):
             continue
-        found = boundary(match.group(), [(a.top, a.bottom) for a in group])
+        found = boundary(match.group(), [(a.top, a.bottom) for a in group],
+                         currency=beside_currency(visual, start, end))
         if found:
             index, sure = found
             left, right = group[index - 1], group[index]
