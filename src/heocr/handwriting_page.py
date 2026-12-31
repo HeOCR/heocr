@@ -58,6 +58,7 @@ from typing import Callable, Literal, Protocol, Sequence
 
 from heocr import progress
 from heocr.contract import Block, Document, Line, Page, Unread, time_up
+from heocr.ocr.writing_ink import can_be_handwriting, rows_can_be_handwriting
 
 SEGMENTERS = ("kraken-blla", "kraken-own", "heocr", "ruled")
 # Segmenters automatic mode may use. kraken-blla is a probe option only: its weights were trained on data that
@@ -629,6 +630,7 @@ class LineReading:
     line: TextLine
     text: str
     confidence: float
+    written: bool = True  # False when a confident reading comes from an image that cannot hold handwriting (``writing_ink``)
 
 
 @dataclass
@@ -708,12 +710,21 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count
     if getattr(segmenter, "name", None) == "kraken-own" and hasattr(type(reader), "read_manuscript"):
         read = reader.read_manuscript
 
+    together = getattr(segmenter, "name", None) == "ruled"  # the lines of a ruled sheet are judged with each other
+    sheet = []
+
+    def judged(crop) -> tuple[str, float, bool, object]:
+        text, confidence = read(crop)
+        if not _confident(text, confidence):
+            return text, confidence, True, None
+        return (text, confidence, True, crop) if together else (text, confidence, can_be_handwriting(crop), None)
+
     def reading(line: TextLine):
         """What reads the line's crop, or None when it has no usable polygon."""
         if len(line.boundary) < 3:
             return None
         crop = custom_crop(gray, line) if custom_crop else crop_line(gray, line.boundary)
-        return None if crop is None else pool.submit(read, crop) if pool else partial(read, crop)
+        return None if crop is None else pool.submit(judged, crop) if pool else partial(judged, crop)
 
     ahead = min(lines_at_once(reader), len(lines))
     pool = ThreadPoolExecutor(ahead, "heocr-line") if ahead > 1 else None
@@ -733,12 +744,14 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count
                 _notify(index + 1, len(lines), "")
                 continue
             try:
-                text, confidence = found.result() if pool else found()
+                text, confidence, written, crop = found.result() if pool else found()
             except Exception:
                 page.lines_failed.append(line)
                 _notify(index + 1, len(lines), "")
                 continue
-            page.lines.append(LineReading(line, " ".join(text.split()), confidence))
+            page.lines.append(LineReading(line, " ".join(text.split()), confidence, written))
+            if crop is not None:
+                sheet.append((page.lines[-1], crop))
             _notify(index + 1, len(lines), page.lines[-1].text)
         else:
             if tell is not None:
@@ -746,6 +759,8 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count
     finally:
         if pool:
             pool.shutdown(cancel_futures=True)
+    for (line, _), written in zip(sheet, rows_can_be_handwriting([crop for _, crop in sheet])):
+        line.written = written
     page.seconds_read = time.perf_counter() - started
     return page
 
@@ -1280,6 +1295,9 @@ def _contains_code(gray) -> bool:
     # Include failed checksums on linear symbols. Spurious undecodable
     # matrix candidates in pen strokes need independent finder evidence.
     for symbol in zxingcpp.read_barcodes(gray, return_errors=True):
+        # A DataBar (small codes on fruit and coupons) has so weak a check that the scanner finds one in ordinary writing.
+        if symbol.format.name.startswith("DataBar"):
+            continue
         if symbol.valid or symbol.format.value & zxingcpp.BarcodeFormat.LinearCodes.value:
             return True
     return has_finder_pattern(gray)
@@ -1293,8 +1311,8 @@ def _guarded_print(page: Page, blocks, *, ruled: bool) -> bool:
     """
     total = strong = weighted = 0
     for block in blocks:
-        if block.kind == "table" or block.cells:
-            return True
+        if (block.kind == "table" or block.cells) and (block.text or "").strip():
+            return True  # an empty grid says nothing: print can see one in the rows and columns of a handwritten page
         n = len(block.text or "")
         if not n:
             continue
@@ -1382,19 +1400,26 @@ def print_weak(page: Page, blocks) -> tuple[bool, float | None]:
     return weak, None if confidence is None else round(confidence, 1)
 
 
+def _confident(text: str, confidence: float) -> bool:
+    return len(text) >= 4 and confidence >= .85
+
+
 def _confidence_votes(reading: PageReading) -> tuple[int, int, int]:
     """Count confident lines and their share of bounded character evidence.
 
     A short fragment should carry less weight than a full response. Charge
     four characters even for skipped, empty or failed detections, and cap
     each line so a single overlong hallucination cannot dominate the page.
+    A reader can be sure of the words it makes up for print, so a line counts
+    as confident only when its image can hold handwriting. (The line router can
+    doubt a real line on a ruled sheet, so there most lines decide for the rest.)
     """
     count = supported = 0
     total = 4 * reading.lines_detected
     for line in reading.lines:
         length = min(64, len(line.text))
         total += max(0, length - 4)
-        if length >= 4 and line.confidence >= .85:
+        if _confident(line.text, line.confidence) and line.written:
             count += 1
             supported += length
     return count, supported, total
@@ -1536,7 +1561,9 @@ def reconsider(doc: Document, image, scale: float, first: tuple[int, int, int], 
             printed.flags.append("handwriting_page_uncertain")
             return
     del doc.blocks[first_block:]
-    del doc.unread[first_unread:]
+    # a number or a tick in a box that print could not read stays reported: the handwriting reader does not read those
+    doc.unread[first_unread:] = [entry for entry in doc.unread[first_unread:]
+                                 if entry.reason in ("digit_boxes_unsure", "checkbox_state_unsure")]
     del doc.pages[first_page:]
     signals, flags = before
     page = Page(printed.index, printed.width, printed.height, printed.page_class, "ocr", signals,

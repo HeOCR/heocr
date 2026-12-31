@@ -1,6 +1,7 @@
 """A photographed page read piece by piece (heocr.ocr.pieces): made-up probability maps, drawn pages and a scripted reader; no
 detector file, no Tesseract, invented text only."""
 
+import hashlib
 import math
 import random
 import tempfile
@@ -725,6 +726,18 @@ class ReaderTest(unittest.TestCase):
     LINES = [Piece((600, 250 + 60 * k), 900, 30, 0.0) for k in range(3)]
     TURNS = {"ocr_try_turns": None}  # the default; the tests that script each reading leave the page as it stands
 
+    def test_bracket_check_uses_the_lean_measured_for_that_piece(self):
+        from heocr.ocr import hardphoto
+
+        engine = Reader(["ראשונה אחת", "שנייה [ ]", "שלישית שלוש"])
+        with mock.patch.object(hardphoto, "leans", return_value=[0.0, 0.12, -0.08]) as measure, \
+                mock.patch.object(hardphoto, "straightened", wraps=hardphoto.straightened) as cut:
+            doc = self.extract(self.LINES, engine)
+        self.assertIn("ocr_photo_pieces", doc.pages[0].flags)
+        self.assertEqual(measure.call_count, 1)
+        middle = [call.kwargs["lean"] for call in cut.call_args_list if call.args[1] == self.LINES[1]]
+        self.assertEqual(middle, [0.12, 0.12])
+
     def test_the_pieces_become_the_page(self):
         engine = Reader(["ראשונה אחת", "שנייה שתיים", "שלישית שלוש"])
         doc = self.extract(self.LINES, engine)
@@ -1133,6 +1146,21 @@ class WayUpTest(unittest.TestCase):
 
 
 class DetectorFileTest(unittest.TestCase):
+    def test_only_a_single_image_releases_the_detector_workspace(self):
+        from dataclasses import replace
+
+        path = Path(__file__)
+        model = replace(models.PHOTO_DETECTOR, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+        for fmt, pages, arena in (("jpeg", 1, False), ("png", 1, False), ("tiff", 2, True), ("pdf", 1, True)):
+            doc = mock.Mock(format=fmt, page_count=pages, _ocr_engines={}, components={}, flags=[])
+            with self.subTest(fmt=fmt), mock.patch.object(models, "locate", return_value=path), \
+                    mock.patch.object(models, "PHOTO_DETECTOR", model), mock.patch("heocr._onnx.runtime") as runtime:
+                ort = runtime.return_value
+                ort.SessionOptions.return_value.enable_cpu_mem_arena = True
+                ort.InferenceSession.return_value.get_inputs.return_value = [mock.MagicMock()]
+                self.assertIsNotNone(pieces.detector_for(doc))
+                self.assertIs(ort.InferenceSession.call_args.args[1].enable_cpu_mem_arena, arena)
+
     def test_without_the_file_the_document_says_so_once(self):
         doc = mock.Mock(_ocr_engines={}, components={}, flags=[])
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict("os.environ", {"HEOCR_MODELS": folder}), \
@@ -1175,7 +1203,6 @@ class DetectorFileTest(unittest.TestCase):
 
     def detector_in(self, cache, packaged, cache_bytes, packaged_bytes):
         """detector_for with made-up files; the detector is a stand-in that records which file it was given."""
-        import hashlib
         from dataclasses import replace
 
         data = b"made up detector"
@@ -1188,7 +1215,7 @@ class DetectorFileTest(unittest.TestCase):
         with mock.patch.dict("os.environ", {"HEOCR_MODELS": str(cache)}), \
                 mock.patch.object(models, "bundled_dir", return_value=Path(packaged)), \
                 mock.patch.object(models, "PHOTO_DETECTOR", model), \
-                mock.patch.object(pieces, "Detector", side_effect=lambda path, sha: (path, sha)):
+                mock.patch.object(pieces, "Detector", side_effect=lambda path, sha, *, single_image=False: (path, sha)):
             found = pieces.detector_for(doc)
         return doc, found, data
 
@@ -1233,7 +1260,6 @@ class DetectorFileTest(unittest.TestCase):
 
     def test_the_download_keeps_the_detector_under_its_own_suffix(self):
         data = b"made up detector"
-        import hashlib
         from dataclasses import replace
 
         model = replace(models.PHOTO_DETECTOR, sha256=hashlib.sha256(data).hexdigest(), size=len(data))

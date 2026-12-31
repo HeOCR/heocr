@@ -1,0 +1,1 @@
+- **Faster checks of searchable scans.** HeOCR sends sampled lines to each OCR engine together. If the batch fails or is incomplete, it checks those lines individually.

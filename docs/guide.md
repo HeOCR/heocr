@@ -952,8 +952,10 @@ print(doc.text)
 - `doc.text`: the plain text in reading order. Pages are separated by a form feed (`\f`). Headers, footers, notes and navigation follow the body, in their own sections. Text read by OCR or from a PDF's text layer comes in paragraphs, with an empty line between them (below).
 - `doc.markdown`: headings, numbered sections and tables kept, with a comment marking each page. OCR and PDF text-layer text comes in paragraphs, as in `doc.text`.
 - `doc.to_json()` / `doc.to_dict()`: the `heocr_document.v1` record.
-- `doc.to_xlsx()` (bytes) / `heocr.write_xlsx(doc, path)`, and `doc.tables_csv()` (one CSV text per table): the tables as data, 1 to 1 (`heocr.table_export`). Every position is written in logical order, column 0 first (the rightmost one in a right-to-left table). A spanning cell's text sits at its first position: in XLSX the span is a merge, and in CSV the positions it covers are empty. Text is written as read, always as a string, so "007" or "12.3.1980" stays as printed. A right-to-left table gets a right-to-left sheet. There is one sheet per table, named "Table N pP".
-- `doc.to_docx()` (bytes) / `heocr.write_docx(doc, path)`: a Word file. Paragraphs are right to left, with Hebrew runs marked right to left, in Arial (which has Hebrew letters in Word, LibreOffice and Google Docs). Headings use Word's Heading 1–6 styles. List items keep their labels as read, written as text. Tables are Word tables, right to left when the table is. Each new page starts on a new page. Notes, comments, headers and footers follow the body in their own sections, as in `doc.text`, under Hebrew titles when most of the body is Hebrew. Footnote references are not marked in the body (as in `doc.text`). Figures that were not read leave no trace, as in `doc.text`.
+- `heocr file.pdf -o tables.xlsx`, `doc.to_xlsx()` (bytes) and `heocr.write_xlsx(doc, path)` write one sheet per table. Column A is on the right for right-to-left tables. The tab gives the table number and the page (`p`) or slide (`s`) when known. Select A1 for a note about omitted non-table text, an adjacent recorded heading where available, and orange review cells. Word documents can lack page numbers. A merged cell keeps its value at its first position. Long text wraps.
+- Excel can calculate with recognized whole numbers, decimal amounts, percentages and currency values. For example, `12.50%` stores `0.125`. The format retains the printed decimal places, grouping and sign. Excel can localize separators. Dates, codes such as `007`, ranges, ambiguous values and flagged readings stay as text. A cell beginning with a formula-like expression is always literal. Check orange cells before using totals because Excel sums skip text. A number alone cannot always distinguish a code from a quantity. Check the column labels and original before relying on the data.
+- `doc.tables_csv()` gives one CSV text per table. It keeps the original strings and leaves positions covered by a span empty. Use the XLSX export when opening untrusted content in a spreadsheet. CSV readers can interpret strings as formulas.
+- `doc.to_docx()` (bytes) / `heocr.write_docx(doc, path)`: a Word file. Paragraphs are right to left, with Hebrew runs marked right to left, in Arial (which has Hebrew letters in Word, LibreOffice and Google Docs). Headings use Word's Heading 1–6 styles. List items keep their labels as read, written as text. Tables are Word tables, right to left when the table is. Recorded cell widths guide the columns, with room for numbers and dates. A very wide table gets a landscape section, then the page returns to portrait. If needed, the table alone uses smaller type, down to 7 pt. Source page boundaries start new Word pages. A header or footer with a known source page appears once in that page’s Word section. A single number stays literal. Consecutive verified page numbers use PAGE fields starting at the printed number. An explicit footnote reference in a paragraph or table cell and its matching note become an editable Word footnote. A raised digit by itself is insufficient to link a note. Unassigned material, unlinked notes and comments follow the body under Hebrew titles when most of the body is Hebrew. Figures that were not read leave no trace, as in `doc.text`.
 - `doc.blocks`, `doc.pages`, `doc.unread`, `doc.flags`: the same record as Python objects.
 
 **Paragraphs from OCR and PDF text layers.** Tesseract often reads each printed line as a paragraph of its own, or a whole column as one, so the record's blocks and lines follow the printed lines. A PDF's text layer has no paragraphs either: the reader starts a new block only at a wider gap, so a column whose paragraphs are set apart by an indent alone is one block. The text, Markdown and Word views join the lines of running text into paragraphs, from the boxes the record keeps (`heocr.paragraphs`). The record itself is the same either way. Plain text sets a joined paragraph apart with an empty line; Word writes it as one paragraph.
@@ -1117,7 +1119,7 @@ It reads eligible full-page OCR on image files and PDFs with the default modern 
 
 **Modern table cells** use [heocr-reader-table v1.2](https://huggingface.co/HeOCR/heocr-reader-table) by default on ruled tables, row tables and dense numeric sheets. On the first eligible table, HeOCR requests the 16.9 MB model from Hugging Face if it is missing from the cache. Only the pinned model is requested. Document content and paths stay local. HeOCR checks the size and SHA-256 before caching the file. Run `heocr --download-model heocr-reader-table-v1.2` to prepare the cache in advance, and again after an upgrade that brings a newer version. Offline (`HF_HUB_OFFLINE=1`) and under a time limit nothing is downloaded: the page's own reader then reads the cells, the document has the flag `table_line_reader_unavailable`, `producer.missing_readers` gives the command, and the command line prints it.
 
-Set `HF_HUB_OFFLINE=1` to prevent automatic model downloads. A document time limit also prevents the automatic request. If no verified local file is available and the download fails or is disabled, HeOCR keeps the usual table reading. A custom line model or `ocr_line_reader=False` bypasses the specialist. Text outside tables keeps its page reader.
+Set `HF_HUB_OFFLINE=1` to prevent automatic model downloads. A document time limit also prevents the automatic request. If HeOCR cannot obtain the table reader or cannot open it, the page reader reads the cells instead. Both cases set `table_line_reader_unavailable`. The download command can replace a missing or damaged file. If the verified model is already installed, check that ONNX Runtime and NumPy are available. A custom line model or `ocr_line_reader=False` bypasses the specialist. Text outside tables keeps its page reader.
 
 **Pointed print** uses a line reader that distinguishes modern, biblical and liturgical print. It infers the convention from accent marks when none is specified. `heocr --download-model pointed` fetches `heocr-reader-pointed-v2.0` (18.3 MB) together with the pointed Tesseract model. On first use the pointed route also fetches v2.0 from Hugging Face if its verified file is missing, even if v1.0 or v1.1 is installed. Only the model request leaves the machine. Set `HF_HUB_OFFLINE=1` or use a document time limit to prevent automatic downloads. The engine checks the SHA-256 before using the reader. The older v1.0 and v1.1 are no longer used, also offline. Without v2.0 the engine uses `heocr-reader-print` and records `pointed_line_reader_unavailable`.
 
@@ -1297,7 +1299,12 @@ the whole image again as one line when:
 Its reading replaces the print reading only when it holds more Hebrew words, or as many words and more Hebrew
 letters. The block then carries `tool: heocr-reader-handwriting v1.2`, `ocr.engine: heocr-reader-handwriting` and the
 flag `handwriting_reader`, and its box is the whole image. The page's `signals.handwriting_lines` records why the image
-was read again, the words and letters of both readings, and whether the handwriting reading was kept. A printed line
+was read again, the words and letters of both readings, and whether the handwriting reading was kept. `veto` there says
+why a reading was refused: `form` (print OCR found number boxes, or a table with print in it) or `no_writing` (the image
+holds rules, boxes or specks, but no ink that can be handwriting). The line is then listed in `unread`
+(`ocr_line_unread`), unless print reads it surely. Where the image leaves in doubt whether it holds handwriting, the
+reading is kept: its block and page carry the flag `handwriting_line_unsure`, and `unread` has an entry of that name with
+the place, so check that text against the image. A printed line
 the print reader reads well, and a page of several lines, never reach the handwriting reader.
 
 Turn it off with `--no-handwriting-lines` or `handwriting_lines=False`; the record then shows
@@ -1426,7 +1433,9 @@ handwriting collections where printed prompts can win the first reading. To repl
 lines must each produce four or more characters with reader confidence of 0.85 or higher. Those lines
 must account for at least 70% of the page's weight. A detection weighs its character count, with a
 minimum of four even for a failed or empty detection and a maximum of 64. This keeps short fragments
-from outvoting whole lines. This is a heuristic, and a confident
+from outvoting whole lines. A line whose picture can't hold handwriting never counts as confident, but its
+weight still counts against the page. The lines of a ruled sheet are judged together, so most of them decide for
+a line that is in doubt. This is a heuristic, and a confident
 reading can still be wrong. If the check fails, print stays. The page signals record `gate="confident"`,
 `routed` and, when readings were available, `confident_lines`, `confident_weight` and `total_weight`. Both readers can run, so this costs more CPU.
 The Python equivalent is `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("ruled", mode="confident"))`.
@@ -1437,8 +1446,9 @@ Explicit `force`, `auto` and `confident` modes keep their own routing rules.
 
 * The geometry score must reach 2.0 for manuscripts or 1.75 for ruled responses. The scanner examines
   the entire input raster before handwriting crops or rectification. A detected code, a surviving QR
-  finder pattern or an unavailable check keeps the whole page on ordinary OCR. No payload is recorded.
-* Print must be weak by the `auto` rule. Tables, turned print, text without confidence and pages where
+  finder pattern or an unavailable check keeps the whole page on ordinary OCR. A GS1 DataBar (the small code on
+  fruit and coupons) doesn't count, because the scanner often sees one in ordinary handwriting. No payload is recorded.
+* Print must be weak by the `auto` rule. Tables with text, turned print, text without confidence and pages where
   at least 60% of characters come from blocks scoring 80 or above stay on ordinary OCR. The character-weighted
   mean must be below 50 for manuscripts or below 75 for response sheets with printed prompts.
 * At least five lines must read confidently using the weights above. Require 90% support for ruled responses
