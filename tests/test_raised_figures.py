@@ -75,6 +75,34 @@ class RaisedFigures(unittest.TestCase):
         image, rows = scan()
         self.assertEqual(_review_word(image, rows[1].words[-1], "15%"), UNCERTAIN)
 
+    def test_scan_warning_needs_a_reliable_baseline(self):
+        # The opening parenthesis in RTL is at the physical right.
+        image, rows = scan("1984)", (0, 1, 2, 3), small_height=18)
+        word = rows[1].words[-1]
+        self.assertIsNone(_review_word(image, word, "(1984"))
+
+        # A slightly short first digit and a low last one, on a small scan.
+        image, rows = scan("1984", (0,), small_height=20)
+        word = rows[1].words[-1]
+        left, top, right, bottom = word.bbox
+        image.paste(255, (left + 18, top + 22, right - 18, bottom))
+        self.assertIsNone(_review_word(image, word, "1984"))
+
+        image, rows = scan("15%", (0,), small_height=10)
+        word = rows[1].words[-1]
+        left, top, right, _ = word.bbox
+        word.bbox = [left, top, right, top + 12]
+        self.assertIsNone(_review_word(image, word, "15%"))
+
+        # A suppressed warning must still stop the range check. Otherwise
+        # the second part can suddenly be split when it was left intact.
+        image, rows = scan("1984)-920%", (0, 1, 2, 3, 6), small_height=18)
+        self.assertIsNone(_review_word(image, rows[1].words[-1], "1984-920%"))
+
+    def test_scan_keeps_warning_for_two_raised_digits(self):
+        image, rows = scan("1215%", (0, 1), small_height=21)
+        self.assertEqual(_review_word(image, rows[1].words[-1], "1215%"), UNCERTAIN)
+
     def test_scan_record(self):
         for enabled, height, expected in ((True, 15, "15% 9"), (False, 15, "915%"), (True, 21, "915%")):
             self.assert_scan(scan(small_height=height), expected, enabled=enabled,

@@ -85,6 +85,14 @@ def _review_word(gray, word, token, *, currency=False):
     for match, group in zip(parts, groups):
         fixed = _check(match.group(), group, currency=currency and len(parts) == 1)
         if fixed == UNCERTAIN:
+            # A bracket or one low digit can make its neighbours look raised.
+            # When even a two-digit note leaves two body glyphs, require both
+            # to support the lift. Ignore a pixel or two of baseline noise.
+            bottoms = sorted(end for _, end, _ in group)
+            baseline = bottoms[-2] if len(group) >= 4 else bottoms[-1]
+            lift = baseline - min(group[0][1], group[-1][1])
+            if lift < max(3, .14 * max(end - top for top, end, _ in group)):
+                return None
             return fixed
         if fixed:
             body, note, left = fixed
