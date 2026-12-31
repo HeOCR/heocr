@@ -1,0 +1,1 @@
+- **Try a personal handwriting reader.** Python callers can teach a reader from corrected lines, check it on lines kept aside, and choose whether to use the result for one collection. The standard reader stays unchanged.
