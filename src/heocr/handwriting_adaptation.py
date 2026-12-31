@@ -92,6 +92,7 @@ class _Personal(HandwritingLineReader):
 
         ort = runtime()
         options = ort.SessionOptions()
+        options.log_severity_level = 3
         options.intra_op_num_threads = options.inter_op_num_threads = 1
         self.session = ort.InferenceSession(_expose_features(model.read_bytes(), pin),
                                             sess_options=options, providers=["CPUExecutionProvider"])
