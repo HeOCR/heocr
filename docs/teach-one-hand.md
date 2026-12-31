@@ -48,3 +48,29 @@ identifier and a checksum. They can reflect private data. A checksum detects
 corruption but cannot authenticate the writer. Use only files you created.
 To stop using it, drop the personal object and use the standard reader.
 To forget it, also remove the saved file and any copies your application made.
+
+## Suggest a few lines to correct
+
+When the person wants to correct a limited number of lines, you can offer a
+batch that spans a variety of predicted characters. Pass the original OCR
+strings of candidate lines from one hand, in page order. Keep the line IDs
+and pictures in your application. No model is loaded for this step.
+
+```python
+from heocr.handwriting_adaptation import suggest_lines
+
+first = suggest_lines(readings)
+more = suggest_lines(readings, offered=first, limit=3)
+```
+
+The result is a tuple of zero-based indices. The default limit is five.
+Reuse the same input order and original readings, including for lines already
+offered. Keep the whole history of offered indices when requesting another
+batch. A repeated index in that history counts once.
+
+Each step prefers the line adding the most new non-space characters,
+including final letters, digits and marks. Ties favour characters seen on
+fewer offered lines, then the earlier line. Misread characters can look
+novel. Longer lines can take more typing, so keep the option to work in
+page order. A suggestion never counts as a correction. Keep the comparison
+and explicit choice described above.
