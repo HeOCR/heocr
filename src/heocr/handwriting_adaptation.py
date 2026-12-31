@@ -6,8 +6,10 @@ the update. Use a new standard reader to leave the collection.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 import hashlib
+from math import sqrt
 import os
 from pathlib import Path
 from typing import Iterable, Literal
@@ -31,6 +33,48 @@ _LOCAL_PRIORS = "5d68e8035eed29985d57ce0ee7a6382851083e25cd6a689ac648f0cfabd2e4c
 _FEATURE = "/norm/LayerNormalization_output_0"
 _SHAPE = (513, 55)
 _MAGIC = b"HeOCR-hand\x01"
+
+
+def suggest_lines(readings: Iterable[str], *, limit: int = 5, offered: Iterable[int] = ()) -> tuple[int, ...]:
+    """Suggest input indices for a short correction session on one hand.
+
+    Pass the original OCR strings in page order. Already offered indices count
+    toward coverage and cannot be picked again. A character counts once per
+    line. Favour new characters, then less frequent ones, then earlier lines.
+    This can favour longer lines and does not estimate typing effort.
+    """
+    if isinstance(readings, (str, bytes)):
+        raise TypeError("Expected a collection of line readings")
+    if type(limit) is not int or limit < 0:
+        raise ValueError("Expected a nonnegative integer limit")
+    letters = []
+    for text in readings:
+        if not isinstance(text, str):
+            raise TypeError("Each reading must be a string")
+        letters.append(sorted({c for c in text if not c.isspace()}))
+
+    seen = set()
+    counts = Counter()
+    for i in offered:
+        if type(i) is not int or not 0 <= i < len(letters):
+            raise ValueError("Offered index outside the line readings")
+        if i not in seen:
+            counts.update(letters[i])
+            seen.add(i)
+
+    def priority(i):
+        new = sum(counts[c] == 0 for c in letters[i])
+        variety = sum(1 / sqrt(1 + counts[c]) for c in letters[i])
+        return new, variety
+
+    remaining = [i for i in range(len(letters)) if i not in seen]
+    result = []
+    for _ in range(min(limit, len(remaining))):
+        best = max(remaining, key=priority)  # first in page order wins a tie
+        result.append(best)
+        remaining.remove(best)
+        counts.update(letters[best])
+    return tuple(result)
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,1 @@
+- **Choose handwriting lines to correct.** Python callers can ask for a few lines whose existing readings cover a variety of letters, digits and marks.
