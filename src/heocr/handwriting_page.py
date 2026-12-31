@@ -567,7 +567,9 @@ def load_segmenter(config: HandwritingPageConfig) -> Segmenter:
         if Path(config.segmenter_model).suffix == ".onnx":
             from heocr.handwriting_seg_onnx import OnnxBllaSegmenter
 
-            return OnnxBllaSegmenter(config.segmenter_model, config.segmenter_sha256, ruled_photo=config.ruled_photo)
+            if config.ruled_photo:
+                return OnnxBllaSegmenter(config.segmenter_model, config.segmenter_sha256, ruled_photo=True)
+            return OnnxBllaSegmenter(config.segmenter_model, config.segmenter_sha256)
         return KrakenBllaSegmenter(config.segmenter_model, config.segmenter_sha256)
     return HeocrSegmenter(config.segmenter_model, config.segmenter_sha256)
 

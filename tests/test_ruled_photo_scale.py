@@ -33,7 +33,7 @@ class RuledPhotoScale(unittest.TestCase):
             self.assertEqual(config.provenance().get("ruled_photo", False), enabled)
             with patch("heocr.handwriting_seg_onnx.OnnxBllaSegmenter") as ctor:
                 load_segmenter(config)
-                self.assertEqual(ctor.call_args.kwargs["ruled_photo"], enabled)
+                self.assertEqual(ctor.call_args.kwargs, {"ruled_photo": True} if enabled else {})
 
     def test_only_network_input_changes_and_scale_does_not_leak(self):
         import numpy as np
