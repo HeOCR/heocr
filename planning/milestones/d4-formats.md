@@ -130,6 +130,10 @@ rendered cell reading and the existing offset and grid conventions.
 Record the count of consecutive leading rows Word repeats across pages.
 Preserve the table's cell text, spans and order.
 
+## D4o — EPUB through the HTML reader
+
+Read unencrypted reflowable EPUB chapters in spine order. Preserve headings, links and explicitly linked notes. Keep pictures on the local HTML image route, record missing content and apply the Office ZIP bounds.
+
 ## D4m — Keep Word headings with their text across page breaks
 
 For 0.4.17, preserve a paragraph’s outline level and numbering when it starts

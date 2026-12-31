@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from heocr import office_switches
+
 import hashlib
 import math
 import os
@@ -78,13 +80,17 @@ def _readers() -> dict[str, Reader]:
     """Formats with a route, mapped to the reader that fills a Document in place."""
     from heocr.convert import CONVERSIONS, read_converted
     from heocr.docx.reader import read_docx
+    from heocr.epub import read_epub
     from heocr.htmlread import read_html
     from heocr.images import read_image
     from heocr.pdf.reader import read_pdf
     from heocr.pptx import read_pptx
     from heocr.xlsx import read_xlsx
 
-    return {"docx": read_docx, "pdf": read_pdf, "html": read_html, "xlsx": read_xlsx, "pptx": read_pptx, **{fmt: read_converted for fmt in CONVERSIONS}, **{fmt: read_image for fmt in IMAGE_FORMATS}}
+    readers = {"docx": read_docx, "pdf": read_pdf, "html": read_html, "xlsx": read_xlsx, "pptx": read_pptx, **{fmt: read_converted for fmt in CONVERSIONS}, **{fmt: read_image for fmt in IMAGE_FORMATS}}
+    if office_switches.EPUB:
+        readers["epub"] = read_epub
+    return readers
 
 
 def extract(
@@ -1085,7 +1091,7 @@ def extract(
     doc._hybrid = hybrid
     if ocr and form_acceptance and kind.format in ("pdf", *IMAGE_FORMATS):
         doc._form_catalog = _catalog(form_templates)
-    if kind.format in ("docx", "xlsx", "pptx", "html", *CONVERSIONS):
+    if kind.format in ("docx", "xlsx", "pptx", "html", *CONVERSIONS) or kind.format == "epub":
         routes.born_digital(doc)
     read_as = CONVERSIONS[kind.format][1] if kind.format in CONVERSIONS else kind.format  # PPT and ODP are read as PPTX, ...
     doc._pptx_text_boxes = pptx_text_boxes and read_as == "pptx"

@@ -94,6 +94,26 @@ def _md_with_refs(text: str, refs) -> str:
     return text
 
 
+def _md_inline(owner) -> str:
+    if not owner.links:
+        return _md_with_refs(owner.text, owner.note_refs)
+    notes = {(r["offset"], r["id"]) for r in owner.note_refs or ()}
+    pieces = []
+    cursor = 0
+    for link in owner.links:
+        start, end, href = link["start"], link["end"], link["href"]
+        if start < cursor:
+            continue
+        pieces.append(owner.text[cursor:start])
+        if (start, href.removeprefix("#")) in notes:
+            pieces.append(f"[^{href[1:]}]")
+        else:
+            label = owner.text[start:end].replace("[", r"\[").replace("]", r"\]")
+            pieces.append(f"[{label}]({href})")
+        cursor = end
+    return "".join(pieces) + owner.text[cursor:]
+
+
 def _md_escape_cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", "<br>")
 
@@ -113,8 +133,8 @@ def _md_table(block: "Block") -> str:
     from heocr.table_export import table_grid  # heocr.docx.writer imports this module
 
     block = with_redactions(block)
-    if any(cell.note_refs for row in block.cells or [] for cell in row):
-        block = replace(block, cells=[[replace(cell, text=_md_with_refs(cell.text, cell.note_refs)) for cell in row] for row in block.cells])
+    if any(cell.note_refs or cell.links for row in block.cells or [] for cell in row):
+        block = replace(block, cells=[[replace(cell, text=_md_inline(cell)) for cell in row] for row in block.cells])
     grid, _ = table_grid(block)
     if not grid or not grid[0]:
         return ""
@@ -131,7 +151,7 @@ def _md_block(block: "Block") -> str:
     if block.kind == "figure":
         return "<!-- heocr: figure not read -->"
     label = block.label
-    text = _md_with_refs(block.text, block.note_refs)
+    text = _md_inline(block)
     if label and _MD_LIST_MARKER.match(label):
         # "2." at the start of a line would become a Markdown list and be renumbered.
         label = _MD_LIST_MARKER.sub(r"\1\\\2", label)
@@ -168,6 +188,7 @@ def to_markdown(doc: "Document") -> str:
         if block is None:
             parts.append("<!-- heocr: the table above goes on here; its rows are in it -->")
             continue
+        parts.extend(f'<a id="{key}"></a>' for key in block.anchors)
         md = _md_block(block)
         if md:
             parts.append(md)

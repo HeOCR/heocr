@@ -1,0 +1,1 @@
+- **Read EPUB books.** HeOCR reads unencrypted chapters in order, keeps links and notes, and reports missing parts without contacting outside sites.

@@ -144,6 +144,12 @@ With document roles enabled, a PDF margin footnote can also link through
 reciprocal on-page number annotations. The structured record holds the marker
 as a `note_refs` entry. The plain reading keeps the original printed text.
 
+### EPUB
+
+EPUB text uses the HTML source. A block or table cell can carry `links`, each with a zero-based `start`, exclusive `end` and `href`. Local destinations use generated fragment identifiers listed in a block's `anchors`. Explicit notes also use `note_refs`. The identifiers apply within this record only. There are no synthetic page numbers.
+
+`epub_encrypted`, `epub_too_large` and `epub_unreadable` identify refused books. For incomplete books, check `epub_missing_part`, `epub_unreadable_part`, `epub_unsupported_part` and `epub_link_unresolved` as well as the ordinary HTML and image diagnostics.
+
 ### Adapting emitted Office reader output
 
 `heocr.office_adapters.adapt()` projects existing reader output onto this record.
