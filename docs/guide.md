@@ -1036,14 +1036,14 @@ The options, all keyword-only:
 ### Body type in a Word export of a scan
 
 On an OCR document with enough regular lines, Word uses an editable **ScanBody**
-paragraph style. Its type size is an estimate from the width of the letters,
-the height of the ink and the distance between neighbouring lines. The writer
+paragraph style. HeOCR estimates the type size from the scan and does not
+recognise the original font. The writer
 rounds to half a point, between 8 and 16 pt. It uses minimum line spacing so
 vowel marks have room. A sustained change in print size and spacing can give
 a page a separate style. Headings, tables and the direction of each paragraph
 keep their own formatting.
 
-The output stays on A4 paper. Measured margins can be narrower than the usual
+For scans taller than A4, the writer scales the type and line spacing to A4. Measured margins can be narrower than the usual
 inch. Word can still move text to another sheet, especially on column layouts.
 Lines of continuous prose can wrap as you edit. To keep the printed divisions,
 use `--no-join-paragraphs`. Sparse or inconsistent measurements throughout

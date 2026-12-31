@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape, quoteattr
 
 from heocr.contract import MAX_SPAN
-from heocr.docx.print_size import Layout, measure, paragraphs
+from heocr.docx.print_size import A4_HEIGHT_TWIPS, Layout, measure, paragraphs
 from heocr.paragraphs import view_blocks
 # The roles in the body flow, and the sections after it with their titles, as ``Document.text`` has them.
 from heocr.render import _INLINE_ROLES, _SECTIONS, with_redactions
@@ -434,7 +434,7 @@ def _with_sections(doc: "Document", rtl: bool, parts: list[str], layout: Layout 
             first = False
     top, right, bottom, left = layout.margins if layout else (1440,) * 4
     sect = (
-        '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+        f'<w:sectPr><w:pgSz w:w="11906" w:h="{A4_HEIGHT_TWIPS}"/>'
         f'<w:pgMar w:top="{top}" w:right="{right}" w:bottom="{bottom}" w:left="{left}" w:header="708" w:footer="708" w:gutter="0"/>'
         + ("<w:bidi/>" if rtl else "")
         + "</w:sectPr>"

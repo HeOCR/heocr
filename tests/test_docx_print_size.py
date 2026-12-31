@@ -54,6 +54,22 @@ class PrintSizeTest(unittest.TestCase):
         self.assertEqual(sorted(s.size for s in layout.styles.values()), [16, 32])
         self.assertEqual(len(list(xml(doc).iter(W + "pageBreakBefore"))), 2)
 
+    def test_fit_tall_source_to_output_sheet(self):
+        doc = scan((7.75, 14, 19), (7.75, 14, 19))
+        doc.pages[0].height = 842
+        doc.pages[1].height = 962
+        for sparse in (False, True):
+            if sparse:
+                doc.blocks[1].lines = doc.blocks[1].lines[:2]
+            layout = measure(doc)
+            first, tall = (layout.styles[layout.pages[i]] for i in range(2))
+            self.assertEqual((first.size, first.leading), (31, 320))
+            self.assertEqual((tall.size, tall.leading), (27, 280))
+            self.assertEqual(xml(doc).find(f".//{W}pgSz").get(W + "h"), "16838")
+        doc.pages[1].height = 2400
+        layout = measure(doc)
+        self.assertEqual(layout.styles[layout.pages[1]].size, 16)
+
     def test_outliers_and_vowels(self):
         doc = scan((5, 10, 14))
         before = measure(doc).styles

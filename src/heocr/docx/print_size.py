@@ -8,6 +8,9 @@ from statistics import median
 from unicodedata import category
 
 
+A4_HEIGHT_TWIPS = 16838
+
+
 @dataclass(frozen=True)
 class Measure:
     # Word stores a font size in half-points and a minimum line height in twips.
@@ -124,6 +127,21 @@ def measure(doc) -> Layout | None:
             name = f"ScanBody{style.size}L{style.leading}"
             styles[name] = style
             names[index] = name
+    # Scale the chosen style, including an inherited one on a sparse page.
+    # Ordinary A4 scans rounded to whole points keep the same half-points.
+    for page in doc.pages:
+        if page.index not in names or page.height * 20 <= A4_HEIGHT_TWIPS:
+            continue
+        style = styles[names[page.index]]
+        ratio = A4_HEIGHT_TWIPS / (20 * page.height)
+        fit = Measure(max(16, round(style.size * ratio)),
+                      10 * max(16, round(style.leading / 10 * ratio)))
+        if fit != style:
+            name = f"ScanBody{fit.size}L{fit.leading}"
+            styles[name] = fit
+            names[page.index] = name
+    styles = {name: styles[name] for name in dict.fromkeys(names.values())}
+
     # The output sheet is A4. Keep its printable area at least as wide as
     # before, including for tables. Never put body text in the header area.
     margins = tuple(min(1440, max(720, round(2 * median(side)) * 10)) for side in zip(*edges))
