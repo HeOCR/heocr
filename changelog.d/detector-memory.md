@@ -1,0 +1,1 @@
+- **Individual photos.** HeOCR can free more memory after locating the text in a photo, before it reads the lines.

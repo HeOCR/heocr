@@ -714,9 +714,8 @@ def _main(argv: list[str] | None = None) -> int:
         for line in _model_warnings(doc):
             print(line, file=sys.stderr)
         if "photo_detector_unavailable" in doc.flags:
-            print("heocr: this page looks like a photo, but the photo reader's file (ppocrv5_mobile_det.onnx) is not installed, "
-                  "so it was read the ordinary way. Release wheels of heocr include it; otherwise run "
-                  "heocr --download-model ppocrv5_mobile_det once.", file=sys.stderr)
+            print("heocr: the photo reader (ppocrv5_mobile_det.onnx) could not be opened, so this page was read "
+                  "the ordinary way. If the file is missing, run heocr --download-model ppocrv5_mobile_det.", file=sys.stderr)
         if "print_line_reader_unavailable" in doc.flags:
             print("heocr: old, literary and pointed print is read better with its line reader, which is not installed. "
                   "Release wheels of heocr include it; otherwise run heocr --download-model heocr_lines_print once (17 MB).", file=sys.stderr)
@@ -739,9 +738,9 @@ def _main(argv: list[str] | None = None) -> int:
         if "table_line_reader_unavailable" in doc.flags and not table_hint_shown:
             table_hint_shown = True  # once, however many files
             (reader,) = missing_readers(["table_line_reader_unavailable"])
-            print(f"heocr: table cells are read better with their own reader, {reader['name']}, which is not installed and was not "
-                  "downloaded (offline mode, a time limit or a failed download), so the page's reader read them. "
-                  f"Run {reader['install']} once (16.9 MB).", file=sys.stderr)
+            print(f"heocr: the table reader {reader['name']} is unavailable. The page reader read the cells instead. "
+                  f"Run {reader['install']} if the model is missing or damaged. "
+                  "If it is already installed, check ONNX Runtime and NumPy.", file=sys.stderr)
         if "ocr_old_print_model_unavailable" in doc.flags:
             print("heocr: warning: the local P-hist v2 model is missing or failed its pin. Using router v2.", file=sys.stderr)
         if "ocr_hybrid_local_fallback" in doc.flags:

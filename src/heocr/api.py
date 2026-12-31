@@ -1068,9 +1068,13 @@ def extract(
         doc._convert_settings = {"cmd": soffice, "timeout": convert_timeout or CONVERT_TIMEOUT} if convert else None
     reader = _readers().get(kind.format)
     if reader is None:
-        doc.unread.append(
-            Unread(scope="document", reason="format_not_supported", detail=f"no route for format {kind.format!r} yet")
-        )
+        detail = f"no route for format {kind.format!r} yet"
+        if kind.format in ("eml", "msg"):
+            detail = (
+                "HeOCR cannot read email messages. Print the message to PDF and try that PDF. "
+                "Save attachments separately and try those files directly."
+            )
+        doc.unread.append(Unread(scope="document", reason="format_not_supported", detail=detail))
         doc.flags.append("not_read")
         if text_form != _text_form.AS_READ:
             _text_form.apply_to_document(doc, text_form)

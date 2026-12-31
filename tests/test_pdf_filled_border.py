@@ -52,6 +52,63 @@ class FilledBorder(unittest.TestCase):
         self.assertEqual(self.tables(lines=lines[-3:], rules=columns, vector_paths=[ring]), [])
 
 
+def question_page(rows, *, top=720, frame=True, heading=None, gap=0):
+    bottom = top - 34 * len(rows)
+    path = "0.4 g " + rounded(59, bottom - 1, 541, top + 1)
+    path += rounded(60, bottom, 540, top) + "f* 0 g" if frame else "f 0 g"
+    rules = [(x, top, x, bottom + gap) for x in (200, 380)]
+    rules.extend((60, top - 34 * i, 540, top - 34 * i) for i in range(1, len(rows)))
+    lines = [TextLine(t, x, top - 22 - 34 * i, size=11)
+             for i, row in enumerate(rows) for t, x in zip(row, (530, 370, 190)) if t]
+    if heading:
+        lines.insert(0, TextLine(heading, 510, top + 25))
+    return PdfPage(lines=lines, rules=rules, vector_paths=[path])
+
+
+class IsolatedQuestion(unittest.TestCase):
+    question = ("האם המדף יציב?", "כן", "נבדק היום")
+
+    def read(self, *pages):
+        doc = heocr.extract(make_pdf(pages), join_tables=True)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+        return [b for b in doc.blocks if b.kind == "table"]
+
+    def test_one_question_in_a_ring(self):
+        table, = self.read(question_page([self.question]))
+        self.assertEqual([[c.text for c in row] for row in table.cells], [list(self.question)])
+
+    def test_stroked_corners_do_not_cut_off_the_outer_cells(self):
+        page = question_page([self.question])
+        page.vector_paths = [rounded(60, 686, 540, 720, r=13) + "S"]
+        table, = self.read(page)
+        self.assertEqual([[c.text for c in row] for row in table.cells], [list(self.question)])
+
+    def test_frame_painted_one_side_at_a_time(self):
+        page = question_page([self.question])
+        # A browser clips the fill separately to paint each side in a different colour.
+        page.vector_paths = [f"q {clip} re W n 0.4 g " + rounded(60, 686, 540, 720) + "f Q"
+                             for clip in ("60 686 480 3", "60 717 480 3", "60 686 3 34", "537 686 3 34")]
+        table, = self.read(page)
+        self.assertEqual([[c.text for c in row] for row in table.cells], [list(self.question)])
+        page.vector_paths.pop()
+        self.assertFalse(self.read(page))
+
+    def test_callouts_and_short_separators_stay_text(self):
+        self.assertFalse(self.read(question_page([self.question], frame=False)))
+        self.assertFalse(self.read(question_page([self.question], gap=10)))
+        self.assertFalse(self.read(question_page([("האם המדף יציב?", "", "")])))
+        self.assertFalse(self.read(question_page([("כותרת", "פרק", "עמוד")])))
+
+    def test_last_question_on_the_next_page(self):
+        first = question_page([("שאלה", "תשובה", "הערות"), ("האם המדף חדש?", "כן", "נמצא במחסן")], top=120)
+        for boundary in (None, "פרק חדש", "זהו הסבר קצר על אופן הבדיקה."):
+            with self.subTest(boundary=boundary):
+                a, b = self.read(first, question_page([self.question], top=760, heading=boundary))
+                self.assertEqual("table_continuation" in b.flags, boundary is None)
+                self.assertEqual("table_continuation" in a.flags, boundary is None)
+                self.assertEqual([c.text for c in b.cells[0]], list(self.question))
+
+
 class NoBorder(unittest.TestCase):
     """Filled shapes that close nothing."""
 

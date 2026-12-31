@@ -140,7 +140,7 @@ heocr --download-model heocr-reader-table-v1.2   # cells of scanned tables (16.9
 heocr --download-model pointed                   # print with vowel marks (18.3 MB)
 ```
 
-When a document needed one and it is missing, `producer.missing_readers` in the record names it and gives its command. Install it and read the document again before you judge the result.
+When a document needs a reader that HeOCR cannot use, `producer.missing_readers` names it and gives its download command. If the file is missing or damaged, run that command. If the model is already installed, check that ONNX Runtime and NumPy are available. Then read the document again.
 
 TXT (`doc.text`, `-f text`, `.txt`), Markdown (`doc.markdown`, `-f markdown`, `.md`), DOCX (`heocr.write_docx`, `-f docx`, `.docx`), and the tables alone as XLSX (`heocr.write_xlsx`, `-f xlsx`, `.xlsx`) or CSV (`doc.tables_csv()`, `-f csv`, `.csv`) work with the GitHub install. DOCX creates an editable Word view. Keep JSON for the full record.
 
