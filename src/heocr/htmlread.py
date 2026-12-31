@@ -341,6 +341,7 @@ class _Reader:
         self.noscript_letters = 0
         self.empty_headings = 0
         self.external_images = 0
+        self.inline_image = None
         self.embedded = 0
         self.form_controls = 0
 
@@ -530,6 +531,14 @@ class _Walker:
 
     def image(self, element: _El, ctx: _Ctx) -> None:
         src = element.attrs.get("src", "").strip()
+        if self.r.inline_image is not None and src.lower().startswith("cid:"):
+            from heocr.docx.reader import image_blocks
+
+            data = self.r.inline_image(src[4:])
+            if data is not None:
+                self.flush()
+                self.blocks.extend(image_blocks(self.r.doc, data, ctx.role, None, source="html", tool=TOOL))
+                return
         if not src.lower().startswith("data:"):
             self.r.external_images += 1
             return
@@ -852,7 +861,7 @@ def _body_letters(blocks: list[Block]) -> int:
     return total
 
 
-def read_html(body: bytes, doc: Document) -> None:
+def read_html(body: bytes, doc: Document, *, inline_image=None, text_node=None) -> None:
     """Fill ``doc`` with the blocks of an HTML page."""
     text, evidence, flags = decode(body)
     doc.format_evidence = f"{doc.format_evidence}; {evidence}"
@@ -874,7 +883,11 @@ def read_html(body: bytes, doc: Document) -> None:
         return
     if builder.deep:
         doc.flags.append("html_nesting_flattened")
+    if text_node is not None:
+        for element in builder.root.iter():
+            element.children = [text_node(c) if isinstance(c, str) else c for c in element.children]
     reader = _Reader(doc)
+    reader.inline_image = inline_image
     blocks = _Walker(reader, _Ctx()).run(builder.root, _Ctx())
     doc.blocks.extend(blocks)
 

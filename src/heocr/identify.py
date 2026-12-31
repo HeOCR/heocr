@@ -92,7 +92,8 @@ def _email_headers(body: bytes) -> bool:
         if not colon or not re.fullmatch(rb"[!-9;-~]+", name):  # printable ASCII except colon
             return False
         fields.add(name.lower())
-    return {b"from", b"date", b"subject"} <= fields and bool(fields & {b"mime-version", b"message-id"})
+    return (b"from" in fields and bool(fields & {b"mime-version", b"message-id"})
+            and len(fields & {b"date", b"subject", b"to", b"content-type"}) >= 2)
 
 
 def _zip_kind(body: bytes) -> FileKind:
@@ -137,12 +138,8 @@ _FREE, _END, _FAT_SECTOR, _DIFAT_SECTOR = 0xFFFFFFFF, 0xFFFFFFFE, 0xFFFFFFFD, 0x
 _MAX_SECTORS = 1 << 20
 
 
-def ole_stream_names(body: bytes) -> set[str]:
-    """Names of every entry in an OLE2 compound file's directory.
-
-    Reads the header, the DIFAT and FAT, and follows the directory chain. Every
-    sector index and chain length is bounded, so a damaged file raises ValueError.
-    """
+def _ole_layout(body: bytes):
+    """Read the allocation table shared by Office identification and MSG."""
     if len(body) < 512 or not body.startswith(OLE_MAGIC):
         raise ValueError("too short for an OLE2 header")
     sector_shift = struct.unpack_from("<H", body, 30)[0]
@@ -171,10 +168,22 @@ def ole_stream_names(body: bytes) -> set[str]:
         values = struct.unpack(f"<{per + 1}I", sector(difat))
         fat_sectors += [s for s in values[:per] if s not in (_FREE, _END)]
         difat = values[per]
+    if n_fat > n_sectors or len(set(fat_sectors[:n_fat])) < n_fat:
+        raise ValueError("invalid FAT sector list")
     fat: list[int] = []
     for index in fat_sectors[:n_fat]:
         fat += struct.unpack(f"<{size // 4}I", sector(index))
 
+    return size, sector, fat, first_dir, n_sectors
+
+
+def ole_stream_names(body: bytes) -> set[str]:
+    """Names of every entry in an OLE2 compound file's directory.
+
+    Reads the header, the DIFAT and FAT, and follows the directory chain. Every
+    sector index and chain length is bounded, so a damaged file raises ValueError.
+    """
+    size, sector, fat, first_dir, n_sectors = _ole_layout(body)
     names: set[str] = set()
     current, visited = first_dir, set()
     while current not in (_FREE, _END):

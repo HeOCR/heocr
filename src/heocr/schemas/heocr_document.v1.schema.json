@@ -229,7 +229,7 @@
         "id": {"type": "string", "pattern": "^b[0-9]+$"},
         "kind": {"enum": ["text", "heading", "list_item", "table", "figure"]},
         "role": {"enum": ["body", "header", "footer", "footnote", "endnote", "comment", "textbox", "navigation", "notes"]},
-        "source": {"enum": ["text_layer", "office_xml", "converted_docx", "converted_xlsx", "converted_pptx", "html", "ocr", "none"]},
+        "source": {"enum": ["text_layer", "office_xml", "converted_docx", "converted_xlsx", "converted_pptx", "html", "email", "ocr", "none"]},
         "tool": {"type": "string"},
         "text": {"type": "string"},
         "cells": {"type": "array", "items": {"type": "array", "items": {"$ref": "#/$defs/cell"}}},

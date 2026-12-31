@@ -29,7 +29,7 @@ python scripts/fetch_models.py --check-sdist dist/heocr-*.tar.gz
 
 Install the verified wheel in a fresh environment. On an inked OCR page, check `ocr.model_route.model` and `producer.components["tesseract:heocr_modern_measured.traineddata"]` in the JSON record. The SHA-256 pins are in [the registry](../src/heocr/models.py).
 
-The core needs only pypdfium2, Pillow and defusedxml. It reads text-layer PDFs, DOCX, XLSX, PPTX and HTML on its own. Two optional programs add the rest:
+The core needs only pypdfium2, Pillow and defusedxml. It reads text-layer PDFs, DOCX, XLSX, PPTX, HTML, EML and MSG on its own. Two optional programs add the rest:
 - **Tesseract,** for scans, images and image regions;
 - **LibreOffice,** for DOC, RTF, ODT, ODS, XLS, ODP and PPT.
 
@@ -931,6 +931,26 @@ can have different costs. Local routes use $0 in API charges and still use CPU
 time. Use the dry run for the conservative reservation and check each
 successful page's `signals.ocr_hybrid_usage.list_price_usd` in the JSON record for its
 reported token cost.
+
+## A saved email
+
+Run `heocr letter.eml` or `heocr letter.msg` on a single saved message. HeOCR
+shows From, To, Cc, Date and Subject when present, then one body including
+earlier replies. It prefers plain text when the HTML adds no content.
+Pictures referenced by content ID use the same local OCR as pictures in
+web pages. External images, scripts and links are never loaded.
+
+Each attachment has a line with its name, type and decoded byte count.
+To include supported attachment text, use `heocr letter.eml --email-attachments`
+or `heocr.extract("letter.eml", email_attachments=True)`. This does not save
+files, run an Office converter or contact a server. For a separate structured
+record, save the attachment yourself and read it as a document.
+
+The message limit is 64 MiB. Attachment reading shares a budget of 32 files,
+32 MiB and two levels, plus the document's page and time limits. Look at
+`unread` in JSON for incomplete readings. Outlook messages with only a
+compressed rich-text body and embedded Outlook objects need a separate
+export to EML or PDF. There is no mailbox or account access.
 
 ## From Python
 

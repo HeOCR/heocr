@@ -6,6 +6,10 @@ import re
 import sys
 import threading
 import time
+from contextvars import ContextVar
+
+offline = ContextVar("offline", default=False)
+cli_worker = ContextVar("cli_worker", default=None)
 
 _DAY = 86400
 _next = 0.0
@@ -82,6 +86,9 @@ def check():
         if deadline is None:
             worker = threading.Thread(target=_notify, args=(__version__,), daemon=True)
             worker.start()
+            workers = cli_worker.get()
+            if workers is not None:
+                workers.append(worker)
             return worker
     except Exception:
         pass  # Read-only home, concurrent check, unavailable sqlite or threads.
