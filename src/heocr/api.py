@@ -193,6 +193,7 @@ def extract(
     join_paragraphs: bool = True,
     pptx_text_boxes: bool = True,
     pptx_hidden_slides: bool = False,
+    email_attachments: bool = False,
     xlsx_merge_spans: bool = False,
     xlsx_split_tables: bool = False,
     text_form: str = "as_read",
@@ -200,6 +201,9 @@ def extract(
     _ocr_fallback_to_stock: bool = False,
 ) -> Document:
     """Read a document and return its ``heocr_document.v1`` record.
+
+    For saved email, ``email_attachments=True`` reads supported attachments after the body.
+    Otherwise only attachment names, MIME types and byte counts are included.
 
     ``source`` is a file path or the file's bytes. The format is decided from the
     content, never from the file name, and the file name is not recorded.
@@ -483,9 +487,8 @@ def extract(
     how many of how many. It is called on the thread that called ``extract``, and the reading waits for it. It carries no
     text, and the record is the same with and without it. When it returns False the reading stops with ``heocr.Cancelled``.
     """
-    from heocr import _updates
+    from heocr import _updates, office_switches
 
-    _updates.check()
     started = contract._now()
     if not isinstance(ocr_pointed, bool) and ocr_pointed != "fullypointed":
         raise ValueError('ocr_pointed must be True, False or "fullypointed"')
@@ -726,6 +729,8 @@ def extract(
     if crnn_model is not None and (not ocr or ocr_lang != DEFAULT_LANG):
         raise ValueError("CRNN needs Hebrew OCR (ocr_lang='heb')")
     kind = identify(body)
+    if kind.format not in ("eml", "msg") and not _updates.offline.get():
+        _updates.check()
     if handwriting_nc_line and kind.format not in IMAGE_FORMATS:
         raise ValueError("handwriting_nc_line needs a single-frame image")
     phone_profile = None
@@ -1073,6 +1078,12 @@ def extract(
         doc.options["convert"] = {"engine": "libreoffice", "to": CONVERSIONS[kind.format][1]} if convert else False
         doc._convert_settings = {"cmd": soffice, "timeout": convert_timeout or CONVERT_TIMEOUT} if convert else None
     reader = _readers().get(kind.format)
+    if office_switches.SAVED_MAIL and kind.format in ("eml", "msg"):
+        from heocr.mail import read_email
+
+        doc.options["email_attachments"] = email_attachments
+        reader = read_email
+        routes.born_digital(doc)
     if reader is None:
         detail = f"no route for format {kind.format!r} yet"
         if kind.format in ("eml", "msg"):

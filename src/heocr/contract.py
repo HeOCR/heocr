@@ -28,6 +28,7 @@ SOURCES = (
     "converted_xlsx",
     "converted_pptx",
     "html",
+    "email",
     "ocr",
     "none"
 )

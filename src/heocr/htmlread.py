@@ -539,6 +539,14 @@ class _Walker:
 
     def image(self, element: _El, ctx: _Ctx) -> None:
         src = element.attrs.get("src", "").strip()
+        if self.r.inline_image is not None and src.lower().startswith("cid:"):
+            from heocr.docx.reader import image_blocks
+
+            data = self.r.inline_image(src[4:])
+            if data is not None:
+                self.flush()
+                self.blocks.extend(image_blocks(self.r.doc, data, ctx.role, None, source="html", tool=TOOL))
+                return
         if not src.lower().startswith("data:"):
             self.r.external_images += 1
             return

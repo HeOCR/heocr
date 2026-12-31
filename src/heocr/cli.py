@@ -261,6 +261,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="experimental: flag numbers the OCR text may have missed; no text changes")
     documents.add_argument("--pptx-text-boxes", action=argparse.BooleanOptionalAction, default=True,
                         help="mark distinct side-by-side native text boxes in PowerPoint")
+    documents.add_argument("--email-attachments", action="store_true",
+                        help="read supported email attachments too (default: show name, type and size only)")
     documents.add_argument("--pptx-hidden-slides", action="store_true",
                         help="read PowerPoint slides hidden in the presentation too (by default each is one unread entry)")
     documents.add_argument("--xlsx-merge-spans", action="store_true",
@@ -362,11 +364,18 @@ def main(argv: list[str] | None = None) -> int:
     """The command line. SIGTERM ends it with status 143 after the usual clean-up; library use installs no handler."""
     from heocr import _updates
 
-    worker = _updates.check()
+    arguments = sys.argv[1:] if argv is None else argv
+    # Extraction starts the check after identifying the input, so even
+    # mail piped on stdin (and its attachments) can be read offline.
+    workers = []
+    token = _updates.cli_worker.set(workers)
     try:
+        if arguments in (["--version"], ["--help"], ["-h"]):
+            _updates.check()
         return _run_with_signals(argv)
     finally:
-        if worker is not None:
+        _updates.cli_worker.reset(token)
+        for worker in workers:
             worker.join(timeout=0.5)
 
 
@@ -633,6 +642,7 @@ def _main(argv: list[str] | None = None) -> int:
                 time_limit=args.time_limit,
                 pptx_text_boxes=args.pptx_text_boxes,
                 pptx_hidden_slides=args.pptx_hidden_slides,
+                email_attachments=args.email_attachments,
                 xlsx_merge_spans=args.xlsx_merge_spans,
                 xlsx_split_tables=args.xlsx_split_tables,
                 text_form=args.text_form,
