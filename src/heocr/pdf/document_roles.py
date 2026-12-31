@@ -1,6 +1,7 @@
 """Conservative margin roles and physical page order for paginated OCR and PDFs."""
 
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from dataclasses import replace
 from itertools import groupby
 import re
@@ -92,7 +93,103 @@ def _margin_keys(blocks: list[Block], page: Page) -> set[tuple[str, str]]:
             if (role := _role(line, page, *bounds)) in ("header", "footer")}
 
 
-def _arrange(blocks: list[Block], page: Page, rtl: bool, repeated: set[tuple[str, str]]) -> list[Block]:
+def _edge_text(text: str) -> tuple[str, int | None] | None:
+    """Keep the complete wording. A printed folio may be at either end."""
+    words = text.strip(" –—-").split()
+    number = None
+    if words:
+        for i in (0, -1):
+            token = words[i].strip("-–—")
+            if re.fullmatch(r"[0-9]{1,3}", token):
+                number = int(token)
+                words.pop(i)
+                break
+    title = " ".join(words)
+    if not title:
+        return ("", number) if number else None
+    # A changing section label may count up once per page too.
+    if number is not None and title in {"פרק", "שיעור", "סעיף", "סימן", "תרגיל", "חלק"}:
+        return None
+    if any(c.isdigit() for c in title):
+        return None
+    if not re.search("[א-ת]", title) and not (
+        number is not None and len(words) >= 2 and re.search("[a-zA-Z]", title)
+    ):
+        return None
+    return title, number
+
+
+def _scan_edges(blocks: list[Block], page: Page) -> Iterator[tuple[str, Line, float, str, int | None]]:
+    """One isolated outer line per end. Compare with the print below or above it."""
+    lines = [line for b in blocks if b.source == "ocr" and _split_safe(b) for line in b.lines
+             if line.text.strip()]
+    if len(lines) < 5 or not any(len(line.text) >= 20 for line in lines):
+        return
+    for role in ("header", "footer"):
+        top = role == "header"
+        line = min(lines, key=lambda l: l.bbox[1]) if top else max(lines, key=lambda l: l.bbox[3])
+        left, y0, right, y1 = line.bbox
+        distance = (y1 if top else page.height - y0) / page.height
+        if not (0 < distance <= .20 and 0 < y1 - y0 <= .032 * page.height
+                and 0 < right - left <= .80 * page.width):
+            continue
+        if any(b.bbox and (b.bbox[1] < y1 if top else b.bbox[3] > y0)
+               for b in blocks if b.source != "ocr" or not _split_safe(b)):
+            continue
+        gap = min((other.bbox[1] - y1 if top else y0 - other.bbox[3]
+                   for other in lines if other is not line), default=-1)
+        parsed = _edge_text(line.text)
+        if parsed is None:
+            continue
+        title, number = parsed
+        # A centred folio between dashes sometimes sits well above the bottom edge.
+        if distance > .16 and (top or title or not re.fullmatch(r"[-–—] *[0-9]{1,3} *[-–—]", line.text.strip())):
+            continue
+        if not title and abs((left + right) / page.width - 1) > .28:
+            continue
+        if len(title) > 48 or (number is None and len(title) < 4):
+            continue
+        # A matching title *and* a counting folio are two independent signals.
+        separation = 0 if title and number is not None else (.5 if number is not None else .75)
+        if gap >= separation * (y1 - y0):
+            yield role, line, distance, title, number
+
+
+def _running_print(groups: dict[int, list[Block]], pages: dict[int, Page]) -> dict[int, dict[int, str]]:
+    """Require two other leaves with the same text and, where present, counting folios.
+
+    Opposite sides can carry different titles. Some scans store the leaves in reverse.
+    Each decision belongs to the observed line, never to a predicted page number.
+    """
+    found: dict[int, dict[int, str]] = defaultdict(dict)
+    if len(groups) < 3:
+        return found
+    candidates = {(i, role): (line, distance, title, number)
+                  for i, blocks in groups.items()
+                  for role, line, distance, title, number in _scan_edges(blocks, pages[i])}
+    for (i, role), (line, distance, title, number) in candidates.items():
+        for step in ((1, -1) if number is not None else (0,)):
+            matches = 0
+            # A bounded neighbourhood keeps the comparison linear for long books.
+            for delta in range(-6, 7):
+                if not delta:
+                    continue
+                other = candidates.get((i + delta, role))
+                if other is None:
+                    continue
+                _, other_distance, other_title, other_number = other
+                expected = number + delta * step if number is not None else None
+                if (other_title == title and other_number == expected
+                        and abs(distance - other_distance) <= .045):
+                    matches += 1
+            if matches >= 2:
+                found[i][id(line)] = role
+                break
+    return found
+
+
+def _arrange(blocks: list[Block], page: Page, rtl: bool, repeated: set[tuple[str, str]],
+             running: dict[int, str]) -> list[Block]:
     bounds = _bounds(blocks, page)
     if bounds is None:
         return blocks
@@ -105,6 +202,9 @@ def _arrange(blocks: list[Block], page: Page, rtl: bool, repeated: set[tuple[str
             # A header or footer repeats: a line in the margin band that no other page shares is a title or a note.
             marks = ["body" if role in ("header", "footer") and (role, _key(line.text)) not in repeated else role
                      for role, line in zip(marks, block.lines, strict=True)]
+            if running:
+                marks = [running.get(id(line), role) if role == "body" else role
+                         for line, role in zip(block.lines, marks, strict=True)]
             if any(role != "body" for role in marks):
                 new.extend(_group(block, marks))
                 changed = True
@@ -145,7 +245,9 @@ def apply(doc: Document) -> None:
         return len(found) >= max(2, -(-out_of // 2))
 
     repeated = {key for key, found in seen.items() if repeats(found)}
-    ordered = {i: _arrange(blocks, pages[i], doc._rtl, repeated) for i, blocks in groups.items()}
+    running = _running_print(groups, pages)
+    ordered = {i: _arrange(blocks, pages[i], doc._rtl, repeated, running.get(i, {}))
+               for i, blocks in groups.items()}
     emitted = set()
     result = []
     for block in doc.blocks:
