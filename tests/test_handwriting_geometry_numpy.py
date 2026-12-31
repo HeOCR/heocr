@@ -123,5 +123,26 @@ class NoScipy(unittest.TestCase):
             self.assertLess(tracemalloc.get_traced_memory()[1], 100e6)  # all pairs at once took 500 MB
 
 
+class BlurStrips(unittest.TestCase):
+    def test_numpy_blur_keeps_the_exact_sum_across_strip_edges(self):
+        from unittest.mock import patch
+
+        rng = np.random.default_rng(61)
+        for h, w in ((3, 9), (64, 67), (129, 150)):
+            pixels = rng.normal(size=(h, w)).astype(np.float32)
+            kernel = np.exp(-.5 * np.arange(-36, 37, dtype=np.float64) ** 2 / 81)
+            kernel /= kernel.sum()
+            expected = pixels.astype(np.float64)
+            for axis in (0, 1):
+                pad = [(0, 0), (0, 0)]
+                pad[axis] = (36, 36)
+                full = np.pad(expected, pad, mode="symmetric")
+                expected = np.zeros_like(expected)
+                for i, weight in enumerate(kernel):
+                    expected += weight * (full[i:i+h] if axis == 0 else full[:, i:i+w])
+            with patch.object(g, "USE_SCIPY", False):
+                np.testing.assert_array_equal(g._gaussian_blur(pixels, 9), expected.astype(np.float32))
+
+
 if __name__ == "__main__":
     unittest.main()

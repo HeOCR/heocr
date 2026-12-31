@@ -1,0 +1,1 @@
+- The handwriting check uses smaller temporary arrays to estimate the paper background on installations without SciPy.

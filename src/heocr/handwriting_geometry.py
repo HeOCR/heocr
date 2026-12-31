@@ -49,8 +49,17 @@ def _gaussian_blur(a, sigma):
         padded = np.pad(out, [(radius, radius) if i == axis else (0, 0) for i in range(2)], mode="symmetric")
         n = out.shape[axis]
         total = np.zeros_like(out)
-        for k, weight in enumerate(kernel):
-            total += weight * (padded[k:k + n] if axis == 0 else padded[:, k:k + n])
+        # Reuse a strip of scratch space instead of allocating a page for
+        # every weight. Each pixel still sees the kernel in the same order.
+        product = np.empty_like(total[:64])
+        for top in range(0, len(out), len(product)):
+            rows = total[top:top + len(product)]
+            buf = product[:len(rows)]
+            for k, weight in enumerate(kernel):
+                strip = (padded[top + k:top + k + len(rows)] if axis == 0
+                         else padded[top:top + len(rows), k:k + n])
+                np.multiply(strip, weight, out=buf)
+                rows += buf
         out = total
     return out.astype(np.float32)
 
