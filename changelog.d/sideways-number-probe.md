@@ -1,0 +1,1 @@
+- Reading a sideways scan avoids repeating the same unsuccessful search for a number table after the page turns.
