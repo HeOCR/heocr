@@ -33,7 +33,7 @@ class RaisedFigures(unittest.TestCase):
                 self.assertIsNone(_review_word(image, rows[1].words[-1], text))
         self.assertEqual(logical_text(atoms("915%", (0,), lift=0))[0], "ב 915%")
 
-    def test_unclear_size_only_flags(self):
+    def test_unclear_size_warns_only_on_the_text_layer(self):
         text, _, flags = logical_text(atoms("915%", (0,), height=21, lift=4))
         self.assertEqual(text, "ב 915%")
         self.assertIn(UNCERTAIN, flags)
@@ -71,50 +71,31 @@ class RaisedFigures(unittest.TestCase):
             image, rows = scan(text, small)
             self.assertEqual(_review_word(image, rows[1].words[-1], text), expected)
 
-    def test_dropped_digit_is_flagged_without_guessing_its_value(self):
+    def test_scan_does_not_guess_a_dropped_digit(self):
         image, rows = scan()
         self.assertEqual(_review_word(image, rows[1].words[-1], "15%"), UNCERTAIN)
 
-    def test_scan_warning_needs_a_reliable_baseline(self):
-        # The opening parenthesis in RTL is at the physical right.
-        image, rows = scan("1984)", (0, 1, 2, 3), small_height=18)
-        word = rows[1].words[-1]
-        self.assertIsNone(_review_word(image, word, "(1984"))
+    def test_uncertain_scan_keeps_the_whole_number_without_a_warning(self):
+        self.assert_scan(scan("1215%", (0, 1), small_height=21), "1215%")
+        self.assert_scan(scan("1984", (0,), small_height=20), "1984")
 
-        # A slightly short first digit and a low last one, on a small scan.
-        image, rows = scan("1984", (0,), small_height=20)
-        word = rows[1].words[-1]
-        left, top, right, bottom = word.bbox
-        image.paste(255, (left + 18, top + 22, right - 18, bottom))
-        self.assertIsNone(_review_word(image, word, "1984"))
-
-        image, rows = scan("15%", (0,), small_height=10)
-        word = rows[1].words[-1]
-        left, top, right, _ = word.bbox
-        word.bbox = [left, top, right, top + 12]
-        self.assertIsNone(_review_word(image, word, "15%"))
-
-        # A suppressed warning must still stop the range check. Otherwise
-        # the second part can suddenly be split when it was left intact.
+        # A doubtful first part still stops the check before a plausible
+        # note at the other end of the range.
         image, rows = scan("1984)-920%", (0, 1, 2, 3, 6), small_height=18)
-        self.assertIsNone(_review_word(image, rows[1].words[-1], "1984-920%"))
-
-    def test_scan_keeps_warning_for_two_raised_digits(self):
-        image, rows = scan("1215%", (0, 1), small_height=21)
-        self.assertEqual(_review_word(image, rows[1].words[-1], "1215%"), UNCERTAIN)
+        self.assertEqual(_review_word(image, rows[1].words[-1], "1984-920%"), UNCERTAIN)
 
     def test_scan_record(self):
         for enabled, height, expected in ((True, 15, "15% 9"), (False, 15, "915%"), (True, 21, "915%")):
             self.assert_scan(scan(small_height=height), expected, enabled=enabled,
-                             changed=enabled and height == 15, uncertain=height == 21)
+                             changed=enabled and height == 15)
 
     def test_scan_prices_and_decimal_powers(self):
         self.assert_scan(scan("5,71299", (5, 6), prefix="₪ "), "₪ 5,71299")
         self.assert_scan(scan("5,71299", (5, 6)), "99 5,712", changed=True)
-        self.assert_scan(scan("2.253", (4,)), "2.253", uncertain=True)
+        self.assert_scan(scan("2.253", (4,)), "2.253")
         self.assert_scan(scan("2.253", (4,), prefix="₪ "), "₪ 3 2.25", changed=True)
 
-    def assert_scan(self, fixture, expected, *, enabled=True, changed=False, uncertain=False):
+    def assert_scan(self, fixture, expected, *, enabled=True, changed=False):
         image, rows = fixture
         buf = BytesIO()
         image.save(buf, "PNG", dpi=(192, 192))
@@ -131,5 +112,8 @@ class RaisedFigures(unittest.TestCase):
                                 ocr_try_turns=False, ocr_recover_lines=False)
         self.assertIn("השיעור היה " + expected, doc.text)
         self.assertEqual(doc.pages[0].signals.get("ocr_raised_number", 0), int(changed))
-        self.assertEqual(any(UNCERTAIN in b.flags for b in doc.blocks), uncertain)
+        for block in doc.blocks:
+            self.assertNotIn(UNCERTAIN, block.flags)
+            for line in block.lines or []:
+                self.assertNotIn(UNCERTAIN, line.flags)
         self.assertEqual(heocr.validate(doc.to_dict()), [])

@@ -1,1 +1,1 @@
-- **HeOCR keeps a raised footnote number separate from the figure beside it.** When the print is unclear, HeOCR flags the reading for review.
+- **HeOCR keeps a raised footnote number separate from the figure beside it.** When unsure, HeOCR leaves the reading unchanged. It warns on PDFs with a text layer and gives no warning on scans.
