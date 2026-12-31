@@ -225,6 +225,12 @@ def _parser() -> argparse.ArgumentParser:
                         help="enable geometric OCR layout for columns, cells, mixed runs and clipped edges")
     forms.add_argument("--tables", choices=("tableformer",),
                         help="opt into local TableFormer table proposals")
+    forms.add_argument("--xlsx-page-text", action="store_true",
+                       help="add surrounding text from table pages to a separate sheet, including unrelated text")
+    forms.add_argument("--xlsx-padded-amounts", action="store_true",
+                       help="store comma-grouped integers with a single trailing space as numbers in XLSX")
+    forms.add_argument("--xlsx-accounting-percent", action="store_true",
+                       help="read bracketed percentages beside negative accounting amounts as negative in XLSX")
     forms.add_argument("--join-tables", action="store_true",
                         help="join verified table continuations in CSV/XLSX, keeping the first header")
     forms.add_argument("--tables-models", type=Path, metavar="DIR",
@@ -454,6 +460,8 @@ def _main(argv: list[str] | None = None) -> int:
     if not args.format and len(args.file) == 1 and args.output:
         fmt = ("alto" if args.output.name.lower().endswith(".alto.xml")
                else _BY_SUFFIX.get(args.output.suffix.lower(), "text"))
+    if fmt != "xlsx" and (args.xlsx_page_text or args.xlsx_padded_amounts or args.xlsx_accounting_percent):
+        parser.error("Excel export options require XLSX output")
     if fmt == "pdf" and not args.output and sys.stdout.isatty():
         parser.error("give -o FILE.pdf or redirect the PDF output")
     if fmt in ("docx", "xlsx") and not args.output and sys.stdout.isatty():
@@ -675,7 +683,8 @@ def _main(argv: list[str] | None = None) -> int:
             elif fmt == "docx":
                 out = doc.to_docx()
             elif fmt == "xlsx":
-                out = doc.to_xlsx()
+                out = doc.to_xlsx(page_text=args.xlsx_page_text, padded_amounts=args.xlsx_padded_amounts,
+                                  accounting_percent=args.xlsx_accounting_percent)
             elif fmt == "json":
                 out = doc.to_json() + "\n"
             elif fmt == "forms":

@@ -45,13 +45,28 @@ def _literal(text):
     return (f'"{literal}"' if literal else "") + ("%" if text.endswith("%") else "")
 
 
-def amount(text: str, context: Column) -> tuple[str, str] | None:
+def accounting_rate(text: str, context: Column) -> tuple[str, str] | None:
+    """The caller has checked the rate column and the adjacent negative accounting amount."""
+    if context.identifier or context.range_labels:
+        return None
+    # Keep the percent token on its recorded side, outside the parentheses.
+    match = re.fullmatch(r"(% ?)?\(([1-9][0-9]{0,2})\)(%)?", text)
+    if not match or bool(match[1]) == bool(match[3]):
+        return None
+    # Excel scales only when the percent sign is outside quoted literals.
+    pattern = {None: '"("0")"%', "%": '%"("0")"', "% ": '%" ("0")"'}[match[1]]
+    return format(Decimal("-" + match[2] + "e-2"), "f"), "0%;" + pattern
+
+
+def amount(text: str, context: Column, *, padded: bool = False) -> tuple[str, str] | None:
     """Return a decimal XML value and its display format, or leave the string intact."""
     if not text or context.identifier or len(text) > 32:
         return None
     brackets = text.startswith("(") and text.endswith(")")
     # Some Word amounts include one final space after the currency symbol.
     padding = " " if len(text) > 1 and text.endswith(" ") and text[-2] in _CURRENCY else ""
+    if padded and re.fullmatch(r"[1-9][0-9]{0,2}(?:,[0-9]{3})+ ", text):
+        padding = " "
     token = text[1:-1] if brackets else text.removesuffix(padding)
     match = _AMOUNT.fullmatch(token)
     if not match:

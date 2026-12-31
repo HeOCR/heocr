@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape, quoteattr
 
 from heocr.docx.writer import _FIXED_TIME, _clean, _grid, _is_rtl
-from heocr.xlsx_amount import amount, column_context
+from heocr.xlsx_amount import accounting_rate, amount, column_context
 from heocr.xlsx_layout import REVIEW, Styles, dimensions, source_prompt
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -115,7 +115,8 @@ def _ref(row: int, col: int) -> str:
     return f"{_column(col)}{row + 1}"
 
 
-def _sheet(block: "Block", default_rtl: bool, styles, name, heading, outside) -> str:
+def _sheet(block: "Block", default_rtl: bool, styles, name, heading, outside, *,
+           padded_amounts=False, accounting_percent=False, literal=False, has_context=False) -> str:
     layouts = _grid(block.cells or [])
     grid, merges = _expand(layouts)
     rtl = _is_rtl(" ".join(" ".join(row) for row in grid), block.direction, default_rtl)
@@ -126,17 +127,31 @@ def _sheet(block: "Block", default_rtl: bool, styles, name, heading, outside) ->
     cols = f"<cols>{cols}</cols>" if cols else ""
     rows = []
     review = False
+    rate_columns = set()
     for r, (row, layout) in enumerate(zip(grid, layouts)):
         cells = []
         c = 0
+        previous_negative = False
         for kind, cell, span in layout:
+            negative = False
             if kind == "cell" and cell is not None:
                 text = row[c]
                 flagged = not REVIEW.isdisjoint(cell.flags)
                 review |= flagged
                 value = None
-                if not flagged and span == cell.rowspan == 1 and r >= (block.header_rows or 0):
-                    value = amount(text, contexts[c])
+                single = not literal and not flagged and span == cell.rowspan == 1
+                if single and accounting_percent and r < 6 and "%" in text and not any(ch.isdigit() for ch in text):
+                    if text.strip() == "%" or any(ch.isalpha() for ch in text):
+                        rate_columns.add(c)
+                if single and r >= (block.header_rows or 0):
+                    value = amount(text, contexts[c], padded=padded_amounts)
+                    if accounting_percent:
+                        if not value and previous_negative and c in rate_columns:
+                            value = accounting_rate(text, contexts[c])
+                        negative = bool(
+                            value and value[0].startswith("-") and text.startswith("(")
+                            and text.endswith(")") and "%" not in text and contexts[c].money
+                        )
                 address = _ref(r, c)
                 if value:
                     number, pattern = value
@@ -147,9 +162,10 @@ def _sheet(block: "Block", default_rtl: bool, styles, name, heading, outside) ->
                                  f'<is><t xml:space="preserve">{escape(_clean(text))}</t></is></c>')
                 elif flagged:
                     cells.append(f'<c r="{address}" s="2"/>')
+            previous_negative = negative
             c += span
         rows.append(f'<row r="{r + 1}" ht="{heights[r]}" customHeight="1">{"".join(cells)}</row>')
-    prompt = source_prompt(name, heading, review, outside)
+    prompt = source_prompt(name, heading, review, outside, has_context=has_context)
     view = '<sheetView workbookViewId="0"' + (' rightToLeft="1"' if rtl else "") + "/>"
     merged = ""
     if merges:
@@ -170,7 +186,28 @@ def _sheet_name(block: "Block", number: int) -> str:
     return name[:31]
 
 
-def to_xlsx(doc: "Document") -> bytes:
+def _page_text(doc: "Document") -> "Block | None":
+    """Keep surrounding text by physical page without assigning it to a particular table."""
+    from heocr.contract import Block, Cell
+
+    pages = {b.page for b in doc.blocks if b.page is not None and b.kind == "table" and b.cells}
+    rows = []
+    for b in doc.blocks:
+        if b.page is None or b.page not in pages or b.kind == "table" or not b.text.strip():
+            continue
+        # Short literal rows avoid Excel's cell-length and wrapped row-height limits.
+        for line in b.text.splitlines():
+            for start in range(0, max(len(line), 1), 240):
+                rows.append([Cell(f"p{b.page + 1}"), Cell(line[start:start + 240], flags=b.flags)])
+    if not rows:
+        return None
+    if len(rows) > 1_048_576:
+        raise ValueError("Page text exceeds the Excel sheet row limit")
+    return Block("table", cells=rows, direction="rtl" if getattr(doc, "_rtl", True) else "ltr")
+
+
+def to_xlsx(doc: "Document", *, page_text: bool = False, padded_amounts: bool = False,
+            accounting_percent: bool = False) -> bytes:
     """Every table in ``doc`` as a sheet of one workbook (an empty workbook has one empty sheet)."""
     blocks = tables(doc)
     default_rtl = bool(getattr(doc, "_rtl", True))
@@ -178,10 +215,15 @@ def to_xlsx(doc: "Document") -> bytes:
     outside = any(b.kind != "table" and b.text.strip() for b in doc.blocks)
     titles = {id(b): prev.text for prev, b in zip(doc.blocks, doc.blocks[1:])
               if prev.kind == "heading" and b.kind == "table" and prev.page == b.page}
+    context = _page_text(doc) if page_text else None
     sheets = []
     for i, block in enumerate(blocks, 1):
         name = _sheet_name(block, i)
-        sheets.append((name, _sheet(block, default_rtl, styles, name, titles.get(id(block)), outside)))
+        sheets.append((name, _sheet(block, default_rtl, styles, name, titles.get(id(block)),
+                                    outside, has_context=context is not None, padded_amounts=padded_amounts,
+                                    accounting_percent=accounting_percent)))
+    if context is not None:
+        sheets.append(("Page text", _sheet(context, default_rtl, styles, "Page text", "", False, literal=True)))
     if not sheets:
         sheets = [("Table 1", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
                    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'

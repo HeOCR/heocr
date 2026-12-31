@@ -1,0 +1,1 @@
+- **Optional context and accounting formats in Excel.** You can include text from table pages on a separate sheet and opt into numeric formats for padded amounts or parenthesized percentages. Each option is off by default.

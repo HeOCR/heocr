@@ -81,10 +81,12 @@ class Styles:
                 '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>')
 
 
-def source_prompt(name, heading, review, outside):
+def source_prompt(name, heading, review, outside, *, has_context=False):
     """A non-restricting input message on the active cell keeps the data grid at A1."""
     parts = []
-    if outside:
+    if has_context:
+        parts.append("See Page text for table pages / טקסט בעמודי הטבלאות בגיליון Page text")
+    elif outside:
         parts.append("Tables only / טבלאות בלבד")
     if review:
         parts.append("Check orange cells / בדקו תאים כתומים")
