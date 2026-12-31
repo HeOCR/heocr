@@ -3896,6 +3896,12 @@ def _ocr_page_routed(doc: Document, index: int, page, width, height, page_class,
         return
     doc._hw_turned_by_words = False
     degrees = _hw_page_turn(doc, first, image, abstained, automatic, manuscript)
+    # Horizontal lines settle the axis, but not which end is up. Only check the manuscript just read,
+    # after print tried every turn and chose none. A half turn goes through the usual gates below.
+    if (abstained and not degrees and tried and doc.pages[-1] is tried["page"]
+            and tried["said"][0].get("hw_page_manuscript", {}).get("veto") == "line_confidence"
+            and handwriting_page.manuscript_upside_down(doc, manuscript, image.convert("L"))):
+        degrees = 180
     hw_image = orientation.turned(image, degrees) if degrees else image
     turned = {"turned": degrees} if degrees else {}  # an upright page is reconsidered exactly as before
     if degrees:

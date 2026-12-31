@@ -19,7 +19,7 @@ class LineReader:
 
     def read(self, image):
         self.read_lines += 1
-        return "שורה כתובה", self.confidence
+        return "שורה כתובה", self.confidence(image) if callable(self.confidence) else self.confidence
 
 
 class HandwritingBeforeTurnsTest(unittest.TestCase):
@@ -66,12 +66,37 @@ class HandwritingBeforeTurnsTest(unittest.TestCase):
         self.assertEqual((turns, read), (1, len(LINES)))
         self.assertEqual(doc.to_dict(), tried.to_dict())
 
-    def test_a_page_the_route_leaves_to_print_is_read_once_and_then_tried_at_its_turns(self):
+    def test_a_page_the_route_leaves_to_print_gets_only_five_more_crops_when_print_abstains(self):
         doc, turns, read = self.extract(.1)
-        self.assertEqual((turns, read), (1, len(LINES)))
+        self.assertEqual((turns, read), (1, len(LINES) + 5))
         self.assertEqual(doc.text.strip(), "קשקוש שנקרא כדפוס")
         self.assertEqual(doc.pages[0].signals["hw_page_manuscript"]["veto"], "line_confidence")
         self.assertEqual(doc.to_dict(), self.extract(.1, across=False)[0].to_dict())
+
+    def test_a_rejected_horizontal_manuscript_can_be_upside_down(self):
+        page = pages.LinesRunAcrossTest().page()
+        page.paste(0, (865, 0, 895, 1200))  # the mark belongs at the left of each upright crop
+        doc, turns, read = self.extract(lambda crop: .94 if crop.getpixel((5, 5)) == 0 else .77, image=page)
+        self.assertEqual((turns, read), (1, 2 * len(LINES) + 5))
+        self.assertTrue(doc.pages[0].signals["hw_page_auto"]["routed"])
+        self.assertEqual(doc.pages[0].signals["hw_page_turn_degrees"], 180)
+        self.assertIn("hw_page_turned", doc.pages[0].flags)
+        self.assertNotIn("ocr_page_turned", doc.pages[0].flags)
+        self.assertGreater(doc.blocks[0].lines[0].bbox[1], doc.pages[0].height / 2)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_only_confident_improvements_count_and_the_full_page_still_has_to_pass(self):
+        for first, opposite, retry in ((.76, (.96, .96, .84, .84, .84), False),  # only two confident
+                                       (.83, (.86,) * 5, False),  # too little gain
+                                       (.76, (.96, .96, .96, .84, .84), True)):
+            with self.subTest(opposite=opposite):
+                scores = iter([first] * len(LINES) + list(opposite) + [.7] * len(LINES))
+                doc, _, read = self.extract(lambda crop: next(scores))
+                self.assertEqual(read, len(LINES) + 5 + (len(LINES) if retry else 0))
+                self.assertEqual(doc.text.strip(), "קשקוש שנקרא כדפוס")
+                self.assertFalse(doc.pages[0].signals["hw_page_auto"]["routed"])
+                self.assertNotIn("hw_page_turned", doc.pages[0].flags)
+                self.assertNotIn("ocr_page_turned", doc.pages[0].flags)
 
     def test_a_page_print_turns_after_all_is_judged_again_in_that_turn(self):
         doc, turns, read = self.extract(.1, turn=180)
