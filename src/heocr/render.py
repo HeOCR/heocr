@@ -6,6 +6,8 @@ under their own separators: they are never mixed into the body text.
 
 from __future__ import annotations
 
+from heocr import office_switches
+
 import re
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -44,11 +46,16 @@ def _table_text(block: "Block") -> str:
     return "\n".join(rows)
 
 
-def _block_text(block: "Block") -> str:
+def _block_text(block: "Block", word: bool = False) -> str:
     if block.kind == "table":
+        if word and any(c.note_refs for row in block.cells or [] for c in row):
+            block = replace(block, cells=[[replace(c, text=_plain_with_refs(c.text, c.note_refs))
+                                           for c in row] for row in block.cells])
         return _table_text(block)
     if block.kind == "figure":
         return ""
+    if word and block.note_refs:
+        block = replace(block, text=_plain_with_refs(block.text, block.note_refs))
     return _labelled(block)
 
 
@@ -59,6 +66,7 @@ def _note_line(block: "Block", body: str) -> str:
 def to_text(doc: "Document") -> str:
     parts: list[str] = []
     gaps: list[str] = []  # what comes before each part: a joined paragraph is set apart by an empty line
+    word = office_switches.WORD_VISIBILITY and (doc.format == "docx" or any(b.source == "converted_docx" for b in doc.blocks))
     previous_page: int | None = None
     previous_joined = False
     blocks = doc._plain_blocks if doc._plain_blocks is not None else doc.blocks
@@ -71,7 +79,7 @@ def to_text(doc: "Document") -> str:
             gaps.append("\n")
             previous_joined = False
         previous_page = where if where is not None else previous_page
-        text = _block_text(block)
+        text = _block_text(block, word)
         if text:
             gaps.append("\n\n" if (joined or previous_joined) and parts[-1:] != ["\f"] else "\n")
             parts.append(text)
@@ -79,17 +87,49 @@ def to_text(doc: "Document") -> str:
     body = "".join(gap + part if i else part for i, (gap, part) in enumerate(zip(gaps, parts))).replace("\n\f\n", "\f")
     sections = []
     for role, title in _SECTIONS:
-        items = [_note_line(b, _block_text(b)) for b in blocks if b.role == role and _block_text(b)]
+        items = []
+        previous_note = None
+        for block in blocks:
+            if block.role != role:
+                continue
+            text = _block_text(block, word)
+            if not text:
+                if word and "empty_note" in block.flags and block.note_id:
+                    items.append(f"[{_note_key(role, block.note_id)}]")
+                continue
+            if word and block.note_id and role in ("footnote", "endnote"):
+                key = _note_key(role, block.note_id)
+                block = replace(block, note_id=None if key == previous_note else key)
+                previous_note = key
+            items.append(_note_line(block, text))
         if items:
             sections.append(f"--- {title} ---\n" + "\n".join(items))
     out = "\n\n".join([body, *sections]) if sections else body
     return out + "\n" if out else ""
 
 
+def _note_key(kind: str, note_id: str) -> str:
+    return f"e{note_id}" if kind == "endnote" else note_id
+
+
+def _plain_with_refs(text: str, refs) -> str:
+    # Offsets refer to the unlabelled, unflattened record. Delimit the
+    # number even beside another number, and keep co-located calls in order.
+    if not refs:
+        return text
+    parts = []
+    start = 0
+    for ref in sorted(refs, key=lambda r: r["offset"]):
+        parts.append(text[start:ref["offset"]])
+        parts.append(f"[{_note_key(ref['kind'], ref['id'])}]")
+        start = ref["offset"]
+    return "".join(parts) + text[start:]
+
+
 def _md_with_refs(text: str, refs) -> str:
     """``text`` with its note references as Markdown footnotes, tied to their place; endnotes keyed "e<id>"."""
     for ref in sorted(refs or [], key=lambda r: -r["offset"]):
-        key = ref["id"] if ref["kind"] == "footnote" else f"e{ref['id']}"
+        key = _note_key(ref["kind"], ref["id"])
         text = text[: ref["offset"]] + f"[^{key}]" + text[ref["offset"] :]
     return text
 
@@ -206,7 +246,7 @@ def to_markdown(doc: "Document") -> str:
                     # definition of a key, so a second one would be lost.
                     md = _md_indent("    " + md)
                 else:
-                    key = b.note_id if role == "footnote" else f"e{b.note_id}"
+                    key = _note_key(role, b.note_id)
                     md = f"[^{key}]: {_md_indent(md) if b.kind == 'table' else md}"
             previous_note = b.note_id
             parts.append(md)

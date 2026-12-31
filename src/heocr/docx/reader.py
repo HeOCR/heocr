@@ -9,8 +9,11 @@ line breaks in table cells kept.
 
 from __future__ import annotations
 
+from heocr import office_switches
+
 import io
 from collections import Counter
+from hashlib import sha256
 import posixpath
 import re
 import zipfile
@@ -260,7 +263,7 @@ class _Paragraph(OfficeText):
     visible_chars: int = 0
     hidden_chars: int = 0
     white_chars: int = 0
-    figures: list = field(default_factory=list)  # relationship ids of embedded images (None if absent)
+    figures: list[tuple[str | None, _Crop | None]] = field(default_factory=list)
     textboxes: list = field(default_factory=list)
     field_events: list[tuple[str, str]] | None = None
 
@@ -274,6 +277,10 @@ class _Reader:
         self.rels = pkg.rels(main)
         # Relationship ids of the part being read: images resolve through them.
         self.part_rels = {rid: target for rid, _, target in self.rels}
+        self.running: dict[tuple[str, str], str] = {}
+        self.used_parts: set[str] = set()
+        self.first_parts: set[str] = set()
+        self.even_headers: bool | None = None
         self.styles = Styles.parse(self._part("styles"))
         self.numbering = Numbering.parse(self._part("numbering"))
         # The body page explicit breaks have reached (0-based). Natural flow is not
@@ -316,7 +323,13 @@ class _Reader:
         out: list[Block] = []
         for child in self._children(container):
             tag = child.tag
-            if tag == W + "p":
+            if paged and tag == W + "sectPr":
+                self._section(child)
+            elif tag == W + "p":
+                if paged:
+                    section = child.find(W + "pPr/" + W + "sectPr")
+                    if section is not None:
+                        self._section(section)
                 out.extend(self.paragraph(child, role, note_id, shaded, paged))
             elif tag == W + "tbl":
                 out.append(self.table(child, role, note_id, paged))
@@ -459,11 +472,13 @@ class _Reader:
         if boxes:
             para.textboxes.extend(boxes)
         else:
+            crops = {blip: _picture_crop(parent.find(_DML + "srcRect"))
+                     for parent in element.iter() for blip in parent.findall(_BLIP)}
             for e in element.iter():
                 if e.tag == _BLIP:
-                    para.figures.append(e.get(R + "embed") or e.get(R + "link"))
+                    para.figures.append((e.get(R + "embed") or e.get(R + "link"), crops[e]))
                 elif e.tag == _IMAGEDATA:
-                    para.figures.append(e.get(R + "id"))
+                    para.figures.append((e.get(R + "id"), _picture_crop(e, vml=True)))
 
     def _textboxes(self, element, filled: bool):
         """The outermost text boxes in a drawing, each with whether its shape has a fill of its
@@ -641,8 +656,11 @@ class _Reader:
                 if paged:
                     block.page = self.page
                 out.append(block)
-        for rel_id in para.figures:
-            figures = self.image(rel_id, role, note_id)
+        # A converter can turn full-page stationery into one cropped drawing
+        # and discard the other placements. Only trust native drawing bounds.
+        native_crop = office_switches.WORD_VISIBILITY and self.doc.format == "docx"
+        for rel_id, crop in para.figures:
+            figures = self.image(rel_id, role, note_id, crop if native_crop else None)
             if paged:
                 for block in figures:
                     block.page = self.page
@@ -650,14 +668,14 @@ class _Reader:
         return out
 
     # -- embedded images --------------------------------------------------------
-    def image(self, rel_id: str | None, role: str, note_id: str | None) -> list[Block]:
+    def image(self, rel_id: str | None, role: str, note_id: str | None, crop: _Crop | None) -> list[Block]:
         """An embedded image read by OCR, as text blocks; or a figure block recorded as unread."""
         target = self.part_rels.get(rel_id or "")
         data = self.pkg.read(target) if target else None
         if data is None:
             self.doc.unread.append(Unread(scope="block", reason="image_not_read", detail="embedded image without a readable part (linked or missing)"))
             return [Block(kind="figure", role=role, source="office_xml", tool=TOOL, note_id=note_id, flags=["image_not_read"])]
-        return image_blocks(self.doc, data, role, note_id, source="office_xml", tool=TOOL)
+        return image_blocks(self.doc, data, role, note_id, source="office_xml", tool=TOOL, crop=crop)
 
     # -- tables ---------------------------------------------------------------
     def _cell(self, tc, table_repairs: Counter) -> Cell:
@@ -770,21 +788,62 @@ class _Reader:
         for note in ElementTree.fromstring(xml).findall(W + tag):
             if note.get(W + "type") in ("separator", "continuationSeparator", "continuationNotice"):
                 continue
-            out.extend(self.blocks(note, role, note_id=note.get(W + "id")))
+            key = note.get(W + "id")
+            parts = self.blocks(note, role, note_id=key)
+            if office_switches.WORD_VISIBILITY and not parts and key and role in ("footnote", "endnote"):
+                # An empty note can still print a number. Reserve its position
+                # for the plain view without inventing a paragraph in the record.
+                parts = [Block(kind="text", role=role, note_id=key, flags=["empty_note"])]
+            out.extend(parts)
         return out
+
+    def _section(self, section) -> None:
+        if not office_switches.WORD_VISIBILITY:
+            return
+        # An omitted reference inherits its own slot, even when that slot was
+        # switched off in the preceding section. Only then apply visibility.
+        for kind in ("header", "footer"):
+            for ref in section.findall(W + kind + "Reference"):
+                variant = ref.get(W + "type", "default")
+                if variant not in ("first", "even", "default"):
+                    continue
+                rid = ref.get(R + "id") or ref.get("{" + STRICT_REL.rstrip("/") + "}id")
+                target = self.part_rels.get(rid)
+                if target:
+                    self.running[kind, variant] = target
+        for (_, variant), target in self.running.items():
+            if variant == "first" and not toggle(section, "titlePg"):
+                continue
+            if variant == "even":
+                if self.even_headers is None:
+                    settings = self._part("settings")
+                    self.even_headers = bool(settings and toggle(ElementTree.fromstring(settings), "evenAndOddHeaders"))
+                if not self.even_headers:
+                    continue
+            self.used_parts.add(target)
+            if variant == "first":
+                # First-page stories belong to individual sections. Two
+                # separately assigned page labels may both say the same thing.
+                self.first_parts.add(target)
 
     def headers_footers(self) -> list[Block]:
         out: list[Block] = []
         seen: set[str] = set()
+        copies = set()
         for kind in ("header", "footer"):
             for _, typ, target in self.rels:
-                if typ != REL_TYPE + kind or target in seen:
+                if typ != REL_TYPE + kind or target in seen or (office_switches.WORD_VISIBILITY and target not in self.used_parts):
                     continue
                 seen.add(target)
                 xml = self.pkg.read(target)
                 self._use_part(target)
                 if xml:
-                    out.extend(self.blocks(ElementTree.fromstring(xml), kind))
+                    # Some producers copy an inherited part to a new name.
+                    # Identical XML can still point to different pictures.
+                    key = kind, sha256(xml).digest(), tuple(sorted(self.part_rels.items()))
+                    if not office_switches.WORD_VISIBILITY or target in self.first_parts or key not in copies:
+                        copies.add(key)
+                        out.extend(self.blocks(ElementTree.fromstring(xml), kind))
         return out
 
 
@@ -813,6 +872,14 @@ def read_docx(body: bytes, doc: Document) -> None:
             Page(index, 0, 0, "T1" if index in occupied else "empty", "office_xml", flags=["explicit_page_breaks"])
             for index in range(doc.page_count)
         )
+    if any("empty_note" in b.flags for b in blocks):
+        called = {(r["kind"], r["id"]) for b in blocks for r in b.note_refs or []}
+        called.update((r["kind"], r["id"]) for b in blocks for row in b.cells or []
+                      for cell in row for r in cell.note_refs or [])
+        plain = tuple(b for b in blocks if "empty_note" not in b.flags or (b.role, b.note_id) in called)
+        blocks = [b for b in blocks if "empty_note" not in b.flags]
+        if len(plain) != len(blocks):
+            doc._plain_blocks = plain
     doc.blocks.extend(blocks)
     if not blocks:
         doc.flags.append("no_text")

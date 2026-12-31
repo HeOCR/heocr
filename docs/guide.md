@@ -40,6 +40,14 @@ Without them, heocr still runs: the parts that need them are reported in `unread
 Use `heocr FILE.docx --no-convert -o result.json` for native Word files and
 the same command for `.pptx` or `.xlsx`. The Python equivalent is
 `heocr.extract(path, convert=False)`. All three use the same record as PDF.
+
+Word headers and footers appear once at the end. First-page and even-page
+variants are included only when enabled in a section that uses them.
+For pictures in native DOCX, OCR uses the visible crop when it can be determined.
+An invalid crop leaves the full picture available to OCR. For converted files,
+HeOCR keeps the full picture because conversion can lose other placements of
+the same picture, including the foot of a letterhead.
+
 Word paragraphs and tables follow the document flow. PowerPoint follows the
 slide list, then positions text shapes within each slide. Excel follows the
 workbook's sheet order and the sheet's start column. Word footnotes, slide

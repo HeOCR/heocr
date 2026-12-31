@@ -56,6 +56,8 @@ class RenderTest(unittest.TestCase):
             Block(kind="text", text="הערה אחרת", role="footnote", note_id="3"),
             Block(kind="text", text="סוף", role="endnote", note_id="2"),
         ]
+        self.assertIn("גוף הטקסט[2]\n", doc.text)
+        self.assertIn("[2] פסקה ראשונה\nפסקה שנייה\nשורה בה\nא | ב", doc.text)
         md = doc.markdown
         # A second definition of the same key is dropped when the Markdown is shown.
         self.assertEqual(md.count("[^2]:"), 1)
