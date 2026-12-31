@@ -183,6 +183,7 @@ class CliTest(unittest.TestCase):
         with mock.patch.object(heocr.cli, "extract", return_value=doc), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             self.assertEqual(main([str(self.input), "-q"]), 0)
         self.assertIn("ppocrv5_mobile_det.onnx", err.getvalue())
+        self.assertIn("could not be opened", err.getvalue())
         self.assertIn("heocr --download-model ppocrv5_mobile_det", err.getvalue())
         self.assertNotIn("download-model auto", err.getvalue())
 

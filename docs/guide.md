@@ -1551,9 +1551,9 @@ line's. The page's `signals.handwriting_page` holds the counts: `lines_detected`
 `lines_read`, `lines_unread`, and of those `lines_empty`, `lines_skipped` (no usable polygon), `lines_failed` and
 `lines_unread_time_limit`, and `chars`. It behaves as forced handwriting does above: a line read as nothing is left
 out and counted (page flag `handwriting_lines_unread`, `signals.handwriting_lines_unread`) and never voids the page.
-In force mode a page where no line reads, or whose segmenter cannot be loaded, is reported unread
-(`handwriting_forced_unread`, with the route's status: `hw_page_no_lines`, `hw_page_no_text`,
-`hw_page_segmenter_unavailable`, ...), never read by print OCR instead, and the command exits with 1. In auto mode such
+In force mode the command exits with 1 and reports the page as unread (`handwriting_forced_unread`) if it finds
+no lines (`hw_page_no_lines`), reads no text (`hw_page_no_text`), or cannot load the segmenter
+(`hw_page_segmenter_unavailable`) or the line reader (`handwriting_reader_unavailable`). It never tries print OCR instead. In auto mode such
 a page takes the ordinary OCR, flagged with the same status. The segmenter's and the reader's checksums are in
 `producer.components`; no path is recorded.
 
@@ -1869,7 +1869,7 @@ It applies to image files that look like photos: the paper is lighter here and d
 
 Each piece is made level along its own ink, its leaning letters are stood up, its light is evened out and its edges sharpened before it is read; doubtful pieces, and photos that read badly as a whole, are read again from another preparation. A photo that stays hard to read carries the `ocr_short_for_ink` warning: check its figures against the photo.
 
-The page has the flag `ocr_photo_pieces` and the signal `ocr_pieces`, and `ocr_sheet_flattened` when the reading of the flat sheet stayed. All boxes are those on the photo as it was taken; the box of a line on a curled sheet goes around the whole line. Without the flattener's file the photo is read as the sheet lies, and the document has the flag `sheet_flattener_unavailable` (`heocr --download-model uvdoc_flat_int8` adds it). An install without the detector's file (one from the GitHub repository) reads a photo the ordinary way, and the document has the flag `photo_detector_unavailable`; `heocr --download-model ppocrv5_mobile_det` adds the file. `--no-ocr-photo-pieces` (`ocr_photo_pieces=False`) turns the photo reader off. Opt-in readers and layouts, and the fixed profiles, are not replaced by it.
+The page has the flag `ocr_photo_pieces` and the signal `ocr_pieces`, and `ocr_sheet_flattened` when the reading of the flat sheet stayed. All boxes are those on the photo as it was taken; the box of a line on a curled sheet goes around the whole line. Without the flattener's file the photo is read as the sheet lies, and the document has the flag `sheet_flattener_unavailable` (`heocr --download-model uvdoc_flat_int8` adds it). If the photo detector is missing or cannot be opened, HeOCR reads the photo the ordinary way and flags the document `photo_detector_unavailable`. To add a missing file, run `heocr --download-model ppocrv5_mobile_det`. `--no-ocr-photo-pieces` (`ocr_photo_pieces=False`) turns the photo reader off. Opt-in readers and layouts, and the fixed profiles, are not replaced by it.
 
 Text may be missing when at least a tenth of the text found on the photo, by its length along the lines, gave no words or only doubtful ones (averaging under 60 confidence). The page then has the flag `ocr_short_for_ink`, the status `partial` and an `unread` entry with that share; `coverage.pieces_unread_share` has it on every such page. Other OCR pages measure the ink outside the lines that were read (`coverage.ink_outside_ocr_share`), which on a photo would count the desk and the shadows. Text the detector did not find is not in the share, nor are words that were read wrongly but with confidence.
 

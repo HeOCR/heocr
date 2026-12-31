@@ -131,8 +131,8 @@ def detector_for(doc, flag: bool = True) -> Detector | None:
         try:
             try:
                 path = locate(PHOTO_DETECTOR)  # the cache or $HEOCR_MODELS, then the copy in the package: the pinned one
-            except ModelError as exc:
-                raise Unavailable(str(exc)) from None
+            except (ModelError, OSError) as exc:
+                raise Unavailable("cannot locate the photo detector") from exc
             single_image = doc.format in IMAGE_FORMATS and doc.page_count == 1
             doc._ocr_engines[key] = Detector(path, PHOTO_DETECTOR.sha256, single_image=single_image)
             doc.components[f"photo_detector:{PHOTO_DETECTOR.name}"] = f"sha256:{PHOTO_DETECTOR.sha256}"
@@ -152,21 +152,28 @@ class Detector:
             from heocr._onnx import runtime
 
             onnxruntime = runtime()
-        except ImportError as exc:
-            raise Unavailable(f"the photo reader needs {exc.name}") from None
-        data = Path(path).read_bytes()
+        except (ImportError, OSError) as exc:
+            raise Unavailable("cannot load the photo reader's runtime") from exc
+        try:
+            data = Path(path).read_bytes()
+        except OSError as exc:
+            raise Unavailable("cannot read the photo detector") from exc
         if hashlib.sha256(data).hexdigest() != sha256:
             raise Unavailable("the detector's file is not the pinned one")
-        options = onnxruntime.SessionOptions()
-        if single_image:
-            # No next page to reuse the buffers. Leave room for flattening the image and reading its lines.
-            options.enable_cpu_mem_arena = False
-        options.intra_op_num_threads = min(threads, os.cpu_count() or 1)
-        options.add_session_config_entry("session.intra_op.allow_spinning", "0")  # idle threads sleep: other work may need the CPU
-        options.log_severity_level = 3
+        try:
+            options = onnxruntime.SessionOptions()
+            if single_image:
+                # No next page to reuse the buffers. Leave room for flattening the image and reading its lines.
+                options.enable_cpu_mem_arena = False
+            options.intra_op_num_threads = min(threads, os.cpu_count() or 1)
+            options.add_session_config_entry("session.intra_op.allow_spinning", "0")  # idle threads sleep: other work may need the CPU
+            options.log_severity_level = 3
+            self._session = onnxruntime.InferenceSession(data, options, providers=["CPUExecutionProvider"])
+            self._input = self._session.get_inputs()[0].name
+        except Exception as exc:
+            # ONNX Runtime has its own exception types for invalid graphs and unavailable providers.
+            raise Unavailable("cannot open the photo detector") from exc
         self.sha256 = sha256
-        self._session = onnxruntime.InferenceSession(data, options, providers=["CPUExecutionProvider"])
-        self._input = self._session.get_inputs()[0].name
         self._last: tuple | None = None  # the last image looked at, as a digest, and its pieces
 
     def probabilities(self, image):
