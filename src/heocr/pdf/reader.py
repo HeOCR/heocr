@@ -6521,6 +6521,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         # The copy for reading prose has the ruled tables painted out.
         amount_marks.check(doc, doc.blocks[first:], image, scale, flags, signals)
     small_lists = [(table, given) for table in small_lists if (given := cells_from_text(doc.blocks, first, table, scale))]
+    if stamps and image is ticks_on and doc._rtl and not (page_failed or rectified or learned_grids):
+        from heocr.ocr import recovered_order
+
+        recovered_order.place(doc.blocks, first, inked, scale)
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)
         _unrotate_records(doc, first_block, first_unread, index, deskew, center)

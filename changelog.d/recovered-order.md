@@ -1,0 +1,1 @@
+- On some scans, a passage read separately from the surrounding print could appear after the signature. HeOCR now puts it back between the nearby paragraphs when the layout is clear.
