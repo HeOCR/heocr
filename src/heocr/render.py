@@ -39,7 +39,22 @@ def _labelled(block: "Block") -> str:
     return f"{block.label}{joiner}{block.text}"
 
 
+def _copy_grid(block: "Block") -> list[list[str]]:
+    from heocr.table_export import table_grid
+
+    grid, _ = table_grid(block)
+    if not block._xlsx_copy_axes or not grid:
+        return grid
+    rows, cols = block._xlsx_copy_axes
+    # A caller can edit the live record before rendering it.
+    if len(grid) != sum(i is not None for i in rows) or len(grid[0]) != sum(j is not None for j in cols):
+        return grid
+    return [["" if i is None or j is None else grid[i][j] for j in cols] for i in rows]
+
+
 def _table_text(block: "Block") -> str:
+    if block._xlsx_copy_axes:
+        return "\n".join(" | ".join(t.replace("\n", " ") for t in row) for row in _copy_grid(block))
     rows = []
     for row in block.cells or []:
         rows.append(" | ".join(" ".join(cell.text.split("\n")) for cell in row))
@@ -170,12 +185,11 @@ def with_redactions(block: "Block") -> "Block":
 def _md_table(block: "Block") -> str:
     # The full grid (heocr.table_export.table_grid): a cell under a row span keeps its own column, and the positions a
     # span covers are empty cells. Markdown has no spans; HTML exports keep them.
-    from heocr.table_export import table_grid  # heocr.docx.writer imports this module
 
     block = with_redactions(block)
     if any(cell.note_refs or cell.links for row in block.cells or [] for cell in row):
         block = replace(block, cells=[[replace(cell, text=_md_inline(cell)) for cell in row] for row in block.cells])
-    grid, _ = table_grid(block)
+    grid = _copy_grid(block)
     if not grid or not grid[0]:
         return ""
     rows = [[_md_escape_cell(text) for text in row] for row in grid]

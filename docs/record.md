@@ -236,6 +236,12 @@ With `--xlsx-split-tables` or `heocr.extract(..., xlsx_split_tables=True)`, each
 
 ### Excel merged ranges
 
+Plain text and Markdown leave blank positions inside merged ranges so
+values after a heading stay in their columns. The record keeps its compact
+grid by default. Hidden rows, columns or sheets, truncated sheets, overlapping
+merges and ranges that would more than double either dimension keep the
+compact copy. Empty gaps outside a merge stay compact.
+
 With `--xlsx-merge-spans` or `heocr.extract(..., xlsx_merge_spans=True)`, the
 native XLSX reader keeps otherwise empty rows and columns inside declared
 merges with a populated top-left cell. The table records the full

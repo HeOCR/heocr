@@ -1,0 +1,1 @@
+- **Keep the position after a merged Excel heading.** Plain text and Markdown leave room for empty rows and columns inside modest merged ranges.

@@ -50,6 +50,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 import defusedxml
 from defusedxml import ElementTree
 
+from heocr import office_switches
 from heocr.contract import MAX_SPAN, Block, Cell, Document, Unread
 from heocr.docx.reader import DocxError, _Package
 from heocr.office_chart import read_chart
@@ -562,6 +563,23 @@ def _merge_spans(cells, merges, rows_kept, cols_kept):
     return spans, covered, skipped
 
 
+def _copy_axes(cells, merges):
+    """Map only modest gaps inside populated merges. Leave sparse templates compact."""
+    rows = sorted({r for r, _ in cells})
+    cols = sorted({c for _, c in cells})
+    axes = _merge_axes(cells, merges, rows, cols)
+    if axes is None or len(axes[0]) > 2 * len(rows) or len(axes[1]) > 2 * len(cols):
+        return None
+    if _merge_spans(cells, merges, *axes)[2]:
+        return None
+
+    def indices(compact, expanded):
+        positions = {x: i for i, x in enumerate(compact)}
+        return tuple(positions.get(x) for x in expanded)
+
+    return indices(rows, axes[0]), indices(cols, axes[1])
+
+
 class _Book:
     def __init__(self, body: bytes, doc: Document) -> None:
         self.pkg = _Package(body)
@@ -770,6 +788,9 @@ class _Book:
         for part_cells, part_merges in parts:
             table = self._grid(name, part_cells, part_merges, hidden_rows, hidden_cols, rtl, expand_merges=expand)
             if table is not None:
+                if (office_switches.SHEET_COPY and part_merges and not expand and state == "visible"
+                        and not (dropped_cells or dropped_merges or hidden_rows or hidden_cols)):
+                    table._xlsx_copy_axes = _copy_axes(part_cells, part_merges)
                 if state != "visible":
                     table.flags.append("hidden_sheet")
                 if len(parts) > 1:

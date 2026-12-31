@@ -237,6 +237,8 @@ class Block:
     flags: list[str] = field(default_factory=list)
     half: str | None = None  # a PDF spread split in two (D4c): "right" or "left", the page it belongs to
     slide: int | None = None  # PPTX (D4e): the slide's number as shown, from 1
+    # XLSX positions in the copy views, with None for a gap inside a merge.
+    _xlsx_copy_axes: tuple[tuple[int | None, ...], ...] | None = field(default=None, repr=False, compare=False, kw_only=True)
     _cell_repairs: Any = field(default=None, repr=False, compare=False)  # PDF tables: repairs made in cells, logged by the reader
     _scan_signature: Any = field(default=None, repr=False, compare=False)  # a scan table's ink, for heocr.pdf.scanlinks
 
