@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape, quoteattr
 
 from heocr.contract import MAX_SPAN
+from heocr.docx.review import CELL_WARNINGS, disputed, pieces
 from heocr.paragraphs import view_blocks
 # The roles in the body flow, and the sections after it with their titles, as ``Document.text`` has them.
 from heocr.render import _INLINE_ROLES, _SECTIONS, with_redactions
@@ -205,20 +206,22 @@ def _run_content(text: str) -> str:
     return "".join(parts)
 
 
-def _runs(text: str, rtl_paragraph: bool, bold: bool = False) -> str:
+def _runs(text: str, rtl_paragraph: bool, bold: bool = False, review: frozenset[str] = frozenset()) -> str:
     out = []
     for piece, rtl in _script_runs(_clean(text), rtl_paragraph):
-        props = []
-        if bold:
-            props.append("<w:b/><w:bCs/>")
-        if rtl:
-            props.append("<w:rtl/>")
-        rpr = f"<w:rPr>{''.join(props)}</w:rPr>" if props else ""
-        out.append(f"<w:r>{rpr}{_run_content(piece)}</w:r>")
+        for part, check in pieces(piece, review):
+            style = "<w:b/><w:bCs/>" if bold else ""
+            if check:
+                style += '<w:highlight w:val="yellow"/>'
+            if rtl:
+                style += "<w:rtl/>"
+            rpr = f"<w:rPr>{style}</w:rPr>" if style else ""
+            out.append(f"<w:r>{rpr}{_run_content(part)}</w:r>")
     return "".join(out)
 
 
-def _paragraph(text: str, rtl: bool, *, style: str | None = None, page_break: bool = False, indent: int = 0, bold: bool = False) -> str:
+def _paragraph(text: str, rtl: bool, *, style: str | None = None, page_break: bool = False, indent: int = 0,
+               bold: bool = False, review: frozenset[str] = frozenset()) -> str:
     ppr = []
     if style:
         ppr.append(f"<w:pStyle w:val={quoteattr(style)}/>")
@@ -228,7 +231,7 @@ def _paragraph(text: str, rtl: bool, *, style: str | None = None, page_break: bo
     ppr.append("<w:bidi/>" if rtl else '<w:bidi w:val="0"/>')
     if indent:
         ppr.append(f'<w:ind w:start="{indent}"/>')
-    return f"<w:p><w:pPr>{''.join(ppr)}</w:pPr>{_runs(text, rtl, bold)}</w:p>"
+    return f"<w:p><w:pPr>{''.join(ppr)}</w:pPr>{_runs(text, rtl, bold, review)}</w:p>"
 
 
 # -- tables --------------------------------------------------------------------
@@ -293,6 +296,8 @@ def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, 
         tcpr.append("<w:vMerge/>")
     elif restart:
         tcpr.append('<w:vMerge w:val="restart"/>')
+    if ocr and kind == "cell" and cell is not None and not CELL_WARNINGS.isdisjoint(cell.flags):
+        tcpr.append('<w:shd w:val="clear" w:fill="FFF2CC"/>')
     text = cell.text if cell is not None and kind == "cell" else ""
     if ocr:
         paragraphs = "".join(_paragraph(line, rtl if (d := _ocr_rtl(line)) is None else d) for line in text.split("\n"))
@@ -340,7 +345,8 @@ def _labelled(block: "Block") -> str:
     return f"{block.label}{joiner}{block.text}"
 
 
-def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = "", around: bool | None = None) -> list[str]:
+def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = "", around: bool | None = None,
+           review: frozenset[str] = frozenset()) -> list[str]:
     """The block's XML; a page break before it, if asked, on its first paragraph."""
     if block.kind == "figure":
         return []
@@ -363,7 +369,9 @@ def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = ""
         level = min(max(block.level or 1, 1), 6)
         return [_paragraph(text, rtl, style=f"Heading{level}", page_break=page_break)]
     indent = LIST_INDENT if block.kind == "list_item" else 0
-    return [_paragraph(text, rtl, page_break=page_break, indent=indent)]
+    if block.source != "ocr" or block.role != "body" or block.kind != "text" or block.label:
+        review = frozenset()
+    return [_paragraph(text, rtl, page_break=page_break, indent=indent, review=review)]
 
 
 def _document_rtl(doc: "Document") -> bool:
@@ -382,6 +390,7 @@ def _body(doc: "Document") -> str:
     page_break = False
     joined = joined_tables(doc)  # a table that goes on over the page is written once, where it starts
     body = [whole for block, _ in view_blocks(doc, doc.blocks) if block.role in _INLINE_ROLES and (whole := joined.get(id(block), block)) is not None]
+    review = disputed(doc.blocks, body)
     around = _around(body, [""] * len(body), rtl)
     for block, near in zip(body, around):
         where = block.page if block.page is not None else block.slide
@@ -389,7 +398,7 @@ def _body(doc: "Document") -> str:
             page_break = True
         previous = where if where is not None else previous
         # The break waits for a block that writes something: a figure or an empty block does not take it.
-        xml = _block(block, rtl, page_break and bool(parts), around=near)
+        xml = _block(block, rtl, page_break and bool(parts), around=near, review=review)
         if xml:
             parts.extend(xml)
             page_break = False

@@ -130,6 +130,11 @@ rendered cell reading and the existing offset and grid conventions.
 Record the count of consecutive leading rows Word repeats across pages.
 Preserve the table's cell text, spans and order.
 
+## D4q — Review marks in Word exports of scans
+
+Show disputed numbers and uncertain table cells in the editable Word file.
+Preserve the text, reading order, direction and other exports.
+
 ## D4m — Keep Word headings with their text across page breaks
 
 For 0.4.17, preserve a paragraph’s outline level and numbering when it starts
