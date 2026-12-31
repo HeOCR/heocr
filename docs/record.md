@@ -432,6 +432,7 @@ Reasons are an open list. Those in use:
 | `table_cell_ink_unread` | On a scan with another program's OCR text layer, a table cell that is empty in the text although the image shows ink there: a word or number that OCR missed, a mark, a stamp or handwriting (cell flag `layer_empty_with_ink`). One entry per cell, with `scope` `block`, the cell's box, and its row and cell number counted from 1. The page's status does not change |
 | `table_cell_unconfirmed` | A scanned table cell whose two readings disagree, neither confident, or whose figure the readings disagree on (`table_cell_figures_differ`); the readings are in the cell |
 | `table_cell_amount_unsure` | The detail names the row, column and mark to check against the scan. The box locates the cell. |
+| `ocr_currency_sign_unsure` | A scanned amount has an extra digit after a thousands group. The last glyph reads separately as a dollar sign and the remaining digits agree with a second reading. Check the amount in the indicated `part_line` box. The block also carries this flag and the original reading stays in the text. |
 | `table_cell_sign_unconfirmed` | A scanned table cell of one figure whose readings disagree on its plus or minus, where the mark's shape does not tell; the detail names the readings |
 | `checkbox_state_unsure` | A printed tick box found with `ocr_tick_boxes` whose state is not clear: the text has no sign for it |
 | `digit_boxes_unsure` | A number written one digit to a box, found with `ocr_digit_boxes`, whose readings do not agree: the text has only what OCR made of the boxes |
