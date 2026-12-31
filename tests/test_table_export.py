@@ -94,8 +94,72 @@ class XlsxTest(unittest.TestCase):
             sheet = ElementTree.fromstring(package.read("xl/worksheets/sheet1.xml"))
         self.assertEqual([s.get("name") for s in workbook.iter(f"{S}sheet")], ["Table 1 p1", "Table 2 p2"])
         self.assertEqual([m.get("ref") for m in sheet.iter(f"{S}mergeCell")], ["A1:B1", "C1:C2"])
-        # Values are strings, never reparsed as numbers or dates.
-        self.assertEqual({c.get("t") for c in sheet.iter(f"{S}c")}, {"inlineStr"})
+        cells = {c.get("r"): c for c in sheet.iter(f"{S}c")}
+        self.assertEqual(cells["B3"].get("t"), "inlineStr")
+        self.assertEqual(cells["C3"].findtext(f"{S}v"), "1250")
+
+    def test_amounts_keep_their_display_and_formulas_stay_inert(self):
+        numbers = ["1,234.50", "(350)", "−4", "5.00-", "12.40%", "₪ 200", "45 €", "+3.20"]
+        strings = ["=1+1", "+SUM(A1)", "-A1", "@name", "1/2", "3-5", "007", "1.2.3",
+                   "12.3.1980", "0541234567", "1234567890123456", "1,2", "-0", "1E3", "65+"]
+        block = Block("table", cells=[[Cell("Amount")]] + [[Cell(t)] for t in numbers + strings])
+        doc = _doc()
+        doc.blocks = [block]
+        before = doc.to_json(), doc.text, doc.markdown, doc.tables_csv()
+        data = doc.to_xlsx()
+        self.assertEqual(before, (doc.to_json(), doc.text, doc.markdown, doc.tables_csv()))
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            sheet = ElementTree.fromstring(z.read("xl/worksheets/sheet1.xml"))
+        self.assertIsNone(sheet.find(f".//{S}f"))
+        cells = list(sheet.iter(f"{S}c"))[1:]
+        self.assertEqual([float(c.findtext(f"{S}v")) for c in cells[:len(numbers)]],
+                         [1234.5, -350, -4, -5, .124, 200, 45, 3.2])
+        self.assertTrue(all(c.get("t") == "inlineStr" for c in cells[len(numbers):]))
+        table = next(b for b in _read_back(data).blocks if b.kind == "table")
+        self.assertEqual(table_grid(table), table_grid(block))
+
+    def test_quantities_and_range_labels(self):
+        from decimal import localcontext
+
+        doc = _doc()
+        doc.blocks = [Block("table", cells=[
+            [Cell("Age"), Cell("Tel Aviv"), Cell("מספר עובדים"), Cell("מחיר")],
+            [Cell("3-5"), Cell("1,876.10"), Cell("300"), Cell("15,000 ₪ ")],
+            [Cell("+60"), Cell("(2)"), Cell("001"), Cell("12.34%")],
+        ])]
+        with localcontext() as context:
+            context.prec = 2
+            data = doc.to_xlsx()
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            sheet = ElementTree.fromstring(z.read("xl/worksheets/sheet1.xml"))
+        cells = {c.get("r"): c for c in sheet.iter(f"{S}c")}
+        for address in ("A2", "A3", "B3", "C3"):
+            self.assertEqual(cells[address].get("t"), "inlineStr")
+        for address, value in [("B2", "1876.10"), ("C2", "300"), ("D2", "15000"), ("D3", "0.1234")]:
+            self.assertEqual(cells[address].findtext(f"{S}v"), value)
+
+    def test_identifiers_warnings_and_source_message(self):
+        doc = _doc()
+        doc.blocks = [Block("heading", "דוח שנתי", page=0), Block("table", page=0, slide=4, cells=[
+            [Cell("סעיף"), Cell("ID"), Cell("Phone"), Cell("Amount")],
+            [Cell("1.2"), Cell("3984"), Cell("5432109"), Cell("57", flags=["table_cell_unconfirmed"])],
+            [Cell("טקסט ארוך " * 12), Cell("007"), Cell("1-2"), Cell("", flags=["ocr_empty_with_ink"])],
+        ])]
+        with zipfile.ZipFile(io.BytesIO(doc.to_xlsx())) as z:
+            sheet = ElementTree.fromstring(z.read("xl/worksheets/sheet1.xml"))
+            styles = ElementTree.fromstring(z.read("xl/styles.xml"))
+        cells = {c.get("r"): c for c in sheet.iter(f"{S}c")}
+        self.assertTrue(all(cells[col + "2"].get("t") == "inlineStr" for col in "ABCD"))
+        self.assertEqual(cells["D2"].get("s"), cells["D3"].get("s"))
+        xf = styles.find(f"{S}cellXfs")[int(cells["D2"].get("s"))]
+        self.assertEqual(xf.get("fillId"), "2")
+        self.assertEqual(xf.find(f"{S}alignment").get("wrapText"), "1")
+        self.assertGreater(float(sheet.find(f".//{S}col").get("width")), 20)
+        tip = sheet.find(f".//{S}dataValidation")
+        self.assertEqual(tip.get("sqref"), "A1")
+        self.assertIn("Tables only", tip.get("prompt"))
+        self.assertIn("דוח שנתי", tip.get("prompt"))
+        self.assertIn("s4", tip.get("promptTitle"))
 
     def test_no_tables_gives_one_empty_sheet(self) -> None:
         doc = Document(sha256="0" * 64, size=1, format="pdf", format_evidence="test")
