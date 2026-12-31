@@ -161,6 +161,7 @@ class PageText:
     rotated_atoms: list = field(default_factory=list)  # (Atom, angle in degrees in the page frame), for _rotated_blocks
     # Private-use codes drawn only by symbol fonts (Wingdings, Symbol ...): signs, not broken letters.
     symbol_pua: set[str] = field(default_factory=set)
+    unmapped_symbols: set[int] = field(default_factory=set)  # indices to check only if the layer is kept
     other_pua: set[str] = field(default_factory=set)
     # Loose boxes of every character in the layer (rotated and invisible ones included), top-left
     # origin, points: masked out of image regions before region OCR, so the layer's text is not read twice.
@@ -354,6 +355,8 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                 # PDFium can return an arbitrary character-code fallback, including a space or control.
                 ch = "\ufffd"
                 out.unmapped += 1
+                if repair and mode == 0 and SYMBOL_FONT.search(_font_name(raw, textpage, index)):
+                    out.unmapped_symbols.add(index)
             characters = LATIN_LIGATURES.get(ch, ch)
             name = ""
             if not ch.isspace() and not unicodedata.combining(ch):
@@ -1231,6 +1234,9 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
             if atom.repaired in (repairs.FONT_DIGIT_GLYPHS.rule_id, repairs.FONT_DIGITS_BY_OCR.rule_id)
         )
         block_repairs = _logged(bullets, eths, by_ocr, shifted, digits)
+        symbols = Counter(("U+FFFD", a.text) for line in group for a in line.atoms
+                          if a.repaired == repairs.PDF_SYMBOL_SHAPE.rule_id)
+        block_repairs += repairs.record(repairs.PDF_SYMBOL_SHAPE, symbols)
         block_repairs += repairs.record(repairs.PDF_INLINE_BRACKETS, inline_brackets)
         bbox = [
             min(line.bbox[0] for line in group),
@@ -1291,6 +1297,7 @@ def _log_cell_repairs(doc: Document, table: Block) -> None:
     if ledger is None:
         return
     table.repairs += repairs.record(repairs.PDF_CELL_DATE_ORDER, ledger.date_order)
+    table.repairs += repairs.record(repairs.PDF_SYMBOL_SHAPE, ledger.symbols)
     by_ocr = Counter({(f"U+{ord(doc._font_codes[(font, letter)]):04X}", letter): n for (font, letter), n in ledger.pua.items()})
     shifted = Counter({(_shifted_code_of(doc, font, letter), letter): n for (font, letter), n in ledger.shifted.items()})
     table.repairs += _logged(ledger.bullets, ledger.eth, by_ocr, shifted, ledger.digits) + repairs.record(repairs.PDF_BIDI_PUNCTUATION, ledger.punctuation)
@@ -1970,6 +1977,20 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         )
         doc.unread.append(Unread(scope="page", reason=f"class_{page_class}_no_route", page=index, detail=_NO_ROUTE[page_class]))
         return
+    # Keep the original evidence for routing. A recovered symbol must never
+    # cause a damaged layer to be kept instead of reading the printed page.
+    if text.unmapped_symbols and not text.invisible and not time_up(doc):
+        from heocr.pdf.symbols import restore
+
+        resolved = restore(page, layer, text.atoms, text.unmapped_symbols)
+        if resolved:
+            text.unmapped -= resolved
+            if text.unmapped:
+                signals["text_layer_unmapped_glyphs"] = text.unmapped
+            else:
+                signals.pop("text_layer_unmapped_glyphs", None)
+                flags = [flag for flag in flags if flag != "text_layer_unmapped_glyphs"]
+            built = build_lines(text.atoms, ltr_document=not doc._rtl)
     # Ruled tables first: their characters go to cells, the rest to lines (D3b).
     rules = rulings(page, text.atoms) if stats.paths else ([], [])
     field_boxes = [] if not text.invisible and "text_layer_is_ocr" not in flags else None

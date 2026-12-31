@@ -19,9 +19,12 @@ ALT_TWO_GLYPH = 12
 SLASH_GLYPH = 13
 
 
-def _rect(x0: int, y0: int, x1: int, y1: int) -> bytes:
+def _rect(x0: int, y0: int, x1: int, y1: int, *, diamond=False) -> bytes:
     header = struct.pack(">hhhhh", 1, x0, y0, x1, y1)
     points = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    if diamond:
+        x, y = (x0 + x1) // 2, (y0 + y1) // 2
+        points = [(x, y0), (x1, y), (x, y1), (x0, y)]
     xs, ys, last = [], [], (0, 0)
     for x, y in points:
         xs.append(x - last[0]); ys.append(y - last[1]); last = (x, y)
@@ -60,8 +63,10 @@ def _cmap(mac_slots: bool) -> bytes:
     return struct.pack(">HHHHI", 0, 1, 3, 1, 12) + sub
 
 
-def font_program(same_size: dict[str, str] | None = None, *, mac_slots: bool = False) -> bytes:
+def font_program(same_size: dict[str, str] | None = None, *, mac_slots: bool = False, symbol: bytes | None = None) -> bytes:
     glyphs = _glyphs(same_size)
+    if symbol:
+        glyphs[ALT_TWO_GLYPH] = symbol
     glyf, offsets = b"", []
     for g in glyphs:
         offsets.append(len(glyf)); glyf += g
@@ -91,7 +96,7 @@ def font_program(same_size: dict[str, str] | None = None, *, mac_slots: bool = F
 
 
 def digit_pdf(lines: list[str], tounicode: dict[int, str] | None = None, glyphs: dict[str, int] | None = None,
-              same_size: dict[str, str] | None = None, *, mac_slots: bool = False) -> bytes:
+              same_size: dict[str, str] | None = None, *, mac_slots: bool = False, symbol: bytes | None = None) -> bytes:
     """One A4 page drawing each line (digits and spaces) in the rectangle font. ``glyphs`` overrides the
     glyph drawn for a character; ``tounicode`` (glyph -> text) overrides the ToUnicode map, which is
     otherwise right; ``same_size`` (digit -> digit) draws a digit with another's rectangle.
@@ -109,7 +114,7 @@ def digit_pdf(lines: list[str], tounicode: dict[int, str] | None = None, glyphs:
         f"BT /F1 12 Tf 1 0 0 1 72 {760 - 20 * i} Tm <{''.join(f'{glyph_of[ch]:04X}' for ch in line)}> Tj ET\n"
         for i, line in enumerate(lines)
     ).encode()
-    program = font_program(same_size, mac_slots=mac_slots)
+    program = font_program(same_size, mac_slots=mac_slots, symbol=symbol)
     widths = " ".join(f"{g} [{250 if g == SPACE_GLYPH else 600}]" for g in used)
 
     def stream(data: bytes, extra: str = "") -> bytes:
@@ -126,6 +131,8 @@ def digit_pdf(lines: list[str], tounicode: dict[int, str] | None = None, glyphs:
         stream(program, f"/Length1 {len(program)} "),
         stream(cmap),
     ]
+    if symbol:
+        objects = [o.replace(b"ABCDEE+Rects", b"Wingdings") if i in (4, 5, 6) else o for i, o in enumerate(objects)]
     out = b"%PDF-1.7\n"
     offsets = []
     for i, obj in enumerate(objects, 1):
@@ -136,3 +143,10 @@ def digit_pdf(lines: list[str], tounicode: dict[int, str] | None = None, glyphs:
     out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offsets)
     out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
     return out
+
+
+def symbol_pdf(*, diamond=False, narrow=False, mapped=False, count=1):
+    """A made-up symbol font with no Unicode entry for its mark unless requested."""
+    shape = _rect(50, 100, 250 if narrow else 550, 600, diamond=diamond)
+    return digit_pdf(["* 12345"] * count, {ALT_TWO_GLYPH: "X"} if mapped else None,
+                     glyphs={"*": ALT_TWO_GLYPH}, symbol=shape)
