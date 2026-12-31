@@ -303,7 +303,24 @@ class RereadLinesTest(unittest.TestCase):
         reader = mock.Mock()
         many_from_one(reader)
         reader.recognize.return_value = text
-        return SimpleNamespace(_crnn=reader, _time_limit=None, _deadline=None)
+        return SimpleNamespace(_crnn=reader, _time_limit=None, _deadline=None, _keep_points=False)
+
+    def test_keeping_points_does_not_replace_a_checked_cell_number_with_its_neighbours(self):
+        doc = self.doc()
+        doc._keep_points = True
+        doc._crnn.recognize.side_effect = ["42 דבר", "12 דבר", "32 דבר", "63 ספר"]
+        first = ["12 דָבר", "12 דָבר", "32 | דָבר", "63 סָפל"]
+        lines = [OcrLine(text, [5, y, 70, y + 12]) for y, text in zip((5, 22, 39, 56), first)]
+        with mock.patch("heocr.contract.time_up", return_value=False):
+            self.assertEqual(texts(doc, Image.new("L", (100, 80), 255), lines), ["42 דבר", "12 דָבר", "32 דבר", "63 ספר"])
+
+    def test_cell_rejects_two_vowels_on_one_letter(self):
+        doc = self.doc()
+        doc._keep_points = True
+        doc._crnn.recognize.side_effect = ["ספר", "דבר"]
+        lines = [OcrLine("סֵַפר", [5, 5, 70, 17]), OcrLine("דָבר", [5, 22, 70, 34])]
+        with mock.patch("heocr.contract.time_up", return_value=False):
+            self.assertEqual(texts(doc, Image.new("L", (100, 40), 255), lines), ["ספר", "דָבר"])
 
     def test_each_line_is_cropped_with_a_margin_clamped_and_read(self) -> None:
         image = Image.new("L", (100, 60), 255)

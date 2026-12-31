@@ -12,7 +12,7 @@ from decimal import Decimal
 from functools import partial
 from itertools import islice
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from heocr import contract, progress as _progress
 from heocr.contract import MAX_PAGES, Document, Unread
@@ -96,7 +96,7 @@ def extract(
     ocr_psm: int = DEFAULT_PSM,
     tesseract: str | Sequence[str] | None = None,
     ocr_model: str | None = DEFAULT_MODEL,
-    ocr_pointed: bool = True,
+    ocr_pointed: bool | Literal["fullypointed"] = True,
     handwriting_lines: bool = True,
     handwriting_auto_page: bool = True,
     handwriting_auto_line: bool = False,
@@ -211,6 +211,9 @@ def extract(
     pointed model's frames, aligned to the letters as first read, or the pointed reader's whole reading where that is
     clearly surer (document flag ``pointed_lines_reread``, page signal ``ocr_pointed_lines``). With neither installed,
     the route record suggests installing the pointed model.
+    Set ``ocr_pointed="fullypointed"`` to use heocr-reader-fullypointed where the pointed reader would read.
+    For scans of pages that are pointed throughout. On partly pointed pages it can leave marks out.
+    For those, and for phone photos, keep the default reader.
     Set ``ocr_pointed=False`` to keep the default model and skip both.
     ``handwriting_auto_page`` checks for full-width notebook ruling before table recovery and
     compares ordinary Hebrew OCR with handwritten responses on worksheets. Notebook pages
@@ -478,6 +481,8 @@ def extract(
 
     _updates.check()
     started = contract._now()
+    if not isinstance(ocr_pointed, bool) and ocr_pointed != "fullypointed":
+        raise ValueError('ocr_pointed must be True, False or "fullypointed"')
     if handwriting_nc_half_char_lm and not (ocr and handwriting_lines and handwriting_nc):
         raise ValueError("handwriting_nc_half_char_lm needs OCR, handwriting lines and an NC handwriting reader")
     if handwriting_nc_line:
@@ -914,6 +919,8 @@ def extract(
     if doc._handwriting_nc and handwriting_nc_half_char_lm:
         doc._handwriting_nc_half_char_lm = True
         doc.options["ocr"]["handwriting_nc_half_char_lm"] = True
+    if ocr and ocr_pointed == "fullypointed":
+        doc.options["ocr"]["pointed_reader"] = ocr_pointed
     if ocr and _ocr_fallback_to_stock:
         doc._ocr_settings["fallback_to_stock"] = True
     if ocr_layout is not None:
@@ -1061,9 +1068,13 @@ def extract(
         doc._convert_settings = {"cmd": soffice, "timeout": convert_timeout or CONVERT_TIMEOUT} if convert else None
     reader = _readers().get(kind.format)
     if reader is None:
-        doc.unread.append(
-            Unread(scope="document", reason="format_not_supported", detail=f"no route for format {kind.format!r} yet")
-        )
+        detail = f"no route for format {kind.format!r} yet"
+        if kind.format in ("eml", "msg"):
+            detail = (
+                "HeOCR cannot read email messages. Print the message to PDF and try that PDF. "
+                "Save attachments separately and try those files directly."
+            )
+        doc.unread.append(Unread(scope="document", reason="format_not_supported", detail=detail))
         doc.flags.append("not_read")
         if text_form != _text_form.AS_READ:
             _text_form.apply_to_document(doc, text_form)
