@@ -1,0 +1,1 @@
+- On Hebrew scans, the text, Markdown and Word views can now put a detached list marker back beside its item when successive items share the same printed alignment. The recorded readings and boxes stay unchanged.

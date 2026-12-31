@@ -672,5 +672,59 @@ class RecordTest(unittest.TestCase):
         self.assertFalse(_parser().parse_args(["x.png", "--no-join-paragraphs"]).join_paragraphs)
 
 
+class DetachedMarkers(unittest.TestCase):
+    @staticmethod
+    def items(first="7.", second="8."):
+        return [(first, [470, 20, 490, 30]), ("הגינה תיפתח בבוקר", [310, 20, 450, 30]),
+                (second, [470, 40, 490, 50]), ("השער ייסגר בערב", [320, 40, 450, 50])]
+
+    def test_same_printed_line_in_the_three_views_only(self):
+        for first, second in [("7.", "8."), ("(1)", "(2)"), ("(א)", "(ב)"), ("ג.", "ד."), ("1.2.9", "1.2.10.")]:
+            lines = self.items(first, second)
+            for blocks in (each(lines), [block(lines)]):
+                with self.subTest(first=first, count=len(blocks)):
+                    doc, raw = make(blocks), make(blocks, join=False)
+                    before = raw.to_json()
+                    self.assertEqual(doc.text, f"{first} הגינה תיפתח בבוקר\n{second} השער ייסגר בערב\n")
+                    for phrase in (first + " הגינה", second + " השער"):
+                        self.assertIn(phrase, doc.markdown)
+                        self.assertIn(phrase, parts(doc)["word/document.xml"])
+                    self.assertEqual(doc.to_json(), before)
+                    self.assertEqual(raw.text, "\n".join(text for text, _ in lines) + "\n")
+
+    def test_never_infer_a_marker_or_join_different_lists(self):
+        for pair in [("7.", "9."), ("7.", ""), ("7", "8"), ("(7)", "8."), ("1.2.3", "1.3.4"), ("א.", "ג.")]:
+            with self.subTest(pair=pair):
+                blocks = each(self.items(*pair))
+                self.assertEqual(make(blocks).text, make(blocks, join=False).text)
+        one = each(self.items()[:2])
+        self.assertEqual(make(one).text, make(one, join=False).text)
+
+    def test_other_rows_columns_and_sources_stay_apart(self):
+        for case in ("above", "other edge", "votes", "contents", "typed", "row", "note", "second page", "number"):
+            lines = self.items()
+            if case == "above":
+                lines[0] = ("7.", [470, 10, 490, 19])
+            elif case == "other edge":
+                lines[2] = ("8.", [454, 40, 469, 50])
+            elif case == "votes":
+                lines.append(("נגד ההצעה", [100, 20, 180, 30]))
+            elif case == "contents":
+                lines[1] = ("הגינה החדשה ..... 25", lines[1][1])
+            elif case == "number":
+                lines[1] = ("3. הגינה החדשה", lines[1][1])
+            blocks = each(lines)
+            if case == "typed":
+                blocks[0].source = "text_layer"
+            elif case == "row":
+                blocks[1].flags.append("ocr_rows")
+            elif case == "note":
+                blocks[1].note_refs = [{"kind": "footnote", "id": "1", "offset": 2}]
+            elif case == "second page":
+                blocks[2].page = blocks[3].page = 1
+            with self.subTest(case=case):
+                self.assertEqual(make(blocks).text, make(blocks, join=False).text)
+
+
 if __name__ == "__main__":
     unittest.main()
