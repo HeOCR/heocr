@@ -27,6 +27,9 @@ line break where the page has one. So two lines are joined only when all of thes
 At the end of a column or a page, a paragraph goes on in the next one only when, besides this, its last line
 does not end a sentence and the next line is running text too, not a page's running head.
 
+A detached list marker and the words beside it can also share a printed line. For Hebrew scans, two
+successive items must show the same layout (``_detached_items``). Only their line breaks change.
+
 Every other line is shown as it was read. An empty line sets a paragraph apart from what is around it. Where all paragraphs of
 a column open with one first-line indent (``_indented_columns``), their lines stand together also when they are not joined.
 
@@ -570,6 +573,82 @@ def paragraphs(blocks: list["Block"], turns: dict | None = None) -> list[tuple["
     return out
 
 
+# A bare digit can be a transcript line number. Require punctuation or a
+# dotted path, and another independently read item of the same form.
+_ITEM = re.compile(r"\((?:[1-9][0-9]?|[א-ת])\)|(?:[א-ת]|[1-9][0-9]?)[.)]|[1-9][0-9]?(?:\.[0-9]{1,2}){1,3}\.?")
+_LETTERS = "אבגדהוזחטיכלמנסעפצקרשת"
+
+
+def _item_parts(text: str) -> tuple[str, int] | None:
+    """The marker's form (including the parent in a nested list) and last index."""
+    if not _ITEM.fullmatch(text):
+        return None
+    stem, _, last = text.strip("().").rpartition(".")
+    if stem:
+        return stem + ".", int(last)
+    form = "()" if text.startswith("(") else text[-1]
+    if last.isascii():
+        return form, int(last)
+    if last in _LETTERS:
+        return "א" + form, _LETTERS.index(last)
+    return None
+
+
+def _same_item(a: _Line, b: _Line) -> bool:
+    """A short marker at the right of a Hebrew line, on the same baseline."""
+    height, body = a.bottom - a.top, b.bottom - b.top
+    return (0 < 0.55 * body <= height <= 1.35 * body and 0 < a.width <= 7 * height
+            and 0 < b.start - a.end <= 3.5 * body and b.width >= 6 * body
+            and abs(a.middle - b.middle) <= 0.32 * min(height, body)
+            and bool(re.match(r'["״(]?[א-ת]{2}', b.text)) and len(_HEBREW.findall(b.text)) >= 7
+            and not (_LEADER.search(b.text) or _FIELD.match(b.text) or _NUMBER_END.search(b.text)
+                     or "|" in b.text or "₪" in b.text))
+
+
+def _detached_items(lines: list[_Line], relations: list[str], blocks: dict[int, "Block"]) -> set[int]:
+    """Pair already consecutive readings only at a repeated list edge.
+
+    Require two aligned items with successive indices. Their sequence can
+    veto a join but never supplies any text. Decline crowded pages and rows
+    with another possible reading, such as a neighbouring column of votes.
+    """
+    candidates = []
+    for i, (a, b) in enumerate(zip(lines, lines[1:])):
+        if a.typed or a.rows or len(a.shown) > 12 or a.start >= 0 or a.shown != a.text:
+            continue
+        marker = _item_parts(a.text)
+        if not marker:
+            continue
+        if (a.page is None or a.page != b.page or b.typed or b.rows or relations[i] == "join"
+                or (i and relations[i - 1] == "join") or not _same_item(a, b)
+                or any(blocks[item.block].note_refs or blocks[item.block].role != "body" for item in (a, b))):
+            continue
+        candidates.append((i, a, b, *marker))
+    if len(candidates) < 2:
+        return set()
+
+    pages: dict[int | None, list[_Line]] = {}
+    for line in lines:
+        pages.setdefault(line.page, []).append(line)
+
+    def clear(a: _Line, b: _Line) -> bool:
+        page = pages[a.page]
+        return len(page) <= 150 and not any(other is not a and other is not b and other.top <= b.middle <= other.bottom
+                                            for other in page)
+
+    joins: set[int] = set()
+    for n, (i, a, b, family, value) in enumerate(candidates):
+        for j, c, d, other, number in candidates[n + 1:n + 5]:
+            if j - i > 14 or c.page != a.page:
+                break
+            h = min(b.bottom - b.top, d.bottom - d.top)
+            if (family == other and number == value + 1 and 1.1 * h < c.middle - a.middle < 22 * h
+                    and abs(c.start - a.start) <= h and abs(d.start - b.start) <= h and clear(a, b) and clear(c, d)):
+                joins.update((i, j))
+                break
+    return joins
+
+
 def _segment(blocks: list["Block"], order: dict[int, int], turns: dict) -> list[tuple["Block", bool]]:
     """One stretch of neighbouring OCR text blocks, which may run over several pages."""
     pages: dict[int | None, list] = {}
@@ -590,21 +669,32 @@ def _segment(blocks: list["Block"], order: dict[int, int], turns: dict) -> list[
     _measure(lines)
     columns = _indented_columns(lines)
     relations = _relations(lines, columns)
-    if "join" not in relations and not columns:
-        return [(block, False) for block in blocks]
-    words = _vocabulary(lines)
     by_index = {order[id(block)]: block for block in blocks}
+    detached = _detached_items(lines, relations, by_index)
+    grouped = "join" in relations or bool(columns)
+    if not grouped:
+        if not detached:
+            return [(block, False) for block in blocks]
+        # Keep the original block boundaries except at the confirmed spaces.
+        relations = ["keep" if a.block == b.block else "break" for a, b in zip(lines, lines[1:])]
+    for i in detached:
+        relations[i] = "join"
+    words = _vocabulary(lines)
     out: list[tuple[Block, bool]] = []
     start = 0
     for k in range(1, len(lines) + 1):
         if k == len(lines) or relations[k - 1] == "break" or lines[k].page != lines[k - 1].page and relations[k - 1] != "join":
             first = by_index[lines[start].block]
+            if not grouped and not any(i in detached for i in range(start, k - 1)):
+                out.append((first, False))
+                start = k
+                continue
             block = copy.copy(first)
             block.text = _paragraph_text(lines[start:k], relations[start:k - 1], words)
             block.lines = None
             block.bbox = None
             block.flags = list(first.flags)
-            out.append((block, True))
+            out.append((block, grouped))
             start = k
     return out
 
