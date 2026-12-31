@@ -6,8 +6,8 @@ Each table is written 1 to 1 as the record holds it:
   table. Rows are padded to the table's width, so every row has the same number of fields.
 - **Spans:** a merged cell's text sits at its top-left (start) position. In CSV the positions it covers are empty
   strings. In XLSX they are a real merge (``mergeCells``).
-- **Text** is written exactly as read, always as a string: never parsed as a number or date, so "007", "1,250" and
-  "12.3.1980" stay as printed. Line breaks inside a cell are kept; characters XML cannot hold are dropped (XLSX only).
+- **Values:** CSV keeps the verbatim field. Excel gets numbers with display formats for unambiguous amounts.
+  Other text, including dates, is an inline string, never a formula. Line breaks inside a cell are kept; characters XML cannot hold are dropped (XLSX only).
 - **Direction:** a right-to-left table's sheet is shown right to left (``sheetView rightToLeft``), so column A,
   logical column 0, is on the right, as on the page.
 
@@ -25,6 +25,8 @@ from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape, quoteattr
 
 from heocr.docx.writer import _FIXED_TIME, _clean, _grid, _is_rtl
+from heocr.xlsx_amount import amount, column_context
+from heocr.xlsx_layout import REVIEW, Styles, dimensions, source_prompt
 
 if TYPE_CHECKING:  # pragma: no cover
     from heocr.contract import Block, Document
@@ -72,7 +74,10 @@ def tables(doc: "Document") -> list["Block"]:
 def table_grid(block: "Block") -> tuple[list[list[str]], list[tuple[int, int, int, int]]]:
     """The table as a full grid of strings (logical columns, start first) and its merges as (row, col, rowspan,
     colspan), each covering more than one position."""
-    rows = _grid(block.cells or [])
+    return _expand(_grid(block.cells or []))
+
+
+def _expand(rows):
     width = max((sum(span for _, _, span in row) for row in rows), default=0)
     grid = [[""] * width for _ in rows]
     merges = []
@@ -110,18 +115,41 @@ def _ref(row: int, col: int) -> str:
     return f"{_column(col)}{row + 1}"
 
 
-def _sheet(block: "Block", default_rtl: bool) -> str:
-    grid, merges = table_grid(block)
+def _sheet(block: "Block", default_rtl: bool, styles, name, heading, outside) -> str:
+    layouts = _grid(block.cells or [])
+    grid, merges = _expand(layouts)
     rtl = _is_rtl(" ".join(" ".join(row) for row in grid), block.direction, default_rtl)
+    widths, heights = dimensions(grid, merges)
+    contexts = [column_context(col) for col in zip(*grid)]
+    cols = "".join(f'<col min="{j}" max="{j}" width="{width}" customWidth="1"/>'
+                   for j, width in enumerate(widths, 1))
+    cols = f"<cols>{cols}</cols>" if cols else ""
     rows = []
-    for r, row in enumerate(grid):
+    review = False
+    for r, (row, layout) in enumerate(zip(grid, layouts)):
         cells = []
-        for c, text in enumerate(row):
-            if not text:
-                continue
-            value = escape(_clean(text))
-            cells.append(f'<c r="{_ref(r, c)}" t="inlineStr"><is><t xml:space="preserve">{value}</t></is></c>')
-        rows.append(f'<row r="{r + 1}">{"".join(cells)}</row>')
+        c = 0
+        for kind, cell, span in layout:
+            if kind == "cell" and cell is not None:
+                text = row[c]
+                flagged = not REVIEW.isdisjoint(cell.flags)
+                review |= flagged
+                value = None
+                if not flagged and span == cell.rowspan == 1 and r >= (block.header_rows or 0):
+                    value = amount(text, contexts[c])
+                address = _ref(r, c)
+                if value:
+                    number, pattern = value
+                    cells.append(f'<c r="{address}" s="{styles.number(pattern)}" t="n"><v>{number}</v></c>')
+                elif text:
+                    # Do not let an initial =, +, - or @ turn an input string into a formula.
+                    cells.append(f'<c r="{address}" s="{2 if flagged else 1}" t="inlineStr">'
+                                 f'<is><t xml:space="preserve">{escape(_clean(text))}</t></is></c>')
+                elif flagged:
+                    cells.append(f'<c r="{address}" s="2"/>')
+            c += span
+        rows.append(f'<row r="{r + 1}" ht="{heights[r]}" customHeight="1">{"".join(cells)}</row>')
+    prompt = source_prompt(name, heading, review, outside)
     view = '<sheetView workbookViewId="0"' + (' rightToLeft="1"' if rtl else "") + "/>"
     merged = ""
     if merges:
@@ -129,12 +157,16 @@ def _sheet(block: "Block", default_rtl: bool) -> str:
         merged = f'<mergeCells count="{len(merges)}">{refs}</mergeCells>'
     return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
             '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-            f"<sheetViews>{view}</sheetViews><sheetData>{''.join(rows)}</sheetData>{merged}</worksheet>")
+            f"<sheetViews>{view}</sheetViews>{cols}<sheetData>{''.join(rows)}</sheetData>{merged}{prompt}</worksheet>")
 
 
 def _sheet_name(block: "Block", number: int) -> str:
     """'Table 3' or 'Table 3 p12' (page from 1); at most 31 characters, as Excel allows."""
-    name = f"Table {number}" + (f" p{block.page + 1}" if block.page is not None else "")
+    name = f"Table {number}"
+    if block.slide is not None:
+        name += f" s{block.slide}"
+    elif block.page is not None:
+        name += f" p{block.page + 1}"
     return name[:31]
 
 
@@ -142,11 +174,18 @@ def to_xlsx(doc: "Document") -> bytes:
     """Every table in ``doc`` as a sheet of one workbook (an empty workbook has one empty sheet)."""
     blocks = tables(doc)
     default_rtl = bool(getattr(doc, "_rtl", True))
-    sheets = [(_sheet_name(b, i + 1), _sheet(b, default_rtl)) for i, b in enumerate(blocks)]
+    styles = Styles()
+    outside = any(b.kind != "table" and b.text.strip() for b in doc.blocks)
+    titles = {id(b): prev.text for prev, b in zip(doc.blocks, doc.blocks[1:])
+              if prev.kind == "heading" and b.kind == "table" and prev.page == b.page}
+    sheets = []
+    for i, block in enumerate(blocks, 1):
+        name = _sheet_name(block, i)
+        sheets.append((name, _sheet(block, default_rtl, styles, name, titles.get(id(block)), outside)))
     if not sheets:
         sheets = [("Table 1", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
                    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-                   "<sheetData/></worksheet>")]
+                   f'<sheetData/>{source_prompt("Table 1", "", False, outside)}</worksheet>')]
     ns = "http://schemas.openxmlformats.org"
     parts = {
         "[Content_Types].xml": (
@@ -156,6 +195,7 @@ def to_xlsx(doc: "Document") -> bytes:
             '<Default Extension="xml" ContentType="application/xml"/>'
             '<Override PartName="/xl/workbook.xml" '
             'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
             + "".join(f'<Override PartName="/xl/worksheets/sheet{i + 1}.xml" '
                       'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
                       for i in range(len(sheets)))
@@ -172,9 +212,11 @@ def to_xlsx(doc: "Document") -> bytes:
             + "".join(f"<sheet name={quoteattr(name)} sheetId=\"{i + 1}\" r:id=\"rId{i + 1}\"/>"
                       for i, (name, _) in enumerate(sheets))
             + "</sheets></workbook>"),
+        "xl/styles.xml": styles.xml(),
         "xl/_rels/workbook.xml.rels": (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
             f'<Relationships xmlns="{ns}/package/2006/relationships">'
+            f'<Relationship Id="styles" Type="{ns}/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
             + "".join(f'<Relationship Id="rId{i + 1}" Type="{ns}/officeDocument/2006/relationships/worksheet" '
                       f'Target="worksheets/sheet{i + 1}.xml"/>' for i in range(len(sheets)))
             + "</Relationships>"),

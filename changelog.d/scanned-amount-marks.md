@@ -1,1 +1,0 @@
-- **Scanned tables can flag a doubtful sign or a missing decimal point.** When a separate mark beside or between the digits conflicts with the reading, the record identifies the cell and the mark to check. The extracted text stays as read.
