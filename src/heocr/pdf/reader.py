@@ -6617,7 +6617,7 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
     """Table blocks for unruled tables found in an OCR result, their cells in rows. Returns the
     blocks and their characters. With ``image``, the page they were found on, a line model reads the cells, unless
     ``found`` has their text already, as ``crnn.read_row_tables`` gives it."""
-    from heocr.ocr import crnn
+    from heocr.ocr import crnn, table_signs
 
     if image is not None and tables:
         doc = crnn.table_document(doc, engine)
@@ -6649,7 +6649,14 @@ def _ocr_row_tables(doc: Document, index: int, engine, tables: list[TableRows], 
                                              bbox=[round(v * to_pt, 2) for v in refused["bbox"]],
                                              detail="check the digits against the scan"))
                 if entries:
-                    cells[r][c].flags.append(crnn.NUMBER_FLAG)
+                    uncertain = next((e for e in entries if e.get(table_signs.FLAG)), None)
+                    if uncertain:
+                        cells[r][c].flags.append(table_signs.FLAG)
+                        doc.unread.append(Unread(scope="block", reason=table_signs.FLAG, page=index,
+                                                 bbox=[round(v * to_pt, 2) for v in uncertain["bbox"]],
+                                                 detail=f"row {r}, column {c}: check the leading figure or sign"))
+                    if any(not entry.get(table_signs.FLAG) or entry["first"] != entry["second"] for entry in entries):
+                        cells[r][c].flags.append(crnn.NUMBER_FLAG)
                     differ += [{**entry, "bbox": [round(v * to_pt, 2) for v in entry["bbox"]], "row": r, "column": c} for entry in entries]
         for row, pieces in zip(cells, table.rows):
             for cell, held in zip(row, pieces):
@@ -6849,6 +6856,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
     ``offset`` (points) places an image that is a crop of the page (an image region, T6).
     ``text_scale`` enables tight, padded text crops inside rectified cells.
     """
+    from heocr.ocr import table_signs
     from heocr.ocr.crnn import table_document
     from heocr.ocr.plusminus import checked_reading, number_value
 
@@ -7090,6 +7098,20 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                         final_nuns["ו", "ן"] += corrected.count("ן") - text.count("ן")
                         text = corrected
                         cell_flags.append(repairs.OCR_CELL_FINAL_NUN.rule_id)
+                if table_signs.enabled(doc._crnn) and not in_cell:
+                    checked_text, unsure = table_signs.check(crop, text, tesseract_text, isolated=True)
+                    if checked_text != text:
+                        text = checked_text
+                        if cell_crnn:
+                            cell_crnn = False
+                            cell_flags.remove("crnn_cell_read")
+                        if "table_cell_sign_checked" not in cell_flags:
+                            cell_flags.append("table_cell_sign_checked")
+                    if unsure and table_signs.FLAG not in cell_flags:
+                        cell_flags.append(table_signs.FLAG)
+                        doc.unread.append(Unread(scope="block", reason=table_signs.FLAG, page=index,
+                                                 bbox=cell_bbox.copy(),
+                                                 detail=f"row {len(rows)}, column {len(out_row)}: check the leading figure or sign"))
                 first_kept = None
                 if flagger is not None:
                     first_kept = {"model": "crnn" if cell_crnn else engine.lang, "text": text,

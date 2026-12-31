@@ -346,13 +346,15 @@ def with_point(first: str, unsure: str) -> str | None:
     return first.replace(theirs[0], ours[0]) if theirs[0] in (whole, whole.replace(",", "")) else None
 
 
-def _points_seen(reader, image, lines, boxes, refused) -> dict[int, LineReading]:
+def _points_seen(reader, image, lines, boxes, refused, observed=None) -> dict[int, LineReading]:
     """The ``refused`` cells whose number has a decimal point by the model (``with_point``), by their place in ``lines``."""
     asked = [k for k in refused if len(found := figures(lines[k].text)) == 1 and "." not in found[0] and len(found[0]) > 1
              and not any(word.inserted for word in lines[k].words)]
     if not asked or not isinstance(reader, CrnnReader):
         return {}
-    unsure = zip(asked, reader.read_many([image.crop(boxes[k]) for k in asked], gated=False))
+    unsure = list(zip(asked, reader.read_many([image.crop(boxes[k]) for k in asked], gated=False)))
+    if observed is not None:
+        observed.update((k, r.text) for k, r in unsure if r is not None)
     return {k: LineReading(text, reading.figures, confidence=reading.confidence)
             for k, reading in unsure if reading and (text := with_point(lines[k].text, reading.text))}
 
@@ -1811,7 +1813,7 @@ def _apart_at_boxes(image, line, text: str) -> str:
     return text
 
 
-def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> list[LineReading] | None:
+def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None, observed=None) -> list[LineReading] | None:
     """Read OCR lines (boxes in pixels of ``image``) with the CRNN; None when any line cannot be read.
 
     Used for table cells, where Tesseract found the lines. A line Tesseract read as blank stays blank (a CRNN
@@ -1837,7 +1839,10 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> 
         if getattr(reader, "sha256", None) == TABLE_LINE_READER.sha256:
             options["refused"] = {}
     found = dict(zip(to_read, reader.read_many([image.crop(boxes[k]) for k in to_read], **options)))
-    pointed = {} if whole_rows or not _settles_words(reader) else _points_seen(reader, image, lines, boxes, [k for k in to_read if found[k] is None])
+    if observed is not None:
+        observed.update((k, r.text) for k, r in found.items() if r is not None)
+    pointed = {} if whole_rows or not _settles_words(reader) else _points_seen(
+        reader, image, lines, boxes, [k for k in to_read if found[k] is None], observed)
     readings = []
     read_any = False
     above = partial(_goes_on_from_english, texts=[line.text for line in lines], boxes=[line.bbox for line in lines],
@@ -1903,6 +1908,7 @@ def read_row_tables(doc, image, tables) -> dict[int, tuple[str | None, dict | No
     id, with the entry for ``checks.number_readings`` where its figures differ from Tesseract's. A piece that keeps Tesseract's
     text, for the same reasons as a line, is not in it, or with None for a text if the two read other figures there.
     The last entry holds the figures the model saw before settling its text against Tesseract."""
+    from heocr.ocr import table_signs
     from heocr.ocr.tesseract import OcrLine
 
     pieces, cells = [], []
@@ -1911,7 +1917,8 @@ def read_row_tables(doc, image, tables) -> dict[int, tuple[str | None, dict | No
         cells += [id(cell)] * len(inside)
     lines = [OcrLine(piece.text, piece.bbox, [word.confidence for word in piece.words], words=list(piece.words)) for piece in pieces]
     seen = [k for k, line in enumerate(lines) if (box := line_box(image, line.bbox, 1.0, CROP_MARGIN_X, CROP_MARGIN_Y))[0] < box[2] and box[1] < box[3]]
-    readings = reread_lines(doc, image, [lines[k] for k in seen], cells=[cells[k] for k in seen]) if seen else None
+    observed = {} if seen and table_signs.enabled(doc._crnn) else None
+    readings = reread_lines(doc, image, [lines[k] for k in seen], cells=[cells[k] for k in seen], observed=observed) if seen else None
     out = {}
     for k, reading in zip(seen, readings or ()):
         line = lines[k]
@@ -1923,6 +1930,22 @@ def read_row_tables(doc, image, tables) -> dict[int, tuple[str | None, dict | No
             continue
         entry = number_reading([(word.text, word.confidence) for word in line.words], line.text, reading, line.bbox) if figures_differ(line.text, reading.text) or any(reading.signs) else None
         out[id(pieces[k])] = reading.text, entry, reading.figures
+    if observed is not None:
+        for i, k in enumerate(seen):
+            line = lines[k]
+            key = id(pieces[k])
+            chosen, entry, digits = out.get(key, (None, None, ()))
+            if not any(ch.isdigit() for ch in chosen or line.text):
+                continue
+            box = line_box(image, line.bbox, 1.0, CROP_MARGIN_X, CROP_MARGIN_Y)
+            raw = observed.get(i, "")
+            checked, unsure = table_signs.check(image.crop(box), chosen or line.text, line.text, raw)
+            if checked != (chosen or line.text):
+                out.pop(key, None)  # the first reading was right, including its separator
+            elif unsure:
+                note = entry or {"first": line.text, "second": raw or line.text, "first_confidence": None,
+                                 "second_confidence": None, "second_model": "crnn", "bbox": line.bbox, "used": False}
+                out[key] = chosen, {**note, table_signs.FLAG: True}, digits
     return {**out, **_read_headed_rows(doc, image, tables)}
 
 
