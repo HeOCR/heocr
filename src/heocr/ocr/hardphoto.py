@@ -92,12 +92,20 @@ def read(engine, image, found, dpi: int, more=lambda: True, count=lambda total: 
     every = list(range(len(found)))
     lines = again(every, sharp)
     try:
-        other = softer
+        other, previous = softer, {}
         if lines and more() and sum(map(_surely, lines.values())) / len(lines) < PAGE_SURE:
-            lines, other = _page_again(found, lines, again)
+            lines, other, previous = _page_again(found, lines, again)
         doubtful = [i for i in every if i not in lines or _surely(lines[i]) < PIECE_SURE]
         if doubtful and more():
-            for i, line in again(doubtful, other, leaning).items():
+            # With no lean the retry uses exactly the earlier cut. Keep successful readings
+            # from that preparation, but try missing lines and genuinely different cuts again.
+            reused = {i: previous[i] for i in doubtful if i in previous and not lean[id(found[i])]}
+            retry = [i for i in doubtful if i not in reused]
+            fresh = again(retry, other, leaning) if retry else {}
+            for i in doubtful:
+                line = reused.get(i) or fresh.get(i)
+                if line is None:
+                    continue
                 first = lines.get(i)
                 if first is None or _surely(line) > _surely(first) and _letters(line) >= KEEPS * _letters(first):
                     lines[i] = line
@@ -107,7 +115,8 @@ def read(engine, image, found, dpi: int, more=lambda: True, count=lambda total: 
 
 
 def _page_again(found, lines, again):
-    """The page's lines from the preparation that suits it best, by a few long pieces, and the one to read doubtful pieces from."""
+    """The page's lines from the preparation that suits it best, by a few long pieces, the one to read doubtful pieces from,
+    and the readings already made with that preparation."""
     long = sorted(range(len(found)), key=lambda i: -found[i].width / max(found[i].height, 1) ** 0.5)[:TRIED]
 
     def sure(read):
@@ -116,9 +125,9 @@ def _page_again(found, lines, again):
     tried = {way: again(long, way) for way in (softer, plain, None)}  # None: as it was photographed
     best = max(tried, key=lambda way: sure(tried[way]))
     if sure(tried[best]) <= sure(lines) + BETTER:
-        return lines, softer
+        return lines, softer, tried[softer]
     rest = [i for i in range(len(found)) if i not in long]
-    return {**tried[best], **(again(rest, best) if rest else {})}, sharp
+    return {**tried[best], **(again(rest, best) if rest else {})}, sharp, lines
 
 
 ROWS = 24  # rows a piece's height is measured in
