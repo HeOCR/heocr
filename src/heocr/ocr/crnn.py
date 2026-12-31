@@ -658,9 +658,10 @@ class CrnnReader:
         return readings if word_confidence else [None if reading is None else reading.text for reading in readings]
 
     def read_many(self, crops, *, word_confidence=False, alternatives=True, convention_evidence=None,
-                  progress=None, gated=True) -> list[LineReading | None]:
+                  progress=None, gated=True, refused=None) -> list[LineReading | None]:
         """Read many line crops: each line's text and figures, or None below the model's minimum confidence, unless ``gated`` is false.
 
+        If supplied, the refused mapping receives below-limit readings by input position.
         Dynamic batches group at most BATCH_LINES crops of similar widths and
         keep scores inside each crop's unpadded frames. ``progress`` is called with the number of lines read after each batch.
         """
@@ -673,6 +674,9 @@ class CrnnReader:
             if self.pointing_prior is not None:
                 readings = self.pointing_prior.reread(self, frames, readings, tags)
             for i, line, reading in zip(group, frames, readings, strict=True):
+                if refused is not None and reading is None:
+                    # Decode the existing frames only. Never admit this text through the gate.
+                    refused[i] = self._read(line, gated=False)
                 results[i] = self._with_high(reading, crops[i], line)
             read += len(group)
             if progress is not None:
@@ -1803,7 +1807,8 @@ def _apart_at_boxes(image, line, text: str) -> str:
     return text
 
 
-def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> list[LineReading] | None:
+def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None,
+                 refused_cell=None) -> list[LineReading] | None:
     """Read OCR lines (boxes in pixels of ``image``) with the CRNN; None when any line cannot be read.
 
     Used for table cells, where Tesseract found the lines. A line Tesseract read as blank stays blank (a CRNN
@@ -1811,6 +1816,7 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> 
     character for, or where the model saw nothing keeps Tesseract's text (with the decimal point of the model's number, ``with_point``),
     and a group where the CRNN read no line, a line whose box is empty, or an expired time limit leaves the
     whole group to Tesseract. ``cells`` says which cell each line is in, when they are not all of one.
+    For an isolated line, refused_cell can collect a below-limit alternative for review after number checks.
     """
     from heocr.contract import time_up
 
@@ -1823,6 +1829,11 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> 
         boxes.append(box)
     to_read = [k for k, line in enumerate(lines) if line.text.strip()]
     options = {"convention_evidence": [lines[k].text for k in to_read]} if getattr(reader, "convention_aware", False) is True else {}
+    if refused_cell is not None and cells is None and len(lines) == 1:
+        from heocr.models import TABLE_LINE_READER
+
+        if getattr(reader, "sha256", None) == TABLE_LINE_READER.sha256:
+            options["refused"] = refused_cell
     found = dict(zip(to_read, reader.read_many([image.crop(boxes[k]) for k in to_read], **options)))
     pointed = {} if whole_rows or not _settles_words(reader) else _points_seen(reader, image, lines, boxes, [k for k in to_read if found[k] is None])
     readings = []
