@@ -72,6 +72,11 @@ class LineReading:
 
 
 class ReconsiderTest(TestCase):
+    def setUp(self):  # these pictures are blank stand-ins for a line: test_writing_ink.py tests what an image can hold
+        guard = patch.object(handwriting_lines.writing_ink, "judge", return_value=handwriting_lines.writing_ink.YES)
+        guard.start()
+        self.addCleanup(guard.stop)
+
     def run_with(self, doc, reader, image=None, print_line=None):
         printed_line = (print_line, "onnxruntime stand-in") if print_line else None
         with patch.object(handwriting_lines, "_reader", return_value=reader), \

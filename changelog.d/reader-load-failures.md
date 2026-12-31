@@ -1,0 +1,1 @@
+- If the photo reader cannot open, HeOCR warns you and reads the page the ordinary way. On handwritten pages, it now tells you whether the tool that finds the lines or the one that reads them failed to load.

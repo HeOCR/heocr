@@ -16,7 +16,7 @@ HeOCR is a community project that makes heavy use of AI coding agents. A person 
 ## Licences
 
 - **heocr is Apache-2.0.** By contributing you agree your contribution is licensed the same way.
-- **The core installs only permissive dependencies** (defusedxml, pypdfium2, Pillow).
+- **The core installs only permissive dependencies** (see the dependencies in [pyproject.toml](pyproject.toml)).
   - A copyleft or non-commercial dependency never enters the default install or a default route.
   - A tool under such a licence may only be an optional, external program that heocr finds and calls (as with Tesseract and LibreOffice), never bundled.
   - Any new dependency is added to the audit in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
@@ -34,10 +34,18 @@ HeOCR is a community project that makes heavy use of AI coding agents. A person 
 
 ## Working on the code
 
+From the root of your clone, use Python 3.11 or newer. On macOS and Linux,
+use `python3` in the first command if your shell has no `python` command.
+
 ```sh
 python -m venv .venv && .venv/bin/pip install -e ".[test]"
 .venv/bin/python -m unittest discover -s tests -t .
 ```
+
+The checkout omits models that ship in the PyPI wheel. You can run the
+tests without downloading them. To try OCR on a scan yourself, see the
+[install guide](docs/guide.md#install) for the difference between a
+checkout and the wheel.
 
 - **Run the suite in a fresh virtual environment** with the declared dependencies only before a pull request; that is how CI runs it.
 - **With the `test` extra installed** (`jsonschema`), every record the suite produces is also checked against the record's JSON Schema.

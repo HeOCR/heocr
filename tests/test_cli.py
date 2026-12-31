@@ -48,6 +48,26 @@ class CliTest(unittest.TestCase):
         self.assertNotIn("input.bin", out.read_text(encoding="utf-8"))
         self.assertIn("unread: format_not_supported", err.getvalue())
 
+    def test_unrecognized_input_gives_a_next_step(self) -> None:
+        for data, hint in (
+            (b"", "empty"),
+            (b"\x00\xff", "open the file"),
+            (b"some plain text", "plain text"),
+        ):
+            with self.subTest(data=data):
+                self.input.write_bytes(data)
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+                    self.assertEqual(main([str(self.input), "-f", "json"]), 0)
+                payload = json.loads(out.getvalue())
+                self.assertEqual(payload["blocks"], [])
+                self.assertIn("not_read", payload["flags"])
+                item = payload["unread"][0]
+                self.assertEqual(item["reason"], "format_not_supported")
+                self.assertIn(hint, item["detail"].lower())
+                self.assertIn(item["detail"], err.getvalue())
+                self.assertNotIn(self.input.name, item["detail"])
+
     def test_pdf_from_standard_input(self) -> None:
         from unittest import mock
 
@@ -183,6 +203,7 @@ class CliTest(unittest.TestCase):
         with mock.patch.object(heocr.cli, "extract", return_value=doc), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             self.assertEqual(main([str(self.input), "-q"]), 0)
         self.assertIn("ppocrv5_mobile_det.onnx", err.getvalue())
+        self.assertIn("could not be opened", err.getvalue())
         self.assertIn("heocr --download-model ppocrv5_mobile_det", err.getvalue())
         self.assertNotIn("download-model auto", err.getvalue())
 
