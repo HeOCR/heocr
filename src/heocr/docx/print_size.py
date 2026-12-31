@@ -1,0 +1,141 @@
+"""Estimate editable body styles from the geometry of OCR lines, in points."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass
+from statistics import median
+from unicodedata import category
+
+
+@dataclass(frozen=True)
+class Measure:
+    # Word stores a font size in half-points and a minimum line height in twips.
+    size: int
+    leading: int
+
+
+@dataclass
+class Layout:
+    styles: dict[str, Measure]
+    pages: dict[int, str]
+    margins: tuple[int, int, int, int]  # top, right, bottom, left in twips
+    wraps: dict[int, set[tuple[str, str]]]
+
+
+def _sample(line, width, height):
+    text = line.text.strip()
+    if not line.bbox or len(text) < 18 or sum(c.isalpha() for c in text) < len(text) / 2:
+        return None
+    x, y, right, bottom = line.bbox
+    if not (0 <= x < right <= width + 1 and 0 <= y < bottom <= height + 1
+            and 3 <= bottom - y <= 32 and right - x >= width / 4):
+        return None
+    # A point under a letter takes no horizontal space. The vertical box can
+    # include it, and can even overlap the neighbouring line.
+    count = sum(category(c)[0] not in "MC" for c in text)
+    return (right - x) / count
+
+
+def _measure(heights, advances, pitches):
+    if len(heights) < 8 or len(pitches) < 4:
+        return None
+    pitch = median(pitches)
+    if sum(abs(v - pitch) <= .2 * pitch for v in pitches) * 3 < 2 * len(pitches):
+        return None
+    # Ordinary running text averages about half an em per character.
+    # Require support from both the line height and the distance to the next
+    # line. A wide word gap alone must not enlarge the type.
+    size = min(2 * median(advances), 1.2 * median(heights), pitch / 1.15)
+    half_points = min(32, max(16, round(2 * size)))
+    return Measure(half_points, min(32, max(16, round(2 * pitch))) * 10)
+
+
+def _edge(values):
+    # A short last line and a lone mark in the margin give poor page edges.
+    return sorted(values)[len(values) // 20]
+
+
+def _continued(first, second):
+    # Only a pair of long runs of letters inside one block. Keep tabbed
+    # forms, numbers, labels, verse and the ends of sentences separate.
+    a, b = first.text.rstrip(), second.text.lstrip()
+    return (a and b and (a[-1].isalpha() or a[-1] == ",") and b[0].isalpha()
+            and all(len(t.split()) >= 5 and sum(c.isalpha() for c in t) >= 24
+                    and "\t" not in t and "  " not in t and not any(c.isdigit() for c in t)
+                    for t in (a, b)))
+
+
+def measure(doc) -> Layout | None:
+    """Choose one style unless ample, consistent measurements show a size change."""
+    if not doc.pages or any(page.route != "ocr" for page in doc.pages):
+        return None
+    blocks = defaultdict(list)
+    for block in doc.blocks:
+        if block.kind == "text" and block.role == "body" and block.source == "ocr":
+            blocks[block.page].append(block)
+
+    pages = {}
+    wraps = defaultdict(set)
+    edges = []
+    usable = []
+    for page in doc.pages:
+        w, h = page.width, page.height
+        if not (180 <= w < h) or {"ocr_page_turned", "hw_page_turned"} & set(page.flags):
+            continue
+        usable.append(page.index)
+        boxes, advances, pitches = [], [], []
+        for block in blocks[page.index]:
+            previous = None
+            for line in block.lines or ():
+                advance = _sample(line, w, h)
+                if advance is None:
+                    previous = None
+                    continue
+                x, y, right, bottom = line.bbox
+                boxes.append(line.bbox)
+                advances.append(advance)
+                if previous:
+                    a, b, c, d = previous.bbox
+                    # Centre distance within one column, never across a gutter.
+                    pitch = (y + bottom - b - d) / 2
+                    if 7 <= pitch <= 32 and min(right, c) - max(x, a) >= w / 5:
+                        pitches.append(pitch)
+                        if (doc._join_paragraphs and not block.label and "ocr_rows" not in block.flags
+                                and max(abs(x - a), abs(right - c)) <= pitch and _continued(previous, line)):
+                            wraps[page.index].add((previous.text, line.text))
+                previous = line
+        style = _measure([b - y for _, y, _, b in boxes], advances, pitches)
+        if style:
+            pages[page.index] = style, len(pitches)
+            edges.append((_edge([y for _, y, _, _ in boxes]), _edge([w - r for _, _, r, _ in boxes]),
+                          _edge([h - b for _, _, _, b in boxes]), _edge([x for x, _, _, _ in boxes])))
+    if not pages:
+        return None
+
+    # Pick an observed style close to the document median. Averaging two
+    # very different pages would produce a size printed on neither of them.
+    middle = median(s.size for s, _ in pages.values())
+    normal, _ = min(pages.values(), key=lambda pair: (abs(pair[0].size - middle), -pair[1]))
+    styles = {"ScanBody": normal}
+    names = dict.fromkeys(usable, "ScanBody")
+    for index, (style, pairs) in pages.items():
+        if pairs >= 8 and abs(style.size - normal.size) >= 5 and abs(style.leading - normal.leading) >= 30:
+            name = f"ScanBody{style.size}L{style.leading}"
+            styles[name] = style
+            names[index] = name
+    # The output sheet is A4. Keep its printable area at least as wide as
+    # before, including for tables. Never put body text in the header area.
+    margins = tuple(min(1440, max(720, round(2 * median(side)) * 10)) for side in zip(*edges))
+    return Layout(styles, names, margins, wraps)
+
+
+def paragraphs(text, wraps):
+    """Reflow measured continuations without changing the order of any words."""
+    pending = []
+    for line in text.split("\n"):
+        if pending and (pending[-1], line) not in wraps:
+            yield " ".join(pending)
+            pending = []
+        pending.append(line)
+    yield " ".join(pending)

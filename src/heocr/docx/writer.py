@@ -5,8 +5,8 @@ It holds what ``Document.text`` holds, in the same order, laid out the way a Wor
 
 - **Paragraphs** right to left (``w:bidi``; left to right when OCR read a page whose letters are
   Latin, see ``_ocr_rtl``), with right-to-left runs (``w:rtl``) for Hebrew and Arabic
-  script, and Arial, which has Hebrew letters on Windows, macOS and in Google Docs, at 12 pt for both
-  Latin and complex script (``w:sz``, ``w:szCs``). Line breaks in a block become ``w:br``, tabs ``w:tab``.
+  script, and Arial. The default size is 12 pt. Measurable scans use paragraph styles based on the
+  printed lines for both Latin and complex script (``w:sz``, ``w:szCs``).
 - **Headings** in the built-in styles Heading 1 to Heading 6 (deeper levels in Heading 6), so Word's
   navigation pane and table of contents find them.
 - **List items** with their labels, as read ("1.1.", "(א)"), written as text: a label Word numbered
@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape, quoteattr
 
 from heocr.contract import MAX_SPAN
+from heocr.docx.print_size import Layout, measure, paragraphs
 from heocr.paragraphs import view_blocks
 # The roles in the body flow, and the sections after it with their titles, as ``Document.text`` has them.
 from heocr.render import _INLINE_ROLES, _SECTIONS, with_redactions
@@ -340,7 +341,8 @@ def _labelled(block: "Block") -> str:
     return f"{block.label}{joiner}{block.text}"
 
 
-def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = "", around: bool | None = None) -> list[str]:
+def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = "", around: bool | None = None,
+           layout: Layout | None = None) -> list[str]:
     """The block's XML; a page break before it, if asked, on its first paragraph."""
     if block.kind == "figure":
         return []
@@ -362,6 +364,12 @@ def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = ""
     if block.kind == "heading":
         level = min(max(block.level or 1, 1), 6)
         return [_paragraph(text, rtl, style=f"Heading{level}", page_break=page_break)]
+    if (layout and block.page in layout.pages and block.kind == "text"
+            and block.source == "ocr" and block.role == "body"):
+        scan_style = layout.pages[block.page]
+        wraps = layout.wraps.get(block.page, ())
+        return [_paragraph(piece, rtl, style=scan_style, page_break=page_break and i == 0)
+                for i, piece in enumerate(paragraphs(_clean(text), wraps))]
     indent = LIST_INDENT if block.kind == "list_item" else 0
     return [_paragraph(text, rtl, page_break=page_break, indent=indent)]
 
@@ -373,7 +381,7 @@ def _document_rtl(doc: "Document") -> bool:
     return bool(_RTL_LETTER.search(joined)) or not _LTR_LETTER.search(joined)
 
 
-def _body(doc: "Document") -> str:
+def _body(doc: "Document", layout: Layout | None = None) -> str:
     from heocr.table_export import joined_tables  # it imports this module
 
     rtl = _document_rtl(doc)
@@ -389,11 +397,11 @@ def _body(doc: "Document") -> str:
             page_break = True
         previous = where if where is not None else previous
         # The break waits for a block that writes something: a figure or an empty block does not take it.
-        xml = _block(block, rtl, page_break and bool(parts), around=near)
+        xml = _block(block, rtl, page_break and bool(parts), around=near, layout=layout)
         if xml:
             parts.extend(xml)
             page_break = False
-    return _with_sections(doc, rtl, parts)
+    return _with_sections(doc, rtl, parts, layout)
 
 
 def _mostly_hebrew(doc: "Document") -> bool:
@@ -408,7 +416,7 @@ def _mostly_hebrew(doc: "Document") -> bool:
     return hebrew > 0 and hebrew * 2 > hebrew + len(_LTR_LETTER.findall(joined))
 
 
-def _with_sections(doc: "Document", rtl: bool, parts: list[str]) -> str:
+def _with_sections(doc: "Document", rtl: bool, parts: list[str], layout: Layout | None) -> str:
     first = True
     hebrew = _mostly_hebrew(doc)
     for role, title in _SECTIONS:
@@ -424,9 +432,10 @@ def _with_sections(doc: "Document", rtl: bool, parts: list[str]) -> str:
             parts.append(_paragraph(title, rtl, style="heocrSection", page_break=first and bool(parts)))
             parts.extend(written)
             first = False
+    top, right, bottom, left = layout.margins if layout else (1440,) * 4
     sect = (
         '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
-        '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>'
+        f'<w:pgMar w:top="{top}" w:right="{right}" w:bottom="{bottom}" w:left="{left}" w:header="708" w:footer="708" w:gutter="0"/>'
         + ("<w:bidi/>" if rtl else "")
         + "</w:sectPr>"
     )
@@ -445,7 +454,19 @@ def _with_sections(doc: "Document", rtl: bool, parts: list[str]) -> str:
 # -- package parts -------------------------------------------------------------
 
 
-def _styles() -> str:
+def _scan_styles(layout: Layout | None) -> str:
+    if layout is None:
+        return ""
+    return "".join(
+        f'<w:style w:type="paragraph" w:customStyle="1" w:styleId="{name}"><w:name w:val="{name}"/>'
+        f'<w:basedOn w:val="Normal"/><w:next w:val="{name}"/><w:qFormat/>'
+        f'<w:pPr><w:spacing w:after="0" w:line="{style.leading}" w:lineRule="atLeast"/></w:pPr>'
+        f'<w:rPr><w:sz w:val="{style.size}"/><w:szCs w:val="{style.size}"/></w:rPr></w:style>'
+        for name, style in layout.styles.items()
+    )
+
+
+def _styles(layout: Layout | None = None) -> str:
     rfonts = f'<w:rFonts w:ascii="{FONT}" w:hAnsi="{FONT}" w:eastAsia="{FONT}" w:cs="{FONT}"/>'
     lang = '<w:lang w:val="en-US" w:eastAsia="en-US" w:bidi="he-IL"/>'
     headings = []
@@ -463,6 +484,7 @@ def _styles() -> str:
         f'<w:sz w:val="{SIZE}"/><w:szCs w:val="{SIZE}"/>{lang}</w:rPr></w:rPrDefault>'
         f'<w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'
         '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>'
+        + _scan_styles(layout)
         + "".join(headings)
         + '<w:style w:type="paragraph" w:customStyle="1" w:styleId="heocrSection"><w:name w:val="heocr section"/>'
         '<w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/></w:pPr>'
@@ -514,12 +536,13 @@ _DOCUMENT_RELS = (
 
 def parts(doc: "Document") -> dict[str, str]:
     """The package's parts, by name, in the order they are written."""
+    layout = measure(doc)
     return {
         "[Content_Types].xml": _CONTENT_TYPES,
         "_rels/.rels": _ROOT_RELS,
-        "word/document.xml": _body(doc),
+        "word/document.xml": _body(doc, layout),
         "word/_rels/document.xml.rels": _DOCUMENT_RELS,
-        "word/styles.xml": _styles(),
+        "word/styles.xml": _styles(layout),
         "word/settings.xml": _settings(),
     }
 

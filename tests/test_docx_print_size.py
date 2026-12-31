@@ -1,0 +1,107 @@
+"""Editable Word styles for invented OCR pages."""
+
+import unittest
+
+from defusedxml import ElementTree
+
+from heocr.contract import Block, Cell, Line, Page
+from heocr.docx.print_size import measure, paragraphs
+from heocr.docx.writer import parts
+from tests.test_docx_writer import W, _doc
+
+SENTENCE = "בבוקר יצאנו לטייל בין העצים שבחצר הגדולה והמשכנו אל הנהר"
+
+
+def scan(*sizes, count=12):
+    doc = _doc(page_count=len(sizes))
+    for i, (width, height, distance) in enumerate(sizes):
+        doc.pages.append(Page(i, 600, 800, "T5", "ocr"))
+        lines = []
+        for j in range(count):
+            y = 50 + j * distance
+            lines.append(Line(SENTENCE, [560 - width * len(SENTENCE), y, 560, y + height]))
+        doc.blocks.append(Block("text", text="\n".join(line.text for line in lines), source="ocr", page=i, lines=lines, ocr={"status": "unverified"}))
+    return doc
+
+
+def xml(doc, name="document"):
+    return ElementTree.fromstring(parts(doc)["word/" + name + ".xml"])
+
+
+class PrintSizeTest(unittest.TestCase):
+    def test_measured_style_and_margins(self):
+        doc = scan((5.25, 10, 13.5))
+        before = doc.to_json(), doc.markdown, doc.text
+        style = xml(doc, "styles").find(f"{W}style[@{W}styleId='ScanBody']")
+        for name in ("sz", "szCs"):
+            self.assertEqual(style.find(f"{W}rPr/{W}{name}").get(W + "val"), "21")
+        spacing = style.find(f"{W}pPr/{W}spacing")
+        self.assertEqual((spacing.get(W + "line"), spacing.get(W + "lineRule")), ("270", "atLeast"))
+        body = xml(doc)
+        margin = body.find(f".//{W}pgMar")
+        self.assertEqual([margin.get(W + edge) for edge in ("top", "right", "left")], ["1000", "800", "1440"])
+        self.assertIsNone(body.find(f".//{W}br"))
+        self.assertIsNone(body.find(f".//{W}txbxContent"))
+        self.assertIsNotNone(body.find(f".//{W}bidi"))
+        self.assertEqual(before, (doc.to_json(), doc.markdown, doc.text))
+        self.assertEqual(doc.to_docx(), doc.to_docx())
+
+    def test_typical_size_and_a_sustained_change(self):
+        doc = scan((3, 6, 8), (3.2, 6, 8.5), (9, 17, 22))
+        layout = measure(doc)
+        self.assertEqual(layout.pages[0], layout.pages[1])
+        self.assertNotEqual(layout.pages[1], layout.pages[2])
+        self.assertEqual(sorted(s.size for s in layout.styles.values()), [16, 32])
+        self.assertEqual(len(list(xml(doc).iter(W + "pageBreakBefore"))), 2)
+
+    def test_outliers_and_vowels(self):
+        doc = scan((5, 10, 14))
+        before = measure(doc).styles
+        lines = doc.blocks[0].lines
+        for line in lines:
+            line.text = line.text.replace("ב", "בּ")
+        lines[0].bbox[3] += 14
+        self.assertEqual(measure(doc).styles, before)
+
+    def test_unreliable_measurements_use_the_existing_writer(self):
+        for case in ("sparse", "native", "turned", "columns", "unsteady"):
+            doc = scan((5, 10, 14), count=4 if case == "sparse" else 12)
+            page = doc.pages[0]
+            if case == "native":
+                page.route = "text_layer"
+            if case == "turned":
+                page.flags.append("ocr_page_turned")
+            for i, line in enumerate(doc.blocks[0].lines):
+                if case == "columns" and i % 2:
+                    line.bbox[0:3:2] = [10, 210]
+                if case == "unsteady":
+                    line.bbox[1] = 50 + i // 2 * 36 + (i % 2) * 9
+                    line.bbox[3] = line.bbox[1] + 9
+            with self.subTest(case=case):
+                self.assertIsNone(measure(doc))
+                self.assertNotIn("ScanBody", parts(doc)["word/styles.xml"])
+
+    def test_flow_only_for_adjacent_measured_prose(self):
+        doc = scan((5, 10, 13))
+        lines = doc.blocks[0].lines
+        lines[2].text = "סעיף 18 " + SENTENCE
+        lines[3].text = SENTENCE + "."
+        lines[5].bbox[0] -= 40
+        lines[5].text = SENTENCE + " אל הגבעה"
+        self.assertFalse(measure(doc).wraps)
+        doc._join_paragraphs = True
+        wraps = measure(doc).wraps[0]
+        self.assertEqual(wraps, {(SENTENCE, SENTENCE)})
+        self.assertEqual(list(paragraphs(SENTENCE + "\n" + SENTENCE + "\n18", wraps)),
+                         [SENTENCE + " " + SENTENCE, "18"])
+
+    def test_header_table_and_headings_are_not_body_text(self):
+        doc = scan((5, 10, 14))
+        doc.blocks.extend([Block("heading", "טיול ביער", source="ocr", level=2, page=0),
+                           Block("table", cells=[[Cell("123")]], page=0),
+                           Block("text", "סוף", source="ocr", role="footer", page=0)])
+        root = xml(doc)
+        styles = [s.get(W + "val") for s in root.iter(W + "pStyle")]
+        self.assertEqual(styles.count("ScanBody"), 12)
+        self.assertIn("Heading2", styles)
+        self.assertNotIn("ScanBody", ElementTree.tostring(root.find(f".//{W}tbl"), encoding="unicode"))
