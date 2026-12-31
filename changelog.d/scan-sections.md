@@ -1,0 +1,1 @@
+- **Underlined section headings in scans.** Word and Markdown can now show a short, underlined Hebrew heading above its paragraph when it is centred or starts with a section marker. Plain text keeps the same words, spacing and order.

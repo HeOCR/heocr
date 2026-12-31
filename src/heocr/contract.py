@@ -147,6 +147,7 @@ class Line:
     _pdf_brackets: dict[int, str] = field(default_factory=dict, repr=False, compare=False)  # beside numbers or Latin letters
     _brackets_settled: bool = field(default=False, repr=False, compare=False, kw_only=True)  # put right from their place in the line, as their glyphs confirm
     _form_mark_reading: tuple[str, str] | None = field(default=None, repr=False, compare=False)
+    _scan_underline: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _form_grid_words: tuple[tuple[str, list[float]], ...] = field(default=(), repr=False, compare=False)
     _words: tuple[tuple[str, float], ...] = field(default=(), repr=False, compare=False)  # Tesseract's, with confidences, for a line model
     _scan_digits: tuple = field(default=(), repr=False, compare=False, kw_only=True)

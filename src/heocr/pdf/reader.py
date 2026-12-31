@@ -6515,6 +6515,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         if page_foot.order_blocks(doc.blocks, first):
             flags = flags + ["ocr_page_foot_last"]
+    if page_class == "T5" and doc._rtl and not (doc._photo or camera_jpeg or page_failed or quarter_turn):
+        from heocr.ocr import scan_sections
+
+        scan_sections.collect(gray, doc.blocks[first:], scale)
     if grids and not (page_failed or rectified):
         from heocr.ocr import amount_marks
 
