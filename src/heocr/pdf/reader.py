@@ -1032,11 +1032,37 @@ def _replace_damaged_layer(doc: Document, index: int, page, width, height, signa
     return False
 
 
+def _layer_readings(engine, image, scale, lines):
+    """One independent PSM 7 reading per crop, in sample order, on the same engine.
+
+    Keep batches bounded even for a page of pooled short lines. An incomplete
+    or failed batch provides no evidence. Retry that group one line at a time
+    so a failed individual check still takes the normal unavailable route.
+    """
+    dpi = round(scale * 72)
+    for start in range(0, len(lines), AHEAD_BATCH):
+        crops = []
+        for line in lines[start:start + AHEAD_BATCH]:
+            box = line.bbox
+            crops.append(image.crop((max(0, int((box[0] - 2) * scale)), max(0, int((box[1] - 2) * scale)),
+                                     int((box[2] + 2) * scale), int((box[3] + 2) * scale))))
+        if len(crops) > 1 and isinstance(engine, Tesseract):
+            try:
+                results = engine.recognize_line_batch(crops, dpi)
+            except (OcrUnavailable, OSError, ValueError):
+                results = []
+            if len(results) == len(crops):
+                yield from results
+                continue
+        for crop in crops:
+            yield engine.recognize(crop, dpi=dpi, psm=7)
+
+
 def _check_ocr_layer(doc: Document, page, built: PageLines) -> LayerCheck | None:
     """A second reading of an invisible OCR layer.
 
     Up to ``LAYER_CHECK_LINES`` lines with at least ``LAYER_CHECK_MIN_LETTERS`` letters, spread over the
-    page, are OCR'd one by one (``--psm 7``) and compared with the layer, letters only. The result
+    page, are OCR'd as separate lines (``--psm 7``) and compared with the layer, letters only. The result
     also holds our reading's confidence and both sides' misspelt-word shares, from which
     ``LayerCheck.layer_is_wrong`` decides. When no line has that many letters, short lines are pooled
     (``_pooled_lines``). None when there is no OCR engine, or nothing to check.
@@ -1057,25 +1083,17 @@ def _check_ocr_layer(doc: Document, page, built: PageLines) -> LayerCheck | None
     sample = groups[::step][:LAYER_CHECK_LINES]
     image, scale = _render(page, frame_of(page))
     ratios, confidences, readings = [], [], []
-    read_lines: dict[int, tuple[str, list]] = {}  # id(line) -> (our reading, its words)
-
-    def reading(line):
-        if id(line) not in read_lines:
-            box = line.bbox
-            crop = image.crop((max(0, int((box[0] - 2) * scale)), max(0, int((box[1] - 2) * scale)), int((box[2] + 2) * scale), int((box[3] + 2) * scale)))
-            result = engine.recognize(crop, dpi=round(scale * 72), psm=7)
-            read_lines[id(line)] = (" ".join(line_.text for line_ in result.lines), [w for line_ in result.lines for w in line_.words])
-        return read_lines[id(line)]
+    readings_by_line = _layer_readings(engine, image, scale, [line for group in sample for line in group])
 
     for group in sample:
         texts = []
         for line in group:
             try:
-                text, words = reading(line)
+                result = next(readings_by_line)
             except OcrUnavailable:
                 return None
-            texts.append(text)
-            confidences.extend(w.confidence for w in words)
+            texts.append(" ".join(item.text for item in result.lines))
+            confidences.extend(w.confidence for item in result.lines for w in item.words)
         text = " ".join(texts)
         readings.append(text)
         read = "".join(ch for ch in text if ch.isalpha())
@@ -1125,10 +1143,8 @@ def _digit_agreement(doc: Document, built: PageLines, image, scale: float) -> tu
         return None, 0, None
     step = max(1, len(digit_lines) // LAYER_CHECK_LINES)
     ratios, digits, confidences = [], 0, []
-    for line in digit_lines[::step][:LAYER_CHECK_LINES]:
-        box = line.bbox
-        crop = image.crop((max(0, int((box[0] - 2) * scale)), max(0, int((box[1] - 2) * scale)), int((box[2] + 2) * scale), int((box[3] + 2) * scale)))
-        result = engine.recognize(crop, dpi=round(scale * 72), psm=7)
+    sample = digit_lines[::step][:LAYER_CHECK_LINES]
+    for line, result in zip(sample, _layer_readings(engine, image, scale, sample), strict=True):
         text = " ".join(line_.text for line_ in result.lines)
         # Numbers as a bag, not a string: the two readings may order a row's cells differently.
         layer, ours = Counter(re.findall(r"\d+", line.text)), Counter(re.findall(r"\d+", text))
