@@ -1380,6 +1380,57 @@ def print_weak(page: Page, blocks) -> tuple[bool, float | None]:
     return weak, None if confidence is None else round(confidence, 1)
 
 
+def _uncertain_manuscript(page: Page, blocks, geometry: float) -> bool:
+    """Use only measurements from the completed routes. Worn or pointed print can fool either one alone."""
+    if geometry < 1 or "ocr_short_for_ink" not in page.flags:
+        return False
+    manuscript = page.signals.get("hw_page_manuscript", {})
+    if "ocr_pointed_lines" in page.signals and manuscript.get("confident_lines", 0) < 3:
+        return False
+
+    # As in print_weak, weight the mean by characters. For borderline
+    # geometry also require weak blocks to account for most scored words.
+    chars = weighted = words = weak = 0
+    for block in blocks:
+        ocr = block.ocr or {}
+        confidence = ocr.get("mean_confidence", ocr.get("layout_confidence"))
+        if confidence is None or not block.text:
+            continue
+        chars += len(block.text)
+        weighted += confidence * len(block.text)
+        count = ocr.get("words") or 1
+        words += count
+        if confidence < PRINT_WEAK_CONFIDENCE:
+            weak += count
+    if geometry >= 2:
+        return weighted < 60 * chars
+    return weighted < PRINT_WEAK_CONFIDENCE * chars and 4 * weak >= 3 * words
+
+
+def note_uncertain_handwriting(doc: Document, first, original: dict, upright: dict) -> None:
+    """One advisory on a refused image-only page. Never ask a reader to try another view."""
+    start, _, prior = first
+    if len(doc.pages) != prior + 1:
+        return
+    page = doc.pages[-1]
+    auto = page.signals.get("hw_page_auto", {})
+    if (page.page_class != "T5" or page.route != "ocr" or auto.get("routed")
+            or "form_registration" in page.signals):
+        return
+    blocks = doc.blocks[start:]
+    if any(block.kind == "table" or block.cells for block in blocks):
+        return
+    scores = auto.get("scores", {})
+    ruled = max(scores.get("forced", 0), scores.get("rectified", 0)) >= .7
+    geometry = max(original.get("gate") or 0, upright.get("gate") or 0)
+    if not ruled and not _uncertain_manuscript(page, blocks, geometry):
+        return
+    path = "ruled" if ruled else "kraken-own and a pinned segmenter"
+    doc.unread.append(Unread(scope="page", reason="handwriting_page_uncertain", page=page.index,
+                             detail="This page may be handwritten. Its text may be wrong. "
+                                    f"You can try --hw-page-mode force with --hw-page-path {path}."))
+
+
 def _confidence_votes(reading: PageReading) -> tuple[int, int, int]:
     """Count confident lines and their share of bounded character evidence.
 

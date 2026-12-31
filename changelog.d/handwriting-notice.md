@@ -1,0 +1,1 @@
+- HeOCR can now warn when a page read as print may contain handwriting. The page notice suggests a forced handwriting reading. The original text and its order stay the same.
