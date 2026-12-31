@@ -332,7 +332,8 @@ class _Pending:
 class _Reader:
     """State shared by every walker of one page."""
 
-    def __init__(self, doc: Document) -> None:
+    def __init__(self, doc: Document, book=None) -> None:
+        self.book = book
         self.doc = doc
         self.repairs_on = doc.options.get("repairs", True)
         self.labels: dict[int, str] = {}  # id(li) -> its label
@@ -340,6 +341,7 @@ class _Reader:
         self.hidden_letters = 0
         self.noscript_letters = 0
         self.empty_headings = 0
+        self.inline_image = None
         self.external_images = 0
         self.embedded = 0
         self.form_controls = 0
@@ -852,7 +854,7 @@ def _body_letters(blocks: list[Block]) -> int:
     return total
 
 
-def read_html(body: bytes, doc: Document) -> None:
+def read_html(body: bytes, doc: Document, *, book=None, inline_image=None, text_node=None) -> None:
     """Fill ``doc`` with the blocks of an HTML page."""
     text, evidence, flags = decode(body)
     doc.format_evidence = f"{doc.format_evidence}; {evidence}"
@@ -874,7 +876,11 @@ def read_html(body: bytes, doc: Document) -> None:
         return
     if builder.deep:
         doc.flags.append("html_nesting_flattened")
-    reader = _Reader(doc)
+    if text_node is not None:
+        for element in builder.root.iter():
+            element.children = [text_node(c) if isinstance(c, str) else c for c in element.children]
+    reader = _Reader(doc, book)
+    reader.inline_image = inline_image
     blocks = _Walker(reader, _Ctx()).run(builder.root, _Ctx())
     doc.blocks.extend(blocks)
 
