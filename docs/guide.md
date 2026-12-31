@@ -1431,7 +1431,9 @@ handwriting collections where printed prompts can win the first reading. To repl
 lines must each produce four or more characters with reader confidence of 0.85 or higher. Those lines
 must account for at least 70% of the page's weight. A detection weighs its character count, with a
 minimum of four even for a failed or empty detection and a maximum of 64. This keeps short fragments
-from outvoting whole lines. This is a heuristic, and a confident
+from outvoting whole lines. A line whose picture can't hold handwriting never counts as confident, but its
+weight still counts against the page. The lines of a ruled sheet are judged together, so most of them decide for
+a line that is in doubt. This is a heuristic, and a confident
 reading can still be wrong. If the check fails, print stays. The page signals record `gate="confident"`,
 `routed` and, when readings were available, `confident_lines`, `confident_weight` and `total_weight`. Both readers can run, so this costs more CPU.
 The Python equivalent is `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("ruled", mode="confident"))`.
@@ -1442,8 +1444,9 @@ Explicit `force`, `auto` and `confident` modes keep their own routing rules.
 
 * The geometry score must reach 2.0 for manuscripts or 1.75 for ruled responses. The scanner examines
   the entire input raster before handwriting crops or rectification. A detected code, a surviving QR
-  finder pattern or an unavailable check keeps the whole page on ordinary OCR. No payload is recorded.
-* Print must be weak by the `auto` rule. Tables, turned print, text without confidence and pages where
+  finder pattern or an unavailable check keeps the whole page on ordinary OCR. A GS1 DataBar (the small code on
+  fruit and coupons) doesn't count, because the scanner often sees one in ordinary handwriting. No payload is recorded.
+* Print must be weak by the `auto` rule. Tables with text, turned print, text without confidence and pages where
   at least 60% of characters come from blocks scoring 80 or above stay on ordinary OCR. The character-weighted
   mean must be below 50 for manuscripts or below 75 for response sheets with printed prompts.
 * At least five lines must read confidently using the weights above. Require 90% support for ruled responses

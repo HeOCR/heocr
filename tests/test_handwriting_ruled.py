@@ -82,6 +82,7 @@ class WorksheetTest(unittest.TestCase):
         self.assertTrue(all(0 <= b.bbox[0] < b.bbox[2] <= doc.pages[0].width for b in doc.blocks))
 
 
+@patch("heocr.handwriting_page.can_be_handwriting", new=lambda crop: True)  # the strokes are placeholders
 class ConfidentTest(unittest.TestCase):
     def route(self, scores, segmenter=None):
         reader = Mock()
