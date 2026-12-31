@@ -1090,6 +1090,17 @@ heocr --help                         # every option
 
 The CLI prints each `unread` entry on standard error. Use `-q` to hide those messages, or `-f json` to inspect the entries in the record.
 
+### Isolated pictures in a Word copy of a scan
+
+Run `heocr scan.pdf -o copy.docx --docx-pictures` to keep isolated pictures, emblems
+and pen marks in the flow of the Word file at their printed size. In Python, ask
+for `doc = heocr.extract(source, docx_pictures=True)` before calling
+`heocr.write_docx(doc, path)`. The reader uses the scan while it is already open.
+It leaves out pictures that touch recognized text or a table, and skips uncertain
+locations. Pictures can include signatures. Check them before sharing the file.
+Word may need more pages and the file can grow. The option is off by default
+and does not change the text, Markdown or JSON.
+
 ### Exit status
 
 | Status | Meaning |

@@ -383,10 +383,21 @@ def _body(doc: "Document") -> str:
     joined = joined_tables(doc)  # a table that goes on over the page is written once, where it starts
     body = [whole for block, _ in view_blocks(doc, doc.blocks) if block.role in _INLINE_ROLES and (whole := joined.get(id(block), block)) is not None]
     around = _around(body, [""] * len(body), rtl)
+    if doc._docx_pictures is not None:
+        from heocr.docx.pictures import drawing, placements
+
+        before = placements(doc, body)
+        hebrew = _mostly_hebrew(doc)
     for block, near in zip(body, around):
         where = block.page if block.page is not None else block.slide
         if previous is not None and where is not None and where != previous:
             page_break = True
+        if doc._docx_pictures is not None:
+            for number, picture in before.get(id(block), ()):
+                inline = drawing(number, picture, page_break and bool(parts), hebrew, TEXT_WIDTH)
+                if inline:
+                    parts.append(inline)
+                    page_break = False
         previous = where if where is not None else previous
         # The break waits for a block that writes something: a figure or an empty block does not take it.
         xml = _block(block, rtl, page_break and bool(parts), around=near)
@@ -525,12 +536,17 @@ def parts(doc: "Document") -> dict[str, str]:
 
 
 def to_docx(doc: "Document") -> bytes:
-    """The document as the bytes of a DOCX file."""
+    """Package the XML parts with any optional scan pictures and their relationships."""
     out = BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as package:
-        for name, xml in parts(doc).items():
+        files: dict[str, str | bytes] = dict(parts(doc))
+        if doc._docx_pictures is not None:
+            from heocr.docx.pictures import attach
+
+            attach(doc, files)
+        for name, xml in files.items():
             info = zipfile.ZipInfo(name, date_time=_FIXED_TIME)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o644 << 16
-            package.writestr(info, xml.encode("utf-8"))
+            package.writestr(info, xml.encode("utf-8") if isinstance(xml, str) else xml)
     return out.getvalue()

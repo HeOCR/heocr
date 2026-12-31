@@ -65,6 +65,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     common.add_argument("--no-ocr", action="store_true", help="do not run OCR; pages that need it are reported unread")
     common.add_argument("--force-ocr", action="store_true", help="read every PDF page by OCR, ignoring its text layer (a workaround for a text layer heocr reads badly)")
+    documents.add_argument("--docx-pictures", action="store_true",
+                           help="Include isolated pictures and pen marks from scans in Word (larger DOCX files).")
     documents.add_argument("--docx-fields", action=argparse.BooleanOptionalAction, default=True,
                         help="export cached PAGE and NUMPAGES fields from Word paragraphs (on by default; --no-docx-fields turns it off)")
     documents.add_argument("--document-roles", action=argparse.BooleanOptionalAction, default=True,
@@ -609,6 +611,7 @@ def _main(argv: list[str] | None = None) -> int:
                 pdf_wide_lists=args.pdf_wide_lists,
                 pdf_tagged_headings=args.pdf_tagged_headings,
                 docx_fields=args.docx_fields,
+                docx_pictures=args.docx_pictures and fmt == "docx",
                 phone_model=args.phone_model,
                 phone_model_sha256=args.phone_model_sha256,
                 force_ocr=args.force_ocr,

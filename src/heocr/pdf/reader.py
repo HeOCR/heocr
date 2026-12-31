@@ -3695,9 +3695,17 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
               rendered=None, **options) -> None:
     """Read a page by OCR (``_ocr_page_routed``). What was read of it before its route was chosen is kept no longer than that."""
     doc._hw_kept = doc._first_reading = None
+    pictures = doc._docx_pictures
+    first, unread, pages = len(doc.blocks), len(doc.unread), len(doc.pages)
     try:
+        if pictures is not None and rendered is not None:
+            pictures.frame = options.get("colour_image") or rendered[0]
         _ocr_page_routed(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
+        if pictures is not None and len(doc.pages) == pages + 1 and not time_up(doc):
+            pictures.collect(doc.pages[-1], doc.blocks[first:], doc.unread[unread:])
     finally:
+        if pictures is not None:
+            pictures.frame = None
         doc._hw_kept = doc._first_reading = None
 
 
@@ -4029,7 +4037,7 @@ def _ocr_page_kept(doc: Document, index: int, page, width, height, page_class, s
     a scan are read by HeOCR's line reader."""
     photo_in_pdf = False
     if page is not None and rendered is None and page_class in OCR_CLASSES and _reads_photos(doc):
-        rendered = _photo_in_pdf(page, signals)  # a phone scanning app's page: one photo and no text layer
+        rendered = _photo_in_pdf(page, signals, doc._docx_pictures)  # a phone scanning app's page: one photo and no text layer
         photo_in_pdf = rendered is not None
     doc._photo = ((page is None or photo_in_pdf) and _taken_by_camera(rendered[0], signals, flags, width, height)
                   and not _ruled_straight(rendered, signals, flags))
@@ -4401,7 +4409,7 @@ def _ruled_straight(rendered, signals, flags) -> bool:
 PHOTO_PDF_PROBE_DPI = 40  # a page is looked at this small to tell whether its one image is a photo
 
 
-def _photo_in_pdf(page, signals) -> tuple | None:
+def _photo_in_pdf(page, signals, pictures=None) -> tuple | None:
     """A page that is one photo, and nothing else, as ``(image, pixels per point)`` at the photo's own resolution, the way the
     photo reader gets it from an image file; None for any other page (several images, paper-white scans, no image).
     The page is rendered as displayed, so ``/Rotate`` and the crop box are applied."""
@@ -4426,9 +4434,12 @@ def _photo_in_pdf(page, signals) -> tuple | None:
     if not is_photo(probe):
         return None
     scale = _render_scale(page, size ** 0.5)
-    image = page.render(scale=scale).to_pil().convert("L")  # an image file is read in grey levels
+    colour = page.render(scale=scale).to_pil()
+    image = colour.convert("L")  # an image file is read in grey levels
     if not is_photo(image):
         return None
+    if pictures is not None:
+        pictures.frame = colour
     signals["photo_in_pdf_dpi"] = round(scale * 72, 1)
     return image, scale
 
@@ -5482,6 +5493,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         return
     engine.hebrew_page = None
     image, scale = rendered if rendered is not None else _render(page)
+    if doc._docx_pictures is not None and doc._docx_pictures.frame is None:
+        doc._docx_pictures.frame = image
     if scale * 72 < RENDER_DPI and rendered is None:
         flags = flags + ["render_dpi_reduced"]
     signals = {**signals, "render_dpi": round(scale * 72, 1)}

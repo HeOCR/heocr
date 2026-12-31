@@ -380,6 +380,7 @@ class Document:
     _ocr_settings: dict[str, Any] | None = field(default=None, repr=False, compare=False)
     _form_catalog: Any = field(default=None, repr=False, compare=False)
     _form_grid_recovery: bool = field(default=False, repr=False, compare=False)
+    _docx_pictures: Any = field(default=None, repr=False, compare=False, kw_only=True)  # optional isolated scan artwork
     _docx_fields: bool = field(default=False, repr=False, compare=False)
     _join_form_pages: bool = field(default=False, repr=False, compare=False)
     _join_paragraphs: bool = field(default=False, repr=False, compare=False)  # the views regroup OCR lines into paragraphs (extract sets it)
