@@ -73,7 +73,7 @@ class ObjectStats:
     painted_whitespace: bool = False
     image_boxes: list[list[float]] = field(default_factory=list)  # top-left origin, points
     image_digests: list[str] = field(default_factory=list)  # each image box's stream digest (repeated images)
-    possible_cover: bool = False  # rectangular path after native type
+    possible_cover: bool = False  # rectangle over type or matching black type on black
 
 
 def _image_digest(obj) -> str:
@@ -160,7 +160,15 @@ class _CoverCheck:
         self.rows = {}
         self.uncertain = False
 
-    def add(self, obj, box):
+    def add(self, obj, box=None):
+        if box is None:
+            from pypdfium2 import PdfiumError
+
+            try:
+                box = obj.get_bounds()
+            except PdfiumError:
+                self.uncertain = True
+                return
         # Reuse the bounds already read for the text. Defer transformed or
         # unusually large objects to the full check in page coordinates.
         if obj.container is not None or not 0 <= box[3] - box[1] <= 128:
@@ -168,7 +176,7 @@ class _CoverCheck:
         elif not self.uncertain:
             self.pending.append(box)
 
-    def overlaps(self, obj):
+    def overlaps(self, obj, bounds=None):
         from pypdfium2 import PdfiumError
 
         from heocr.pdf.solid_box import BAND_HEIGHT
@@ -176,12 +184,12 @@ class _CoverCheck:
         if self.uncertain or obj.container is not None:
             return True
         try:
-            x, y, u, v = obj.get_bounds()
+            x, y, u, v = obj.get_bounds() if bounds is None else bounds
         except PdfiumError:
             return True
         if not 0 <= v - y <= 16000:
             return True
-        # Do not build the index unless a rectangular path follows text.
+        # Index only when there is something to compare.
         for box in self.pending:
             for row in range(int(box[1] // BAND_HEIGHT), int(box[3] // BAND_HEIGHT) + 1):
                 self.rows.setdefault(row, []).append(box)
@@ -197,6 +205,7 @@ def object_stats(page, max_objects: int = 20000) -> ObjectStats:
 
     from heocr.pdf.forms import page_bounds
     from heocr.pdf.frame import frame_of
+    from heocr.pdf.solid_box import black_fill
 
     stats = ObjectStats()
     frame = frame_of(page)
@@ -207,6 +216,7 @@ def object_stats(page, max_objects: int = 20000) -> ObjectStats:
     pieces: list[str] = []
     previous_box = None
     covers = _CoverCheck()
+    backgrounds = None
     tested_spaces = painted_spaces = 0
     try:
         for count, obj in enumerate(page.get_objects(max_depth=8)):
@@ -223,8 +233,12 @@ def object_stats(page, max_objects: int = 20000) -> ObjectStats:
                     digests.append(_image_digest(obj))
             elif kind == raw.FPDF_PAGEOBJ_PATH:
                 stats.paths += 1
-                if stats.text_objects and not stats.possible_cover and raw.FPDFPath_CountSegments(obj) == 5:
-                    stats.possible_cover = covers.overlaps(obj)
+                if not stats.possible_cover and raw.FPDFPath_CountSegments(obj) == 5:
+                    stats.possible_cover = bool(stats.text_objects and covers.overlaps(obj))
+                    if not stats.possible_cover and black_fill(raw, obj):
+                        if backgrounds is None:
+                            backgrounds = _CoverCheck()
+                        backgrounds.add(obj)
                 stats.outlines += _outlines(raw, obj.raw, VECTOR_TEXT_PATHS - stats.outlines)
             elif kind == raw.FPDF_PAGEOBJ_TEXT:
                 stats.text_objects += 1
@@ -238,6 +252,8 @@ def object_stats(page, max_objects: int = 20000) -> ObjectStats:
                 box = obj.get_bounds()
                 if not stats.possible_cover:
                     covers.add(obj, box)
+                    if backgrounds is not None and backgrounds.overlaps(obj, box):
+                        stats.possible_cover = black_fill(raw, obj)
                 # Chrome can draw a letter whose entire text object decodes to one space.
                 if (text == " " and tested_spaces < SPACE_PROBE_LIMIT and painted_spaces < BROKEN_MIN
                         and _type3_space_candidate(raw, obj, box) and not frame.outside(frame.box(*box))):

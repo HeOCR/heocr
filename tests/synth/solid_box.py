@@ -3,7 +3,7 @@
 BOX = "30 130 185 35 re f"
 
 
-def notice(paint="0 g " + BOX, *, text="ORCHID", mode=0, table=False, form=False, only=False):
+def notice(paint="0 g " + BOX, *, text="ORCHID", mode=0, table=False, form=False, only=False, rotate=0, turn=False, layer=False, before="", clip=""):
     def line(x, y, label, rendering=0):
         return f"BT /F1 14 Tf {rendering} Tr {x} {y} Td ({label}) Tj ET"
 
@@ -17,8 +17,15 @@ def notice(paint="0 g " + BOX, *, text="ORCHID", mode=0, table=False, form=False
         paint = "/Panel Do"
     else:
         inside = b""
-    stream = "\n".join([*([] if only else visible), line(50, 145, text, mode), f"q {paint} Q"]).encode()
-    return _page(stream, 450, 250, "Helvetica", inside)
+    label = line(50, 145, text, mode)
+    if clip:
+        label = f"q {clip} W n {label} Q"
+    stream = "\n".join([*([] if only else visible), before, label, f"q {paint} Q"]).encode()
+    if turn:
+        # Counter-rotate the stream so the displayed page is upright.
+        stream = b"0 1 -1 0 250 0 cm " + stream
+    width, height = (250, 450) if turn else (450, 250)
+    return _page(stream, width, height, "Helvetica", inside, rotate, layer)
 
 
 def bars(count, style):
@@ -41,27 +48,30 @@ def bars(count, style):
             streams.append(f"q 1 g {x - 5} {y - 6} 80 19 re f Q")
         if style == "before":
             streams.append(bar)
+            label = f"q {1 - fill} g {label} Q"
         streams.append(label)
         if style == "gap":
             covers.append(f"0 g {x + 40} {y - 4} 34 15 re f")
         elif style not in ("before", "paragraph") and (style != "table" or i % 2 == 0):
             covers.append(bar)
     if style == "later":
-        covers.append("1 g 10 11 6 5 re f")
+        covers.append("0 g 10 11 6 5 re f")
     return _page("\n".join(streams + covers).encode(), cols * 90 + 12, rows * 24 + 12, "Courier")
 
 
-def _page(stream, width, height, font, inside=b""):
+def _page(stream, width, height, font, inside=b"", rotate=0, layer=False):
     objects = [
-        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [7 0 R] /D << /BaseState /"
+        + (b"ON" if layer else b"OFF") + b" >> >> >>",
         b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
-        f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Contents 4 0 R ".encode()
-        + b"/Resources << /Font << /F1 5 0 R >> /XObject << /Panel 6 0 R >> "
+        f"<< /Type /Page /Parent 2 0 R /Rotate {rotate} /MediaBox [0 0 {width} {height}] /Contents 4 0 R ".encode()
+        + b"/Resources << /Properties << /Switch 7 0 R >> /Font << /F1 5 0 R >> /XObject << /Panel 6 0 R >> "
         b"/ExtGState << /Fade << /ca 0.5 >> /Mix << /BM /Multiply >> >> >> >>",
         b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
         f"<< /Type /Font /Subtype /Type1 /BaseFont /{font} >>".encode(),
         b"<< /Type /XObject /Subtype /Form /BBox [0 0 450 250] /Length %d >>\nstream\n"
         % len(inside) + inside + b"\nendstream",
+        b"<< /Type /OCG /Name (Garden) >>",
     ]
     pdf = bytearray(b"%PDF-1.5\n")
     offsets = []
@@ -69,10 +79,10 @@ def _page(stream, width, height, font, inside=b""):
         offsets.append(len(pdf))
         pdf.extend(b"%d 0 obj\n" % i + body + b"\nendobj\n")
     start = len(pdf)
-    pdf.extend(b"xref\n0 7\n0000000000 65535 f \n")
+    pdf.extend(b"xref\n0 8\n0000000000 65535 f \n")
     for offset in offsets:
         pdf.extend(b"%010d 00000 n \n" % offset)
-    pdf.extend(b"trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % start)
+    pdf.extend(b"trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % start)
     return bytes(pdf)
 
 

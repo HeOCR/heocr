@@ -1,1 +1,1 @@
-Native PDF reading leaves out letters fully covered by a confirmed solid black or white rectangle. Partly covered letters stay. The page record gives the locations and counts in one notice.
+Native PDF reading leaves out letters hidden by solid black or white boxes, including matching black print on black bars and covers on rotated pages. Partly visible letters stay. A single page notice gives counts and the record locates each box.

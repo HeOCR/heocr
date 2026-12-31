@@ -60,10 +60,72 @@ class SolidBox(unittest.TestCase):
         self.assertNotIn("ORCHID", doc.to_json())
         self.assertEqual([u.reason for u in doc.unread], ["text_under_box"])
 
+    def test_ordinary_tags_do_not_switch_a_bar_off(self):
+        for tag in ("/Artifact BMC", "/P << /MCID 0 >> BDC", "/Span BMC"):
+            with self.subTest(tag=tag):
+                doc = heocr.extract(notice(f"{tag} 0 g {BOX} EMC"), ocr=False)
+                self.assertNotIn("ORCHID", doc.to_json())
+                self.assertIn("garden", doc.text)
+
+    def test_keep_type_under_an_optional_bar(self):
+        for enabled in (False, True):
+            paint = f"/Artifact BMC /OC /Switch BDC /Span BMC 0 g {BOX} EMC EMC EMC"
+            doc = heocr.extract(notice(paint, layer=enabled), ocr=False)
+            self.assertIn("ORCHID", doc.text)
+            self.assertNotIn("text_under_box", doc.pages[0].flags)
+
+    def test_follow_layer_frame_on_rotated_pages(self):
+        for angle, turn in ((90, True), (90, False), (180, False), (270, False)):
+            with self.subTest(angle=angle, turn=turn):
+                doc = heocr.extract(notice("0 0 0 1 k " + BOX, rotate=angle, turn=turn), ocr=False)
+                self.assertNotIn("ORCHID", doc.to_json())
+                self.assertIn("garden", doc.text)
+                self.assertEqual(doc.pages[0].signals["text_under_box"],
+                                 [{"bbox": [30, 85, 215, 120], "omitted": 6, "partial": 0}])
+
+    def test_only_final_solid_interiors_count(self):
+        for later in ("0 G 20 140 m 230 140 l S", "0 g " + BOX):
+            with self.subTest(later=later):
+                doc = heocr.extract(notice(f"0 g {BOX} {later}"), ocr=False)
+                self.assertNotIn("ORCHID", doc.to_json())
+                self.assertEqual([b["omitted"] for b in doc.pages[0].signals["text_under_box"]], [6])
+
+    def test_matching_black_type_painted_on_black(self):
+        for tag in ("", "/P << /MCID 1 >> BDC", "/Artifact BMC"):
+            with self.subTest(tag=tag):
+                bar = f"{tag} 0 g {BOX}" + (" EMC" if tag else "")
+                doc = heocr.extract(notice("", before=bar, only=True), ocr=False)
+                self.assertNotIn("ORCHID", doc.to_json())
+                self.assertEqual(doc.pages[0].signals["text_under_box"][0]["omitted"], 6)
+
+    def test_matching_black_still_requires_the_whole_letter(self):
+        for paint, omitted in (("50 130 15 35 re f", 1), ("54 130 11 35 re f", 0)):
+            doc = heocr.extract(notice("", before="0 g " + paint, text="M"), ocr=False)
+            self.assertEqual(doc.pages[0].signals["text_under_box"][0]["omitted"], omitted)
+            self.assertEqual("M" in doc.text, not omitted)
+
+    def test_clipping_the_type_cannot_expand_it(self):
+        doc = heocr.extract(notice(clip="40 136 110 22 re"), ocr=False)
+        self.assertNotIn("ORCHID", doc.to_json())
+
+    def test_keep_visible_labels_and_uncertain_backgrounds(self):
+        for background in ("0 g " + BOX + " 1 g", "0 g " + BOX + " 0.1 g", "1 g " + BOX + " 0 g",
+                           "/OC /Switch BDC 0 g " + BOX + " EMC", "/Fade gs 0 g " + BOX):
+            with self.subTest(background=background):
+                doc = heocr.extract(notice("", before=background), ocr=False)
+                self.assertIn("ORCHID", doc.text)
+                self.assertNotIn("text_under_box", doc.pages[0].signals)
+
+    def test_image_alone_is_not_a_cover(self):
+        image = "185 0 0 35 30 130 cm BI /W 1 /H 1 /BPC 8 /CS /G ID \x00 EI"
+        doc = heocr.extract(notice(image), ocr=False)
+        self.assertIn("ORCHID", doc.text)
+        self.assertNotIn("text_under_box", doc.pages[0].flags)
+
     def test_uncertain_cases(self):
         for paint in ("0.6 g " + BOX, "/Fade gs 1 g " + BOX, "/Mix gs 1 g " + BOX,
                       "30 130 20 35 re W n 1 g " + BOX, "30 130 185 35 re 35 132 80 28 re f*",
-                      "1 g " + BOX + " 1 g 55 135 5 8 re f", "0 g " + BOX + " BT /F1 12 Tf 150 142 Td (New) Tj ET",
+                      "1 g " + BOX + " 0 g 55 135 5 8 re f", "0 g " + BOX + " 1 g BT /F1 12 Tf 150 142 Td (New) Tj ET",
                       "1 g " + BOX + " q 10 0 0 10 50 140 cm BI /W 1 /H 1 /BPC 1 /IM true ID x EI Q"):
             with self.subTest(paint=paint):
                 doc = heocr.extract(notice(paint), ocr=False)
@@ -105,7 +167,7 @@ class SolidBox(unittest.TestCase):
                 word = "MINTLEAF" if style == "paragraph" else "MINT"
                 self.assertEqual("".join(a.text for a in text.atoms if a.text.strip()), word * 200)
 
-    def test_many_bars_are_reported_once_and_later_paint_still_vetoes(self):
+    def test_many_bars_are_reported_once_and_later_contrast_still_vetoes(self):
         doc = heocr.extract(bars(60, "half"), ocr=False)
         self.assertEqual([u.detail for u in doc.unread if u.reason == "text_under_box"],
                          ["60 letters under a solid box were left out. 60 partly covered letters were kept"])

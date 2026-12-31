@@ -1,4 +1,4 @@
-"""An opaque rectangle painted over earlier native type, with nothing drawn on top.
+"""Native type obscured by a rectangle with a solid final interior.
 
 Check the path, paint order and final pixels independently. Only black and white
 fills qualify. Never infer coverage from a character's centre or loose line box.
@@ -48,25 +48,59 @@ def _plain(raw, obj, frame):
     return rect and frame.box(*rect) == (0, 0, frame.width, frame.height)
 
 
+def _unconditional(raw, obj):
+    # Structure tags and artifacts do not control visibility. PDFium exposes
+    # the OC tag but not its default layer state. Keep type if that is unknown.
+    count = raw.FPDFPageObj_CountMarks(obj)
+    if not 0 <= count <= 64:
+        return False
+    for i in range(count):
+        mark = raw.FPDFPageObj_GetMark(obj, i)
+        name, length = (ctypes.c_ushort * 128)(), ctypes.c_ulong()
+        if (not mark or not raw.FPDFPageObjMark_GetName(mark, name, ctypes.sizeof(name), length)
+                or not 4 <= length.value <= ctypes.sizeof(name) or length.value % 2
+                or bytes(name)[:length.value - 2] == "OC".encode("utf-16-le")):
+            return False
+    return True
+
+
 def _simple(raw, obj, frame):
     parent = obj.container
     if parent is not None and (parent.container is not None or parent.get_matrix().get() != SAME
-                               or raw.FPDFPageObj_CountMarks(parent) or not _plain(raw, parent.raw, frame)):
+                               or not _unconditional(raw, parent) or not _plain(raw, parent.raw, frame)):
         return False
     return _plain(raw, obj.raw, frame)
 
 
+BLACK = ((0, 0, 0), (35, 31, 32))  # RGB black and PDFium's conversion of process black
+
+
+def _color(raw, obj):
+    rgba = [ctypes.c_uint() for _ in range(4)]
+    if raw.FPDFPageObj_GetFillColor(obj, *rgba) and rgba[3].value == 255:
+        return tuple(c.value for c in rgba[:3])
+    return None
+
+
+def black_fill(raw, obj):
+    """Cheap screen for black-on-black type in the classification pass."""
+    if obj.type == raw.FPDF_PAGEOBJ_PATH:
+        fill, stroke = ctypes.c_int(), ctypes.c_int()
+        if not raw.FPDFPath_GetDrawMode(obj, fill, stroke) or not fill.value:
+            return False
+    return _color(raw, obj) in BLACK
+
+
 def _box(raw, obj, frame):
     fill, stroke = ctypes.c_int(), ctypes.c_int()
-    rgba = [ctypes.c_uint() for _ in range(4)]
     if (raw.FPDFPath_CountSegments(obj) != 5 or not raw.FPDFPath_GetDrawMode(obj, fill, stroke)
-            or not fill.value or raw.FPDFPageObj_CountMarks(obj)
-            or not raw.FPDFPageObj_GetFillColor(obj, *rgba)
-            or [c.value for c in rgba] not in ([0, 0, 0, 255], [255, 255, 255, 255])
-            or not _simple(raw, obj, frame)):
+            or not fill.value or not _unconditional(raw, obj) or not _simple(raw, obj, frame)):
+        return None
+    color = _color(raw, obj)
+    if color not in BLACK and color != (255, 255, 255):
         return None
     matrix = obj.get_matrix().get()
-    if matrix[1] or matrix[2]:
+    if (matrix[1] or matrix[2]) and (matrix[0] or matrix[3]):
         return None
     rect = _rect(raw, lambda i: raw.FPDFPath_GetPathSegment(obj, i))
     if not rect:
@@ -75,7 +109,7 @@ def _box(raw, obj, frame):
     a, b, c, d = frame.box(*placed(matrix, rect))
     x, y, u, v = max(0, a), max(0, b), min(frame.width, c), min(frame.height, d)
     if u - x >= 4 and v - y >= 4 and (u - x) * (v - y) <= 500_000:
-        return (x, y, u, v), rgba[0].value
+        return (x, y, u, v), color
     return None
 
 
@@ -95,12 +129,13 @@ def _confirmed(page, frame, candidates):
         crop = tuple(map(min, zip(*(item[1] for item in group))))
         # PDFium rounds each crop edge up independently at the requested scale.
         origin = [ceil(3 * edge) for edge in crop]
-        with closing(page.render(scale=3, crop=crop, fill_color=(127, 127, 127, 255))) as bitmap:
+        rotation = (frame.rotation - frame.page_rotate) % 360
+        with closing(page.render(scale=3, rotation=rotation, crop=crop, fill_color=(127, 127, 127, 255))) as bitmap:
             image = bitmap.to_pil()
             for i, edges, color in group:
                 left, bottom, right, top = (ceil(3 * edge) - start for edge, start in zip(edges, origin))
                 region = image if len(group) == 1 else image.crop((left, top, image.width - right, image.height - bottom))
-                if region.getextrema() == ((color, color),) * 3:
+                if region.getextrema() == tuple((c, c) for c in color):
                     confirmed.add(i)
     return confirmed
 
@@ -112,41 +147,57 @@ def _overlaps(box, other):
 
 
 def _candidates(raw, objects, frame):
-    # Index the display list once. Do not inspect a cell background as a
-    # possible cover if no earlier run overlaps it. Later paint always vetoes.
+    # Index the display list once. Some editors draw the bar first and
+    # then paint matching black type on it. Do not treat ordinary labels
+    # or white paragraph backgrounds as covers in that order.
     bands = defaultdict(list)
-    boxes = []
+    paths = []
     for i, obj in enumerate(objects):
-        if not bands and obj.type != raw.FPDF_PAGEOBJ_TEXT:
+        if obj.type == raw.FPDF_PAGEOBJ_PATH and raw.FPDFPath_CountSegments(obj) != 5:
             continue
         bounds = frame.box(*page_bounds(obj))
         if not _overlaps(bounds, (0, 0, frame.width, frame.height)):
             continue
         rows = range(int(max(0, bounds[1]) // BAND_HEIGHT), int(min(frame.height, bounds[3]) // BAND_HEIGHT) + 1)
-        if (len(boxes) < MAX_COVERS and obj.type == raw.FPDF_PAGEOBJ_PATH
-                and raw.FPDFPath_CountSegments(obj) == 5
-                and any(objects[j].type == raw.FPDF_PAGEOBJ_TEXT and _overlaps(bounds, other)
-                        for row in rows for j, other in bands[row])):
-            if item := _box(raw, obj, frame):
-                boxes.append((i, rows, *item))
-        # Even after reaching the limit, index every later object for the veto.
-        if boxes or obj.type == raw.FPDF_PAGEOBJ_TEXT:
+        if obj.type == raw.FPDF_PAGEOBJ_PATH:
+            paths.append((i, rows, bounds))
+        elif paths or obj.type == raw.FPDF_PAGEOBJ_TEXT:
             for row in rows:
                 bands[row].append((i, bounds))
 
     candidates = []
     by_run = defaultdict(list)
-    for pivot, rows, box, color in boxes:
-        hits = {j for row in rows for j, other in bands[row] if j != pivot and _overlaps(box, other)}
-        if not hits or max(hits) > pivot:
+    for pivot, rows, bounds in paths:
+        hits = {j for row in rows for j, other in bands[row] if _overlaps(bounds, other)}
+        if not hits or not (cover := _box(raw, objects[pivot], frame)):
+            continue
+        box, color = cover
+        # Later paths and type must leave the final pixels uniform. Keep
+        # the veto for pictures, masks and uncertain containers.
+        if any(j > pivot and objects[j].type != raw.FPDF_PAGEOBJ_TEXT for j in hits):
             continue
         item = (box, color, set(), set())
+        matched = False
         for j in hits:
             obj = objects[j]
-            if (obj.type == raw.FPDF_PAGEOBJ_TEXT and raw.FPDFTextObj_GetTextRenderMode(obj) == 0
-                    and _simple(raw, obj, frame)):
-                by_run[ctypes.cast(obj.raw, ctypes.c_void_p).value].append(item)
-        candidates.append(item)
+            if obj.type != raw.FPDF_PAGEOBJ_TEXT or raw.FPDFTextObj_GetTextRenderMode(obj) != 0:
+                continue
+            same_black = color in BLACK and _color(raw, obj) == color
+            if j > pivot and (not same_black or not _unconditional(raw, obj)):
+                continue
+            # A clip on the letters themselves can only shrink their ink.
+            # Still require a plain cover and an untransformed container.
+            if obj.container is not None or not same_black:
+                if not _simple(raw, obj, frame):
+                    continue
+            elif raw.FPDFPageObj_HasTransparency(obj):
+                continue
+            by_run[ctypes.cast(obj.raw, ctypes.c_void_p).value].append((item, same_black))
+            matched = True
+        if matched:
+            candidates.append(item)
+            if len(candidates) == MAX_COVERS:
+                break
     return candidates, by_run
 
 
@@ -169,23 +220,29 @@ def _inspect(raw, page, layer, frame, count):
         a, b, c, d = ink
         if a >= c or b >= d or frame.outside(ink):
             continue
-        for box, _, full, partial in matches:
+        for (box, _, full, partial), same_black in matches:
             if not _overlaps(box, ink):
                 continue
             x, y, u, v = box
-            if x + 1 <= a and y + 1 <= b and c <= u - 1 and d <= v - 1:
+            # Matching black cannot change the fill. It still has to fit
+            # completely. For contrasting ink stay a point inside each edge.
+            margin = 0 if same_black else 1
+            if x + margin <= a and y + margin <= b and c <= u - margin and d <= v - margin:
                 full.add(i)
             else:
                 partial.add(i)
 
-    omitted, kept, reports = set(), set(), []
-    for i in sorted(_confirmed(page, frame, candidates)):
+    confirmed = sorted(_confirmed(page, frame, candidates))
+    omitted = set().union(*(candidates[i][2] for i in confirmed))
+    counted, reports = set(), []
+    for i in confirmed:
         box, _, full, partial = candidates[i]
-        # A single letter can straddle two adjacent boxes. Count it once.
-        partial -= kept
+        # Overlapping bars can touch the same letter. Full coverage wins.
+        full -= counted
+        partial -= omitted
+        partial -= counted
         if full or partial:
-            kept.update(partial)
-            omitted.update(full)
+            counted.update(full, partial)
             reports.append({"bbox": [round(z, 2) for z in box], "omitted": len(full), "partial": len(partial)})
     return omitted, reports
 
@@ -194,7 +251,7 @@ def covered_letters(page, layer, frame, count):
     """Return layer indices to skip and count-only evidence in page coordinates."""
     from pypdfium2 import PdfiumError, raw
 
-    if (frame.page_rotate or not 0 < count <= 40000 or max(frame.width, frame.height) > 16000
+    if (not 0 < count <= 40000 or max(frame.width, frame.height) > 16000
             or raw.FPDFPage_GetAnnotCount(page) != 0):
         return set(), []
     try:
