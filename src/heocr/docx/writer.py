@@ -356,7 +356,7 @@ def _table(block: "Block", default_rtl: bool, around: bool | None = None, *, lan
         rtl = default_rtl if rtl is None and around is None else around if rtl is None else rtl
     else:
         rtl = _is_rtl(texts, block.direction, default_rtl)
-    fit = layout(rows, allow_landscape=landscape)
+    fit = layout(rows, allow_landscape=landscape, spreadsheet=block.tool == "heocr.xlsx")
     columns = len(fit.widths)
     tblpr = ('<w:tblStyle w:val="TableGrid"/>' + ("<w:bidiVisual/>" if rtl else "")
              + fit.properties() + '<w:tblLook w:val="04A0"/>')
