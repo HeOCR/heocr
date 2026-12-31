@@ -47,10 +47,10 @@ class RefusedFigures(unittest.TestCase):
 
     def test_same_digits_and_nonfigures_do_not_trigger(self):
         for first, other in [("8.17", "817"), ("-52", "+52"), ("5–7", "59"), ("5", "6*"),
-                             ("(2)3", "8"), ("§2", "12"), ("3, 8", "45"), ("3,8", "28"),
-                             ("1/9", "18"), ("95%", "98% (3)")]:
+                             ("(2)3", "8"), ("§2", "12"), ("3, 8", "45"), ("3,,8", "28"),
+                             ("1/9/", "18"), ("95%", "98% (3)")]:
             with self.subTest(first=first, other=other):
-                self.assertIsNone(crnn._refused_figure(piece(first, 1), crnn.LineReading(other, confidence=.90)))
+                self.assertIsNone(crnn.refused_figure(first, crnn.LineReading(other, confidence=.90), [], None))
 
     def test_multi_piece_cell_is_not_a_single_figure(self):
         reader = Mock(sha256=models.TABLE_LINE_READER.sha256)

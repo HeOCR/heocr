@@ -6849,6 +6849,13 @@ def _cells_ahead(engine, numbers, image, scale: float, grids, text_scale, ticks)
     read_wanted(numbers, trial)
 
 
+_CELL_NUMBER_WARNINGS = frozenset({
+    "number_disagreement", "number_readers_differ", "table_cell_unconfirmed", "table_cell_sign_unconfirmed",
+    "table_cell_garbled", "table_cell_figures_differ", "table_cell_not_a_number", "number_check_not_run",
+    "number_possibly_missed", "table_figures_unconfirmed", "table_cell_amount_unsure", "ocr_empty_with_ink", "ocr_failed",
+})
+
+
 def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, numbers=None, offset=(0.0, 0.0), *, text_scale=None, form_probe=(), ticks=()) -> tuple[list[Block], int]:
     """Table blocks for ruled tables found in a page image, each inked cell OCR'd as its own region.
 
@@ -6974,11 +6981,12 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                         cell_flags.append("ocr_layout_ltr_runs")
                     text = "\n".join(line.text for line in result.lines if line.text.strip())
                 tesseract_text = text
+                refused_cell = {}
                 cell_crnn = False
                 if doc._crnn is not None and result is not None and result.lines:
                     from heocr.ocr.crnn import NUMBER_FLAG, LineReading, figures_differ, number_reading, reread_lines
 
-                    reading = reread_lines(doc, crop, result.lines)
+                    reading = reread_lines(doc, crop, result.lines, refused_cell=refused_cell)
                     if reading is not None and any(line.text.strip() for line in reading):
                         whole = LineReading("\n".join(line.text for line in reading if line.text.strip()),
                                             tuple(figure for line in reading for figure in line.figures),
@@ -7123,6 +7131,18 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     cell_flags.append("ocr_checkbox")
                 if cell.get("redacted"):
                     cell_flags.append("redaction_box")
+                # Compare with the final cell. The number model can replace the initial
+                # OCR even when that OCR agreed with the below-limit line reading.
+                if refused_cell and not (in_cell or cell.get("redacted") or cell_crnn):
+                    from heocr.ocr.crnn import refused_figure
+
+                    confidence = first["confidence"] if text == tesseract_text else None
+                    note = refused_figure(text, refused_cell[0], cell_bbox, confidence)
+                    if note and not _CELL_NUMBER_WARNINGS.intersection(cell_flags):
+                        cell_numbers.append({**note, "row": len(rows), "column": len(out_row)})
+                        cell_flags.append("table_cell_figures_differ")
+                        doc.unread.append(Unread(scope="block", reason="table_cell_figures_differ", page=index,
+                                                 bbox=cell_bbox.copy(), detail="check the digits against the scan"))
                 read += sum(1 for ch in text if not ch.isspace())
                 boxes = None
                 if locate_numbers and not cell_crnn:

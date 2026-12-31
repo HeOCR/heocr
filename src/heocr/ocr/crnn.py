@@ -1814,7 +1814,8 @@ def _apart_at_boxes(image, line, text: str) -> str:
     return text
 
 
-def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None, observed=None) -> list[LineReading] | None:
+def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None, observed=None,
+                 refused_cell=None) -> list[LineReading] | None:
     """Read OCR lines (boxes in pixels of ``image``) with the CRNN; None when any line cannot be read.
 
     Used for table cells, where Tesseract found the lines. A line Tesseract read as blank stays blank (a CRNN
@@ -1822,6 +1823,8 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None, obs
     character for, or where the model saw nothing keeps Tesseract's text (with the decimal point of the model's number, ``with_point``),
     and a group where the CRNN read no line, a line whose box is empty, or an expired time limit leaves the
     whole group to Tesseract. ``cells`` says which cell each line is in, when they are not all of one.
+    For a single isolated cell, ``refused_cell`` collects a below-limit alternative for comparison
+    after all the number checks. It never participates in choosing the text.
     """
     from heocr.contract import time_up
 
@@ -1834,7 +1837,7 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None, obs
         boxes.append(box)
     to_read = [k for k, line in enumerate(lines) if line.text.strip()]
     options = {"convention_evidence": [lines[k].text for k in to_read]} if getattr(reader, "convention_aware", False) is True else {}
-    if cells is not None:
+    if cells is not None or (refused_cell is not None and len(lines) == 1):
         from heocr.models import TABLE_LINE_READER
 
         if getattr(reader, "sha256", None) == TABLE_LINE_READER.sha256:
@@ -1876,30 +1879,34 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None, obs
         readings.append(LineReading(line.text, tuple((f, c / 100) for f, c in tesseract_figures((w.text, w.confidence) for w in line.words)))
                         if reading is None else reading)
         read_any = read_any or (reading is not None and bool(line.text.strip()))
-    # These are temporary cell lines. Keep the accepted result of the decimal check, if any.
-    if options.get("refused"):
+    if cells is None and refused_cell is not None:
+        refused_cell.update(options.get("refused", {}))
+    elif options.get("refused"):
+        # Only row tables use temporary lines. Keep any accepted decimal check.
         sizes = Counter(cells)
         for i, other in options["refused"].items():
             k = to_read[i]
             if sizes[cells[k]] == 1 and readings[k].confidence is None:
-                if note := _refused_figure(lines[k], other):
+                confidence = min((w.confidence for w in lines[k].words), default=None)
+                if note := refused_figure(lines[k].text, other, lines[k].bbox, confidence):
                     lines[k].number_readings.append(note)
                     read_any = True
     return readings if read_any or not any(line.text.strip() for line in lines) else None
 
 
-_SINGLE_FIGURE = re.compile(r"[+−-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?%?")
+# A short reference or a number split by the OCR can have several separators.
+_SINGLE_FIGURE = re.compile(r"[-+−(]?[0-9]+(?:[.,/ ][0-9]+)*[.)%]?")
 
 
-def _refused_figure(line, reading):
-    """A review note about a competing figure. The page reading stays in the cell."""
-    first, second = line.text.strip(), reading.text.strip()
+def refused_figure(text, reading, bbox, confidence):
+    """Report competing digits without using the refused reading as text."""
+    first, second = text.strip(), reading.text.strip()
     if (reading.confidence is None or reading.confidence < 0.80
             or not _SINGLE_FIGURE.fullmatch(first) or not _SINGLE_FIGURE.fullmatch(second)
             or re.sub(r"\D", "", first) == re.sub(r"\D", "", second)):
         return None
-    return {"first": first, "second": second, "used": False, "bbox": line.bbox,
-            "first_confidence": min((w.confidence for w in line.words), default=None),
+    return {"first": first, "second": second, "used": False, "bbox": bbox,
+            "first_confidence": confidence,
             "second_confidence": round(reading.confidence * 100, 1),
             "second_model": "crnn", "below_minimum": True}
 
