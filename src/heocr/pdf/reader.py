@@ -2039,6 +2039,9 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         for half, part, lines_built in pieces:
             first = len(doc.blocks)
             region = _read_region(doc, index, part.atoms, part.tables, lines_built, repairs_on, height)
+            if part.parallel_note:
+                for block in doc.blocks[first:]:
+                    block._parallel_note = True
             if part.column:
                 region["selection_safe"] = False
                 if COLUMN_MAJOR not in body_flags:

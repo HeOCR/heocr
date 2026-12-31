@@ -11,6 +11,9 @@ over two of them, are cut in turn.
 
 A cut needs the evidence of running text, or nothing changes:
 
+- **Parallel notes:** a Hebrew paragraph and its Latin-script translation can keep step and
+  sit just below a table. Look for a gutter across the whole paragraph, with no figures between
+  the two sides. Read the Hebrew first, whichever side it occupies.
 - **Prose:** lines that end where the next word no longer fits (``_wraps``), at least
   ``MIN_WRAPPED`` of them and half the lines, on one side. The other side is prose too, or lines of
   words (a list, a box of notes) that don't keep step with it.
@@ -31,9 +34,10 @@ from __future__ import annotations
 
 import re
 import statistics
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
-from heocr.pdf.lines import Atom, has_hebrew, is_rtl, rows
+from heocr.pdf.lines import Atom, components, has_hebrew, is_rtl, rows
 from heocr.pdf.tables import Rule, Table
 
 COLUMN_MAJOR = "reading_order_column_major_unverified"
@@ -82,6 +86,7 @@ class Part:
     atoms: list[Atom]
     tables: list[Table]
     column: bool = False
+    parallel_note: bool = False
 
 
 @dataclass
@@ -132,8 +137,77 @@ def _split(atoms, tables, rules, rtl, depth, seen, *, separate_flows=False) -> l
         return None
     height = statistics.median(a.em for a in free)
     table = _page_rows(free, height, FLOW_GAP if separate_flows else PIECE_GAP)
-    if not MIN_LIST < len(table) <= MAX_ROWS or sum(len(row.pieces) for row in table) > MAX_PIECES:
+    if not MIN_LIST <= len(table) <= MAX_ROWS or sum(len(row.pieces) for row in table) > MAX_PIECES:
         return None
+    for first, last, middle, right_first, parallel in _cuts(table, tables, rules, free, height, rtl, depth, seen, separate_flows):
+        members = [a for row in table[first : last + 1] for a in row.atoms]
+        top = min(a.top for a in members)
+        bottom = max(a.bottom for a in members)
+        inner = {id(a) for a in members}
+        above = {id(a) for row in table[:first] for a in row.atoms}
+        groups: dict[str, Part] = {name: Part([], [], name in ("left", "right")) for name in ("above", "left", "right", "below")}
+        for t in tables:
+            centre = (t.bbox[1] + t.bbox[3]) / 2
+            side = "above" if centre < top else "below" if centre > bottom else "left" if (t.bbox[0] + t.bbox[2]) / 2 < middle else "right"
+            groups[side].tables.append(t)
+        for a in atoms:
+            if a.is_space and (a.x1 < a.x0 or a.height <= 0):
+                continue  # no place of its own
+            owner = next((name for name, g in groups.items() if any(_inside(a, t) for t in g.tables)), None)
+            if owner is None:
+                if id(a) in inner or (a.is_space and top <= a.cy <= bottom):
+                    owner = "left" if a.cx < middle else "right"
+                elif id(a) in above or (id(a) not in inner and a.cy < top):
+                    owner = "above"
+                else:
+                    owner = "below"
+            groups[owner].atoms.append(a)
+        if parallel and not tables:
+            original = statistics.median(a.height for a in free)
+            if any(not _same_rows(groups[name].atoms, original) for name in ("above", "below")):
+                continue
+        out: list[Part] = []
+        for name in ("above", *(("right", "left") if right_first else ("left", "right")), "below"):
+            part = groups[name]
+            if not any(not a.is_space for a in part.atoms):
+                if part.atoms and out:
+                    out[-1].atoms.extend(part.atoms)
+                elif part.atoms:
+                    groups["right" if right_first else "left"].atoms.extend(part.atoms)
+                if not part.tables:
+                    continue
+            inside = _split(part.atoms, part.tables, rules, rtl, depth + 1, seen, separate_flows=separate_flows)
+            for piece in inside or [part]:
+                piece.column = piece.column or part.column
+                if parallel and part.column:
+                    piece.parallel_note = True
+                out.append(piece)
+        return out
+    return None
+
+
+def _same_rows(atoms: list[Atom], original: float) -> bool:
+    """Removing notes changes the median used to group the remaining text.
+    Decline the cut if that would regroup an unruled table on the page.
+    """
+    valid = [a for a in atoms if a.x1 >= a.x0 and a.height > 0]
+    heights = [a.height for a in valid if not a.is_space]
+    if not heights:
+        return True
+
+    def layout(height):
+        return [[tuple(map(id, c)) for c in components(row, height)] for row in rows(valid, height)]
+
+    local = statistics.median(heights)
+    return local == original or layout(local) == layout(original)
+
+
+def _cuts(table, tables, rules, free, height, rtl, depth, seen, separate_flows):
+    if not separate_flows and any(a.text.islower() for a in free) and has_hebrew(free):
+        for cut in _bilingual_notes(table, tables, rules, height):
+            yield (*cut, True)
+    if len(table) <= MIN_LIST:
+        return
     minimum = max(FLOW_GAP_PT, FLOW_GAP * height) if separate_flows else max(MIN_GUTTER_PT, MIN_GUTTER * height)
     for first, last, gutter in _candidates(table, tables, rules, height, minimum):
         trimmed = _trim(table, first, last, gutter, height, rtl)
@@ -160,43 +234,109 @@ def _split(atoms, tables, rules, rtl, depth, seen, *, separate_flows=False) -> l
         # Citations can make Hebrew notes look English by letter count. Keep
         # the geometry test above, and use the note sequence for traversal.
         right_first = page_rtl or (rtl and has_hebrew(free) and _notes_continue_on_left(left, right, height))
-        top = min(a.top for a in members)
-        bottom = max(a.bottom for a in members)
-        inner = {id(a) for a in members}
-        above = {id(a) for row in table[:first] for a in row.atoms}
-        groups: dict[str, Part] = {name: Part([], [], name in ("left", "right")) for name in ("above", "left", "right", "below")}
-        for t in tables:
-            centre = (t.bbox[1] + t.bbox[3]) / 2
-            side = "above" if centre < top else "below" if centre > bottom else "left" if (t.bbox[0] + t.bbox[2]) / 2 < middle else "right"
-            groups[side].tables.append(t)
-        for a in atoms:
-            if a.is_space and (a.x1 < a.x0 or a.height <= 0):
-                continue  # no place of its own
-            owner = next((name for name, g in groups.items() if any(_inside(a, t) for t in g.tables)), None)
-            if owner is None:
-                if id(a) in inner or (a.is_space and top <= a.cy <= bottom):
-                    owner = "left" if a.cx < middle else "right"
-                elif id(a) in above or (id(a) not in inner and a.cy < top):
-                    owner = "above"
-                else:
-                    owner = "below"
-            groups[owner].atoms.append(a)
-        out: list[Part] = []
-        for name in ("above", *(("right", "left") if right_first else ("left", "right")), "below"):
-            part = groups[name]
-            if not any(not a.is_space for a in part.atoms):
-                if part.atoms and out:
-                    out[-1].atoms.extend(part.atoms)
-                elif part.atoms:
-                    groups["right" if right_first else "left"].atoms.extend(part.atoms)
-                if not part.tables:
-                    continue
-            inside = _split(part.atoms, part.tables, rules, rtl, depth + 1, seen, separate_flows=separate_flows)
-            for piece in inside or [part]:
-                piece.column = piece.column or part.column
-                out.append(piece)
-        return out
+        yield first, last, middle, right_first, False
+
+
+def _bilingual_notes(table: list[_Row], tables: list[Table], rules: list[Rule],
+                     height: float) -> Iterator[tuple[int, int, float, bool]]:
+    """Parallel translations can wrap in step, even right below a table rule."""
+    for first, last in _note_bands(table, height):
+        band = table[first:last + 1]
+        # A line full of dates or amounts can be part of the note itself.
+        # Never start or stop a cut against figures touching the paragraph.
+        if first and band[0].top - table[first - 1].bottom < 0.3 * height and _interior_number(table[first - 1]):
+            continue
+        if last + 1 < len(table) and table[last + 1].top - band[-1].bottom < 0.3 * height and _interior_number(table[last + 1]):
+            continue
+        atoms = [a for line in band for a in line.atoms]
+        # A strip must be empty on every line, including short continuations.
+        pieces = sorted(p for line in band for p in line.pieces)
+        edge = pieces[0][1]
+        gaps = []
+        for start, stop in pieces[1:]:
+            if start - edge >= max(MIN_GUTTER_PT, MIN_GUTTER * height):
+                gaps.append((edge, start))
+            edge = max(edge, stop)
+        if not gaps or any(_interior_number(row) for row in band):
+            continue
+        gap = max(gaps, key=lambda g: g[1] - g[0])
+        top, bottom = min(row.top for row in band), max(row.bottom for row in band)
+        if _ruled(top, bottom, gap, rules) or any(t.bbox[1] < bottom and t.bbox[3] > top for t in tables):
+            continue
+        middle = sum(gap) / 2
+        left = [a for a in atoms if a.cx < middle]
+        right = [a for a in atoms if a.cx >= middle]
+        right_first = _note_language(right)
+        left_first = _note_language(left)
+        if right_first is None or left_first is None or left_first == right_first:
+            continue
+        if abs(min(a.top for a in left) - min(a.top for a in right)) > height:
+            continue
+        if _note_side(left, height, left_first) and _note_side(right, height, right_first):
+            yield first, last, middle, right_first
+
+
+def _note_bands(table: list[_Row], height: float) -> Iterator[tuple[int, int]]:
+    """Keep a paragraph whole. A blank or a row of figures ends it."""
+    first = 0
+    for i, row in enumerate(table):
+        text = "".join(a.text for a in row.atoms)
+        figures = sum(c.isdigit() for c in text)
+        prose = any(c.isalpha() for c in text) and not (figures > FIGURES * len(text) and _interior_number(row))
+        if not prose or (i and row.top - table[i - 1].bottom > MAX_SPACING * height):
+            if i - first >= MIN_LIST:
+                yield first, i - 1
+            first = i if prose else i + 1
+    if len(table) - first >= MIN_LIST:
+        yield first, len(table) - 1
+
+
+def _interior_number(row: _Row) -> bool:
+    """A detached value between the two labels makes this a table row."""
+    if len(row.pieces) < 3:
+        return False
+    digits, letters = set(), set()
+    piece = 0
+    for atom in sorted(row.atoms, key=lambda a: a.cx):
+        while atom.cx > row.pieces[piece][1]:
+            piece += 1
+        if 0 < piece < len(row.pieces) - 1:
+            if atom.text.isdigit():
+                digits.add(piece)
+            if atom.text.isalpha():
+                letters.add(piece)
+    return bool(digits - letters)
+
+
+def _note_language(atoms: list[Atom]) -> bool | None:
+    """True for Hebrew, False for Latin prose, None for labels or an uncertain script."""
+    letters = [c for a in atoms for c in a.text if c.isalpha()]
+    if len(letters) < 30:
+        return None
+    if sum("א" <= c <= "ת" for c in letters) >= 0.8 * len(letters):
+        return True
+    if sum(c.isascii() for c in letters) >= 0.8 * len(letters) and sum(c.islower() for c in letters) > len(letters) / 2:
+        return False
     return None
+
+
+def _note_side(atoms: list[Atom], height: float, rtl: bool) -> bool:
+    side = _side(atoms, height, rtl)
+    if side.words < SHORT_PROSE_WORDS or side.spacing > MAX_SPACING or side.figures >= FIGURES or side.labelled >= LABELLED:
+        return False
+    words = [_WORD.findall(line.text) for line in side.lines]
+    script = r"[א-ת]" if rtl else r"[A-Za-z]"
+    if sum(bool(re.search(script, line.text)) for line in side.lines) < MIN_LIST:
+        return False
+    if sum(map(len, words)) < PROSE_WORDS * len(words):
+        return False
+    # Long translated labels can fill a line too. Look for a sentence ending
+    # or a continuation in the Latin text, where case distinguishes the two.
+    if not rtl:
+        return any(line.text.endswith((".", "!", "?")) for line in side.lines) or (
+            side.wrapped >= 2 and any(row and row[0][0].islower() for row in words[1:])
+        )
+    return True
 
 
 def _inside(atom: Atom, table: Table) -> bool:

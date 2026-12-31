@@ -116,7 +116,9 @@ def _arrange(blocks: list[Block], page: Page, rtl: bool, repeated: set[tuple[str
     # Preserve the established reading order within the body. Order tagged
     # furniture by position, with the declared direction for tied rows.
     def key(block):
-        rank = _ROLES.get(block.role, 1)
+        # A marker in a translated paragraph belongs with its continuation.
+        # Preserve its role without sorting it back across the gutter.
+        rank = 1 if block._parallel_note else _ROLES.get(block.role, 1)
         box = block.bbox
         return (rank, box[1], -box[2] if rtl else box[0]) if rank != 1 and box else (rank, 0, 0)
     return sorted(new, key=key)

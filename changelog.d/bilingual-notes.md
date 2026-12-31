@@ -1,0 +1,1 @@
+- **Side-by-side notes in PDFs with selectable text are easier to read.** When a clear gap separates Hebrew and English paragraphs, heocr reads the Hebrew note first, then the English note. Figures between the languages keep table entries together.
