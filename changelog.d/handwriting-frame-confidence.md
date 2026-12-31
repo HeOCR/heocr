@@ -1,0 +1,1 @@
+- The handwriting reader calculates confidence only on frames that contribute to the score. It still checks all the same line widths.

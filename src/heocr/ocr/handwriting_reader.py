@@ -212,10 +212,14 @@ def torch_mean32(x: np.ndarray) -> np.float32:
 def greedy_confidence(logprobs: np.ndarray) -> float:
     """Mean best-path probability over the frames that emit a character (0.0 if none)."""
     best = logprobs.argmax(axis=-1)
-    probs = torch_expf(logprobs).max(axis=-1)
     keep = [j for j, idx in enumerate(best.tolist())
             if idx != BLANK and (j == 0 or idx != int(best[j - 1]))]
-    return float(torch_mean32(probs[keep])) if keep else 0.0
+    if not keep:
+        return 0.0
+    # Only emitting frames enter the mean. Keep the full alphabet on those
+    # frames so rounding of the per-class exponential and max stays identical.
+    probs = torch_expf(logprobs[keep]).max(axis=-1)
+    return float(torch_mean32(probs))
 
 
 # --- priors ----------------------------------------------------------------------
