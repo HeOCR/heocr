@@ -394,7 +394,7 @@ def _body(doc: "Document") -> str:
             page_break = True
         if doc._docx_pictures is not None:
             for number, picture in before.get(id(block), ()):
-                inline = drawing(number, picture, page_break and bool(parts), hebrew, TEXT_WIDTH)
+                inline = drawing(number, picture, page_break and bool(parts), hebrew)
                 if inline:
                     parts.append(inline)
                     page_break = False

@@ -163,8 +163,9 @@ def placements(doc, body):
     return before
 
 
-def drawing(number, picture, page_break, hebrew, text_width):
+def drawing(number, picture, page_break, hebrew):
     """One inline DrawingML picture. Source coordinates are points."""
+    text_width = 9026  # twips, A4 portrait between one-inch margins
     x, y, right, bottom = picture.box
     width, height = right - x, bottom - y
     # Don't move a large plate into the gutter or silently shrink it.
