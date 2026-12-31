@@ -1146,6 +1146,32 @@ def union_dagesh(text: str, modern: str | None) -> tuple[str, int]:
     return (out, len(add)) if _strip_marks(out) == _strip_marks(text) else (text, 0)
 
 
+# A run of vowels on successive letters is stronger evidence than a lone
+# dot. Allow an unvowelled last letter and punctuation around the word.
+_KEEP_VOWELS_MIN = math.log(0.9)  # stronger letter alignment than needed to read the second pass's own marks
+_VOWELLED_WORD = re.compile(
+    r"[^\w\u0591-\u05c7]*(?:[א-ת][\u05b0-\u05bb\u05c7]\u05bc?[\u05c1\u05c2]?){3,}[א-ת]?[^\w\u0591-\u05c7]*"
+)
+
+
+def _keep_vowelled_words(before: str, after: str) -> str:
+    """Keep a pointed first reading where the new reading left a whole word bare.
+
+    The lines must agree apart from niqqud. Any competing point on the word
+    takes precedence. Never move a mark between words or combine readings.
+    """
+    if before == after or not _POINT.search(before) or _POINT.sub("", before) != _POINT.sub("", after):
+        return after
+    first = re.split(r"(\s+)", before)
+    words = re.split(r"(\s+)", after)
+    if len(first) != len(words):  # a stray mark between spaces
+        return after
+    for i, word in enumerate(first):
+        if word != words[i] and _POINT.sub("", word) == words[i] and _VOWELLED_WORD.fullmatch(word):
+            words[i] = word
+    return "".join(words)
+
+
 def marks_onto(pointed, crops, texts, sure=None, *, arbitrate=False, modern=None, roomy=None, count=lambda total: {}) -> tuple[list[str], dict]:
     """``constrained_marks`` for each line: its text (the first reading where nothing was taken), and the counts. With
     ``arbitrate``, the pointed reader's own reading where ``arbitrated`` against ``sure``, each line's first confidence.
@@ -1175,6 +1201,9 @@ def marks_onto(pointed, crops, texts, sure=None, *, arbitrate=False, modern=None
         for i in chosen:
             out[i] = _with_unwritten(out[i], seconds[i].text) if roomy[i] is not None and decoded[i].taken else seconds[i].text
         counts["lines_arbitrated"] = len(chosen)
+    for i, line in enumerate(decoded):
+        if line.taken and line.score is not None and line.score >= _KEEP_VOWELS_MIN:
+            out[i] = _keep_vowelled_words(texts[i], out[i])
     if modern is not None:
         added = [union_dagesh(text, other) for text, other in zip(out, modern, strict=True)]
         out = [text for text, _ in added]

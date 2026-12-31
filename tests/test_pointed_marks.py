@@ -142,6 +142,31 @@ class ConstrainedMarksTest(unittest.TestCase):
             if not out.taken:
                 self.assertEqual(out.text, first)
 
+    def test_marks_onto_keeps_first_vowels_only_on_wholly_bare_words(self):
+        class Pointed:
+            alphabet = ALPHABET
+
+            def frames_many(self, crops, convention_evidence=None):
+                return [frames_of(model_view(text), sure=sure) for text, sure in crops]
+
+        first = "זה הַסֵּפֶר שֶׁלָּנוּ"
+        crops = [("זה הספר שֶלנו", 0.99), ("זה הספר שֶלנו", 0.7)]
+        out, _ = crnn.marks_onto(Pointed(), crops, [first, first])
+        self.assertEqual(out, ["זה הַסֵּפֶר שֶלנו", "זה הספר שֶלנו"])
+
+    def test_keeping_vowels_requires_identical_text_and_a_run_of_vowels(self):
+        keep = crnn._keep_vowelled_words
+        first = "זה  (הַסֵּפֶר),\tפה"
+        bare = "זה  (הספר),\tפה"
+        self.assertEqual(keep(first, bare), first)
+        for other in ("זה  (הספל),\tפה", "זה  (הספר),\tשם", "זה  (הספר)\tפה", "זה (הספר),\tפה",
+                      "זה  (הסֵפר),\tפה", "זה  (הספר),\tפה 7"):
+            with self.subTest(other=other):
+                self.assertEqual(keep(first, other), other)
+        for hint in ("הסּפר", "הַסֵפר", "הַסֵּפֶר־שם", "הַסֵּפֶר7", "הַסֵּפֶר ִ פה", "סֵפֶר", "ִהַסֵּפֶר"):
+            with self.subTest(hint=hint):
+                self.assertEqual(keep(hint, _strip_marks(hint)), _strip_marks(hint))
+
     def test_marks_onto_counts(self):
         class Pointed:
             alphabet = ALPHABET

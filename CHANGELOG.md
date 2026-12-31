@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- When a second reading leaves a word bare, heocr can keep the vowels from the first reading if the text agrees and several letters in a row carry vowels.
+
 ## 0.4.29
 
 - **Dense scanned number tables keep more of their column names.** Where the names are printed in boxes, the boxes now help decide which words form one name and which columns it covers. More names printed on several lines come out in one cell, though some are still split; in tables with names in two languages, each language mostly keeps its own row. A header without such boxes is still put together from the gaps between its words, and so is one where the boxes would put the names of two columns into one cell.
