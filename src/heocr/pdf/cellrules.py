@@ -15,7 +15,9 @@ CROSSES = 0.9  # of the way across, at least
 FILLED = 0.7  # of those bands hold ink
 LONG_PT = 14.0  # a shorter line can be a "1" or a dash in a tight cell
 EDGE_PT = 1.5
-MARK_WIDTH_PT = 7.0  # about 2.5 mm across, wider than a small printed letter
+MARK_WIDTH_PT = 7.0  # minimum reach, including a dash
+MARK_AREA_PT2 = 11.0 ** 2  # a broad scribble can fill most of its box
+OPEN_AREA_PT2 = 80.0  # a tick, cross or circle leaves much of its box white
 
 
 def _spans(row) -> list[tuple[int, int]]:
@@ -29,13 +31,37 @@ def _spans(row) -> list[tuple[int, int]]:
     return spans
 
 
-def broad_mark(crop, scale: float, *, uncertain: bool = False) -> bool:
-    """A tick, cross or scribble spreads sideways in a cell. Look at the original ink, before padding or resizing for OCR.
+def _mark_shape(band, scale: float, across: float, uncertain: bool) -> bool:
+    """Look for a long stroke or an open shape. A wide, heavy letter can have very little paper inside its box."""
+    _, first, _, last = band.getbbox()
+    broad = band.width >= across and band.width >= 0.6 * (last - first)
+    if not broad and not uncertain:
+        return False
+    for top, bottom in _spans(band.getprojection()[1]):
+        # Do not count the paper between separate lines or the margins left by a speck on another line.
+        run = band.crop((0, top, band.width, bottom))
+        left, _, right, _ = run.getbbox()
+        width, height = right - left, bottom - top
+        if width < scale:
+            continue
+        wide = broad and width >= across and width >= 0.6 * height
+        upright = uncertain and height >= across
+        if not (wide or upright):
+            continue
+        # A dash may be almost solid. A narrow upright stroke needs more length to rule out a printed stem.
+        if (wide and width >= 4 * height) or (upright and height >= max(12 * scale, 2 * width)):
+            return True
+        area = width * height
+        if area >= MARK_AREA_PT2 * scale ** 2:
+            return True
+        paper = OPEN_AREA_PT2 * scale ** 2
+        if area >= paper and area - run.histogram()[255] >= paper:
+            return True
+    return False
 
-    A gap of white paper separates printed letters. Require an unbroken span across at least a third of the
-    shorter side. A tall narrow sign can be wide enough in a large font, so check its aspect ratio too.
-    A turned tick or dash can stand upright. Count such a stroke only for an uncertain reading.
-    """
+
+def broad_mark(crop, scale: float, *, uncertain: bool = False) -> bool:
+    """Measure the original cell before OCR padding or resizing. White gaps separate neighbouring letters."""
     from heocr.ocr.regions import INK_LEVEL
 
     across = max(MARK_WIDTH_PT * scale, min(crop.size) / 3)
@@ -45,11 +71,7 @@ def broad_mark(crop, scale: float, *, uncertain: bool = False) -> bool:
         if width < scale or (width < across and not uncertain):
             continue
         band = ink.crop((left, 0, right, ink.height))
-        _, top, _, bottom = band.getbbox()
-        if width >= across and width >= 0.6 * (bottom - top):
-            return True
-        # A hairline along the border is often a grid remnant. Look for a substantial uninterrupted stroke.
-        if uncertain and any(end - start >= across for start, end in _spans(band.getprojection()[1])):
+        if _mark_shape(band, scale, across, uncertain):
             return True
     return False
 

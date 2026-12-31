@@ -541,10 +541,15 @@ class CellReadingTest(unittest.TestCase):
             image = scan(LEVELS)
             draw = ImageDraw.Draw(image)
             draw.rectangle((px(240), px(345), px(360), px(375)), fill=255)
-            radius = 10 if wide else 2
-            for slope in (-1, 1):
-                draw.line((px(300 - radius), px(360 - radius * slope), px(300 + radius), px(360 + radius * slope)),
-                          fill=80, width=3)
+            if sign == "+":
+                # The fake reader keys the label on grey level 80. Give it a heavy printed plus.
+                draw.line((px(295), px(360), px(305), px(360)), fill=80, width=px(2))
+                draw.line((px(300), px(355), px(300), px(365)), fill=80, width=px(2))
+            else:
+                radius = 10 if wide else 2
+                for slope in (-1, 1):
+                    draw.line((px(300 - radius), px(360 - radius * slope), px(300 + radius), px(360 + radius * slope)),
+                              fill=80, width=3)
             cells = {str(k): sign if text == "מנהל" else text for k, text in TEXTS.items()}
             Path(os.environ["FAKE_CELLS"]).write_text(json.dumps(cells), encoding="utf-8")
             with self.subTest(sign=sign, wide=wide), mock.patch("heocr.ocr.crnn.CrnnReader") as constructor:

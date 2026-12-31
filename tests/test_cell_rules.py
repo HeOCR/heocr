@@ -120,6 +120,50 @@ class CellRules(unittest.TestCase):
                 self.assertTrue(made([(12, 10), (17, 15), (26, 4)]))
                 self.assertTrue(made([(13, 4), (25, 16)], [(13, 16), (25, 4)]))
 
+    def test_bold_print_in_a_narrow_cell_is_not_a_pen_mark(self):
+        from heocr.pdf.cellrules import broad_mark
+
+        for scale in (2, 4, 6):
+            for width in (16, 42):
+                with self.subTest(scale=scale, width=width):
+                    image = Image.new("L", (width * scale, 16 * scale), 245)
+                    draw = ImageDraw.Draw(image)
+                    # A heavy printed plus. Its width alone used to trigger review.
+                    x, y = width * scale // 2, 8 * scale
+                    draw.rectangle((x - 4 * scale, y - scale, x + 4 * scale, y + scale), fill=35)
+                    draw.rectangle((x - scale, y - 4 * scale, x + scale, y + 4 * scale), fill=35)
+                    self.assertFalse(broad_mark(image, scale))
+                    # A narrow stem can also pass the old length check when the reader is unsure.
+                    image.paste(245, (0, 0, *image.size))
+                    draw.rectangle((x - scale, y - 5 * scale, x + scale, y + 5 * scale), fill=35)
+                    self.assertFalse(broad_mark(image, scale, uncertain=True))
+
+    def test_an_open_cross_and_heavy_print_with_the_same_bounds(self):
+        from heocr.pdf.cellrules import broad_mark
+
+        for scale in (2, 4, 6):
+            with self.subTest(scale=scale):
+                image = Image.new("L", (20 * scale, 20 * scale), 245)
+                draw = ImageDraw.Draw(image)
+                lo, hi = 5 * scale, 15 * scale - 1
+                draw.line((lo, lo, hi, hi), fill=35)
+                draw.line((lo, hi, hi, lo), fill=35)
+                self.assertTrue(broad_mark(image, scale))
+                draw.rectangle((lo, lo, hi, hi), outline=35, width=2 * scale)
+                self.assertFalse(broad_mark(image, scale, uncertain=True))
+
+    def test_separate_bands_do_not_gain_the_white_space_between_them(self):
+        from heocr.pdf.cellrules import broad_mark
+
+        image = Image.new("L", (80, 96), 245)
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((24, 8, 55, 31), fill=35)
+        draw.rectangle((24, 64, 55, 87), fill=35)
+        self.assertFalse(broad_mark(image, 4, uncertain=True))
+        image.paste(245, (0, 0, *image.size))
+        draw.line((18, 44, 62, 45), fill=35, width=5)
+        self.assertTrue(broad_mark(image, 4))
+
     def test_a_turned_stroke_needs_an_uncertain_reading(self):
         from heocr.pdf.reader import _mark_like
 
