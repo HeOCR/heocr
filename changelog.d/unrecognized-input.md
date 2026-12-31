@@ -1,0 +1,1 @@
+- **Clearer messages for unreadable input.** When a file is empty, looks like plain text or has an unrecognized format, HeOCR explains what to check next.

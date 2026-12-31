@@ -1069,7 +1069,16 @@ def extract(
     reader = _readers().get(kind.format)
     if reader is None:
         detail = f"no route for format {kind.format!r} yet"
-        if kind.format in ("eml", "msg"):
+        if kind.format == "empty":
+            detail = "The input is empty. Check the file size or the data sent to standard input."
+        elif kind.format == "unknown":
+            detail = (
+                "HeOCR could not identify the file format. Check that you can open the file "
+                "in its original application, then try exporting it as a PDF."
+            )
+        elif kind.format == "text":
+            detail = "The input looks like plain text. Read it directly or supply the original document."
+        elif kind.format in ("eml", "msg"):
             detail = (
                 "HeOCR cannot read email messages. Print the message to PDF and try that PDF. "
                 "Save attachments separately and try those files directly."

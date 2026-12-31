@@ -12,7 +12,8 @@ from tests.test_handwriting_page import FakeSegmenter, PIN, box_line, invented_p
 
 
 class CompetingTest(unittest.TestCase):
-    def run_page(self, *, code=False, print_score=40, geometry=.2, conf=.97, flatten=False, failure=False, automatic=False):
+    def run_page(self, *, code=False, print_score=40, geometry=.2, conf=.97, flatten=False, failure=False, automatic=False,
+                 written=True):
         cfg = HandwritingPageConfig("ruled", mode="competing", rectify=flatten)
         seg = FakeSegmenter([box_line(45, y, 375, y + 25) for y in (15, 55, 95, 135, 175)])
         image = invented_page()
@@ -31,13 +32,18 @@ class CompetingTest(unittest.TestCase):
               patch("heocr.handwriting_page.load_line_reader", return_value=SimpleNamespace(read=read)),
               patch("heocr.ocr.flatsheet.flattener_for", return_value=Mock(flat=Mock(return_value=sheet))),
               patch("heocr.pdf.reader.engine_for", return_value=print_engine(print_score)),
-              patch("heocr.pdf.reader.number_engine_for", return_value=None)):
+              patch("heocr.pdf.reader.number_engine_for", return_value=None),
+              patch("heocr.handwriting_page.can_be_handwriting", return_value=written)):
             options = {} if automatic else {"handwriting": cfg}
             doc = heocr.extract(png(image), check_numbers=False, **options)
         score.assert_not_called()  # Ruled evidence works without the manuscript geometry extra.
         self.assertEqual(heocr.validate(doc.to_dict()), [])
         self.assertNotIn("private", str(doc.to_dict()))
         return doc, doc.pages[0].signals["hw_page_auto"], load
+
+    def test_sure_readings_of_lines_that_cannot_hold_writing_do_not_replace_print(self):
+        _, signal, _ = self.run_page(written=False)
+        self.assertFalse(signal["routed"])
 
     def test_default_uses_bundled_ruled_competition(self):
         doc, signal, _ = self.run_page(automatic=True)

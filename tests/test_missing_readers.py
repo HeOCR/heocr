@@ -1,10 +1,13 @@
-"""A reader of table cells or of pointed print that is needed and not installed: the record names it and gives the command."""
+"""A reader of table cells or of pointed print that is needed but unavailable: the record names it and gives the command."""
 import contextlib
+import hashlib
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -86,12 +89,35 @@ class MissingReadersTest(unittest.TestCase):
         self.assertEqual(doc.flags, [])
         self.assertNotIn("missing_readers", doc.to_dict()["producer"])
 
-    def test_an_installed_reader_that_cannot_run_is_not_called_missing(self):
-        doc = document()
-        doc._ocr_settings = {"line_reader": True}
-        with patch.object(models, "locate", return_value=Path("installed.onnx")), patch.object(crnn, "CrnnReader", side_effect=ValueError):
-            self.assertIs(crnn.table_document(doc, SimpleNamespace(lang="heocr_modern_measured")), doc)
-        self.assertEqual(doc.flags, [])
+    def test_a_bad_table_file_and_a_failed_session_keep_the_same_table_and_warning(self):
+        fallback = self.read_table()
+        path = self.cache / (TABLE.public_id + TABLE.suffix)
+        path.write_bytes(b"not an ONNX model")
+        # A corrupt download fails the pin. Pin the invented bytes too, to reach the real ONNX loader.
+        pinned = replace(TABLE, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+        for model in (TABLE, pinned):
+            with self.subTest(pin_matches=model is pinned), patch.object(models, "TABLE_LINE_READER", model):
+                doc = self.read_table()
+                self.assertEqual(doc.text, fallback.text)
+                self.assertEqual(doc.flags.count(FLAG), 1)
+                self.assertEqual(doc.to_dict()["producer"]["missing_readers"], [{"name": TABLE.public_id, "install": COMMAND}])
+                self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_no_runtime_or_file_removed_after_lookup_is_reported_once(self):
+        path = self.cache / (TABLE.public_id + TABLE.suffix)
+        path.write_bytes(b"pinned bytes")
+        pinned = replace(TABLE, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+        for failure, file, modules in (("no runtime", path, {"onnxruntime": None}), ("file removed", self.cache / "gone.onnx", {})):
+            doc = document()
+            doc._ocr_settings = {"line_reader": True}
+            with (self.subTest(failure=failure), patch.object(models, "TABLE_LINE_READER", pinned),
+                  patch.object(models, "locate", return_value=file) as locate, patch.dict(sys.modules, modules),
+                  patch.object(models, "download") as download):
+                for _ in range(2):
+                    self.assertIs(crnn.table_document(doc, SimpleNamespace(lang="heocr_modern_measured")), doc)
+                locate.assert_called_once_with(pinned)
+                download.assert_not_called()
+                self.assertEqual(doc.flags, [FLAG])
 
     def test_the_pointed_reader_is_named_once(self):
         wanted = [{"name": "heocr-reader-pointed-v2.0", "install": "heocr --download-model pointed"}]
@@ -116,6 +142,8 @@ class MissingReadersTest(unittest.TestCase):
             with (self.subTest(quiet=quiet), patch("heocr.cli.extract", lambda *a, **k: document(FLAG)), contextlib.redirect_stderr(err)):
                 main([*map(str, files), "-o", str(self.cache / "out"), *quiet])
             self.assertEqual(err.getvalue().count(COMMAND), 1)
+            self.assertIn("unavailable", err.getvalue())
+            self.assertNotIn("not installed", err.getvalue())
 
 
 if __name__ == "__main__":
