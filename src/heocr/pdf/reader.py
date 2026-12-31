@@ -166,6 +166,7 @@ class PageText:
     # origin, points: masked out of image regions before region OCR, so the layer's text is not read twice.
     drawn_boxes: list[tuple[float, float, float, float]] = field(default_factory=list)
     fonts: dict[str, int] = field(default_factory=dict)
+    solid_boxes: list[dict] = field(default_factory=list)
 
 
 def _font_name(raw, textpage, index: int) -> str:
@@ -228,7 +229,7 @@ def _mark_collapsed_mapping(textpage, objects) -> int:
 
 
 def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | None = None, all_fonts: bool = False, shifted: dict | None = None,
-              digit_fonts: DigitFonts | None = None, repair: bool = True) -> PageText:
+              digit_fonts: DigitFonts | None = None, repair: bool = True, *, check_boxes: bool = True) -> PageText:
     """Characters with loose boxes, in page coordinates with the origin at the top left.
 
     ``eth_fonts`` names the fonts whose ð is a broken נ (``latin1_eth_nun``, decided per font
@@ -250,6 +251,11 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
     try:
         count = raw.FPDFText_CountChars(textpage)
         digit_fonts_here = _contradicted_fonts(raw, textpage, count, digit_fonts) if digit_fonts is not None else {}
+        omitted = set()
+        if check_boxes:
+            from heocr.pdf.solid_box import covered_letters
+
+            omitted, out.solid_boxes = covered_letters(page, textpage, frame, count)
         skip_next = False
         skip = 0
         after_space = False
@@ -261,6 +267,9 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                 continue
             if skip:
                 skip -= 1
+                continue
+            if omitted and index in omitted:
+                after_space = True
                 continue
             obj = raw.FPDFText_GetTextObject(textpage, index)
             if not obj:
@@ -1835,10 +1844,11 @@ def _report_side_losses(doc: Document, index: int, text: PageText, flags: list[s
 def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | None = None, shifted: dict | None = None,
                digit_fonts: DigitFonts | None = None) -> None:
     digit_fonts = digit_fonts if digit_fonts is not None else DigitFonts()
-    text = page_text(page, eth_fonts, font_maps, shifted=shifted, digit_fonts=digit_fonts, repair=doc.options.get("repairs", True))
+    stats = object_stats(page)
+    text = page_text(page, eth_fonts, font_maps, shifted=shifted, digit_fonts=digit_fonts,
+                     repair=doc.options.get("repairs", True), check_boxes=stats.possible_cover)
     settled = _settle_unsure_digits(doc, page, text, digit_fonts) if text.misdrawn_digits else {}
     width, height = page.get_size()  # after the frame: a page whose CropBox shows nothing has its MediaBox by now
-    stats = object_stats(page)
     built = build_lines(text.atoms, ltr_document=not doc._rtl)
     chars = "".join(a.text for a in text.atoms)
     signals = text_signals(chars, built.lines, text.invisible, text.chars_total, text.symbol_pua - text.other_pua)
@@ -1929,6 +1939,19 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         text.rotated -= placed
         rotated_read = sum(1 for b in rotated_blocks for ch in b.text if not ch.isspace() and not unicodedata.combining(ch))
     _report_side_losses(doc, index, text, flags)
+    if text.solid_boxes:
+        signals["text_under_box"] = text.solid_boxes
+        flags.append("text_under_box")
+        omitted = sum(b["omitted"] for b in text.solid_boxes)
+        partial = sum(b["partial"] for b in text.solid_boxes)
+        notices = []
+        if omitted:
+            notices.append("1 letter under a solid box was left out" if omitted == 1
+                           else f"{omitted} letters under a solid box were left out")
+        if partial:
+            notices.append("1 partly covered letter was kept" if partial == 1 else f"{partial} partly covered letters were kept")
+        detail = ". ".join(notices)
+        doc.unread.append(Unread(scope="page", reason="text_under_box", page=index, detail=detail))
     if "text_layer_is_ocr" in flags and page_class in ("T1", "T2") and not forced:
         damaged = damaged_words("\n".join(line.text for line in built.lines))
         if damaged >= DAMAGED_WORDS_MIN:

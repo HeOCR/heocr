@@ -67,6 +67,41 @@ def _numbers_fit(pattern: str, numbers: list[list[str]]) -> bool:
     return varying <= 1
 
 
+def _visible_folios(doc, keyed, accepted):
+    """A covered folio can leave just two visible repeats on one side.
+
+    Require the same printed sequence as an established footer on the other
+    side, and a cover at the expected position. Never read the hidden number.
+    """
+    covers = {p.index: [box["bbox"] for box in p.signals.get("text_under_box", ()) if box["omitted"]]
+              for p in doc.pages if "text_under_box" in p.flags}
+    if not covers:
+        return set()
+    groups = defaultdict(list)
+    for b, i, key in keyed:
+        if key[:2] != ("footer", "#"):
+            continue
+        block = doc.blocks[b]
+        line = block.lines[i]
+        if _FOLIO.fullmatch(line.text.strip()):
+            groups[key].append((block.page, int(line.text.strip()) - block.page, line.bbox))
+    established = set()
+    for key, rows in groups.items():
+        if key in accepted and len(rows) >= MIN_PAGES and len({offset for _, offset, _ in rows}) == 1:
+            established.update((offset, page % 2) for page, offset, _ in rows)
+    keep = set()
+    for key, rows in groups.items():
+        if key in accepted or len(rows) != 2:
+            continue
+        (p, offset, first), (q, other, second) = rows
+        if q != p + 2 or offset != other or (offset, 1 - p % 2) not in established:
+            continue
+        if any(all(a <= x and b <= y and u <= c and v <= d for x, y, u, v in (first, second))
+               for page in (p - 2, q + 2) for a, b, c, d in covers.get(page, ())):
+            keep.add(key)
+    return keep
+
+
 def mark_furniture(doc: Document) -> int:
     """Give repeated margin lines the header/footer roles. Returns the number of lines moved."""
     heights = {page.index: page.height for page in doc.pages}
@@ -89,6 +124,8 @@ def mark_furniture(doc: Document) -> int:
         key for key, pages in seen.items()
         if (len(pages) >= MIN_PAGES or (len(pages) >= 2 and len(pages) > total / 2)) and _numbers_fit(key[1], numbers[key])
     }
+    if accepted:
+        accepted.update(_visible_folios(doc, keyed, accepted))
     if total == 1:
         # One page repeats nothing. Its page number still stands alone in a margin band, over or under the body: a
         # lone number of at most four digits there is furniture when the page has running text between the bands.

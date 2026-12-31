@@ -1,0 +1,1 @@
+Native PDF reading leaves out letters hidden by solid black or white boxes, including matching black print on black bars and covers on rotated pages. Partly visible letters stay. A single page notice gives counts and the record locates each box.
