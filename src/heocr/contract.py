@@ -22,6 +22,7 @@ BLOCK_KINDS = ("text", "heading", "list_item", "table", "figure")
 ROLES = ("body", "header", "footer", "footnote", "endnote", "comment", "textbox", "navigation", "notes")
 SOURCES = (
     "text_layer",
+    "textutil",
     "office_xml",
     "converted_docx",
     "converted_xlsx",

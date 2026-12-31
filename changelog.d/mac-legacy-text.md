@@ -1,0 +1,1 @@
+- **Old Word and RTF files on macOS.** When LibreOffice is absent, HeOCR can read plain text with the sandboxed system utility. It reports lost structure and detected pictures.

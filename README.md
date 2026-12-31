@@ -196,7 +196,7 @@ The format is decided from the content, never from the file name. The file name 
 | | Spreads (two pages side by side) are read as two, the right half first in RTL. | A web page printed from a browser has its site menu given the `navigation` role. |
 | **EPUB books** | Unencrypted books in reading order. | Headings, links, notes and local pictures. Missing chapters get a warning. |
 | **DOCX** | Our own WordprocessingML reader. | List numbering, tables, footnote and endnote links (including in cells), explicit bidi runs, and OCR for embedded images. Hidden and white text is dropped and flagged. |
-| **DOC, RTF, ODT** | LibreOffice converts to DOCX (optional, see below), then the DOCX reader. | |
+| **DOC, RTF, ODT** | LibreOffice converts to DOCX (optional, see below), then the DOCX reader. | On a Mac without LibreOffice, the system tool `textutil` can read DOC and RTF as plain text with a warning about lost structure. |
 | **XLSX** | Our own reader: each sheet is a table of the rows and columns that hold a value. | Sheet order and cell text direction, formatted numbers and dates from cached values, and cell comments. Hidden sheets, rows and columns are read and flagged. |
 | **ODS, XLS** | LibreOffice converts to XLSX, then the XLSX reader. | |
 | **PPTX** | Our own reader: slides in order and shapes in reading order by position. | Tables, inherited list labels, explicit bidi runs, speaker notes and OCR for pictures. |

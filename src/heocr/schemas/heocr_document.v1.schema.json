@@ -241,6 +241,7 @@
         "role": {"enum": ["body", "header", "footer", "footnote", "endnote", "comment", "textbox", "navigation", "notes"]},
         "source": {"enum": [
           "text_layer",
+          "textutil",
           "office_xml",
           "converted_docx",
           "converted_xlsx",
