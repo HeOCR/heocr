@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from heocr import __version__
+from heocr._output import write_output
 from heocr.api import DEFAULT_MODEL, PHOTO_PREPROCESS_MODES, _source_bytes, extract
 from heocr.contract import MAX_PAGES
 from heocr.handwriting import HandwritingConfig
@@ -438,7 +439,7 @@ def _main(argv: list[str] | None = None) -> int:
                     estimate["estimated_max_usd"] = "0"
             report = json.dumps(estimate, indent=2) + "\n"
             if args.output:
-                args.output.write_text(report, encoding="utf-8")
+                write_output(args.output, report)
             else:
                 sys.stdout.write(report)
         except (OSError, ValueError, EOFError) as exc:
@@ -676,13 +677,10 @@ def _main(argv: list[str] | None = None) -> int:
                 out = doc.text
             if out is None:
                 pass  # written already, one file per table
-            elif isinstance(out, bytes):
-                if output:
-                    output.write_bytes(out)
-                else:
-                    sys.stdout.buffer.write(out)
             elif output:
-                output.write_text(out, encoding="utf-8")
+                write_output(output, out)
+            elif isinstance(out, bytes):
+                sys.stdout.buffer.write(out)
             else:
                 if hasattr(sys.stdout, "reconfigure"):
                     sys.stdout.reconfigure(encoding="utf-8")
@@ -781,7 +779,7 @@ def _csv(doc, output: "Path | None", name: str, written: dict[str, str]) -> "str
         written.update((str(path).casefold(), name) for path in paths)
     if several:
         for path, block in zip(paths, found):
-            path.write_text(to_csv(block), encoding="utf-8", newline="")
+            write_output(path, to_csv(block).encode("utf-8"))
         return None
     return "\r\n".join(to_csv(block) for block in found)
 

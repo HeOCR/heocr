@@ -1,0 +1,1 @@
+- **Keep the previous result if saving fails.** When the disk fills up or you stop a save, HeOCR leaves the earlier file in place. It replaces that file only after the new one has been written and closed.

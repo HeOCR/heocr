@@ -17,7 +17,9 @@ def write_docx(doc: Document, path) -> None:
     comments, headers and footers in their own sections at the end."""
     from pathlib import Path
 
-    Path(path).write_bytes(doc.to_docx())
+    from heocr._output import write_output
+
+    write_output(Path(path), doc.to_docx())
 
 
 def write_xlsx(doc: Document, path) -> None:
@@ -25,7 +27,9 @@ def write_xlsx(doc: Document, path) -> None:
     read (text, never reparsed), merges for spans, right-to-left sheets for right-to-left tables."""
     from pathlib import Path
 
-    Path(path).write_bytes(doc.to_xlsx())
+    from heocr._output import write_output
+
+    write_output(Path(path), doc.to_xlsx())
 
 
 __all__ = ["SCHEMA_ID", "Cancelled", "ContractError", "Document", "HandwritingConfig", "HandwritingPageConfig", "Progress", "VlmConfig", "VlmUnavailable", "__version__", "extract", "extract_images", "validate", "write_docx",
