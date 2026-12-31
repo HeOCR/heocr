@@ -152,6 +152,45 @@ def _outlines(raw, path, most: int) -> int:
     return found
 
 
+class _CoverCheck:
+    """Rule out backgrounds in the existing object pass, before reading the layer again."""
+
+    def __init__(self):
+        self.pending = []
+        self.rows = {}
+        self.uncertain = False
+
+    def add(self, obj, box):
+        # Reuse the bounds already read for the text. Defer transformed or
+        # unusually large objects to the full check in page coordinates.
+        if obj.container is not None or not 0 <= box[3] - box[1] <= 128:
+            self.uncertain = True
+        elif not self.uncertain:
+            self.pending.append(box)
+
+    def overlaps(self, obj):
+        from pypdfium2 import PdfiumError
+
+        from heocr.pdf.solid_box import BAND_HEIGHT
+
+        if self.uncertain or obj.container is not None:
+            return True
+        try:
+            x, y, u, v = obj.get_bounds()
+        except PdfiumError:
+            return True
+        if not 0 <= v - y <= 16000:
+            return True
+        # Do not build the index unless a rectangular path follows text.
+        for box in self.pending:
+            for row in range(int(box[1] // BAND_HEIGHT), int(box[3] // BAND_HEIGHT) + 1):
+                self.rows.setdefault(row, []).append(box)
+        self.pending.clear()
+        return any(a < u and x < c and b < v and y < d
+                   for row in range(int(y // BAND_HEIGHT), int(v // BAND_HEIGHT) + 1)
+                   for a, b, c, d in self.rows.get(row, ()))
+
+
 def object_stats(page, max_objects: int = 20000) -> ObjectStats:
     """Images, paths and text objects of a page, with the text objects' text in content-stream order."""
     import pypdfium2.raw as raw
@@ -167,6 +206,7 @@ def object_stats(page, max_objects: int = 20000) -> ObjectStats:
     textpage = page.get_textpage()
     pieces: list[str] = []
     previous_box = None
+    covers = _CoverCheck()
     tested_spaces = painted_spaces = 0
     try:
         for count, obj in enumerate(page.get_objects(max_depth=8)):
@@ -184,17 +224,20 @@ def object_stats(page, max_objects: int = 20000) -> ObjectStats:
             elif kind == raw.FPDF_PAGEOBJ_PATH:
                 stats.paths += 1
                 if stats.text_objects and not stats.possible_cover and raw.FPDFPath_CountSegments(obj) == 5:
-                    stats.possible_cover = True
+                    stats.possible_cover = covers.overlaps(obj)
                 stats.outlines += _outlines(raw, obj.raw, VECTOR_TEXT_PATHS - stats.outlines)
             elif kind == raw.FPDF_PAGEOBJ_TEXT:
                 stats.text_objects += 1
                 size = raw.FPDFTextObj_GetText(obj.raw, textpage, None, 0)
                 if size <= 2:
+                    covers.uncertain = True
                     continue
                 buffer = ctypes.create_string_buffer(size)
                 raw.FPDFTextObj_GetText(obj.raw, textpage, ctypes.cast(buffer, ctypes.POINTER(raw.FPDF_WCHAR)), size)
                 text = buffer.raw[: size - 2].decode("utf-16-le", "replace")
                 box = obj.get_bounds()
+                if not stats.possible_cover:
+                    covers.add(obj, box)
                 # Chrome can draw a letter whose entire text object decodes to one space.
                 if (text == " " and tested_spaces < SPACE_PROBE_LIMIT and painted_spaces < BROKEN_MIN
                         and _type3_space_candidate(raw, obj, box) and not frame.outside(frame.box(*box))):

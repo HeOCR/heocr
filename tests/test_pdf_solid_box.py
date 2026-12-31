@@ -1,9 +1,15 @@
 import io
 import unittest
+from contextlib import closing
+from unittest.mock import patch
 from zipfile import ZipFile
 
+import pypdfium2 as pdf
+
 import heocr
-from tests.synth.solid_box import BOX, booklet, notice
+from heocr.pdf.classify import object_stats
+from heocr.pdf.reader import page_text
+from tests.synth.solid_box import BOX, bars, booklet, notice
 
 
 class SolidBox(unittest.TestCase):
@@ -75,3 +81,35 @@ class SolidBox(unittest.TestCase):
         for data in (booklet(offset=7), booklet(cover=False)):
             control = heocr.extract(data, ocr=False)
             self.assertNotIn("21", [b.text for b in control.blocks if b.role == "footer"])
+
+    def test_many_bars(self):
+        for count in (12, 60, 200):
+            for style, omitted, partial, remaining in (
+                ("word", 4, 0, ""), ("half", 1, 1, "INT"), ("line", 8, 0, ""), ("table", 4, 0, "MINT")
+            ):
+                with self.subTest(count=count, style=style), pdf.PdfDocument(bars(count, style)) as doc:
+                    with closing(doc[0]) as page, patch.object(page, "render", wraps=page.render) as render:
+                        text = page_text(page)
+                    self.assertLess(render.call_count, count)
+                    self.assertEqual(len(text.solid_boxes), count)
+                    self.assertEqual([(b["omitted"], b["partial"]) for b in text.solid_boxes], [(omitted, partial)] * count)
+                    self.assertEqual("".join(a.text for a in text.atoms if a.text.strip()), remaining * count)
+
+    def test_many_backgrounds_do_not_render(self):
+        for style in ("before", "paragraph", "gap"):
+            with self.subTest(style=style), pdf.PdfDocument(bars(200, style)) as doc:
+                with closing(doc[0]) as page, patch.object(page, "render", side_effect=AssertionError):
+                    self.assertFalse(object_stats(page).possible_cover)
+                    text = page_text(page)
+                self.assertEqual(text.solid_boxes, [])
+                word = "MINTLEAF" if style == "paragraph" else "MINT"
+                self.assertEqual("".join(a.text for a in text.atoms if a.text.strip()), word * 200)
+
+    def test_many_bars_are_reported_once_and_later_paint_still_vetoes(self):
+        doc = heocr.extract(bars(60, "half"), ocr=False)
+        self.assertEqual([u.detail for u in doc.unread if u.reason == "text_under_box"],
+                         ["60 letters under a solid box were left out. 60 partly covered letters were kept"])
+        with pdf.PdfDocument(bars(200, "later")) as doc, closing(doc[0]) as page:
+            text = page_text(page)
+        self.assertEqual(len(text.solid_boxes), 199)
+        self.assertEqual("".join(a.text for a in text.atoms if a.text.strip()), "MINT")

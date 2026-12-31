@@ -18,14 +18,48 @@ def notice(paint="0 g " + BOX, *, text="ORCHID", mode=0, table=False, form=False
     else:
         inside = b""
     stream = "\n".join([*([] if only else visible), line(50, 145, text, mode), f"q {paint} Q"]).encode()
+    return _page(stream, 450, 250, "Helvetica", inside)
+
+
+def bars(count, style):
+    """One grid of independent labels, each with a separate paint operation."""
+    cols = 4 if count == 12 else 10
+    if style == "table":
+        count *= 2  # one white background per cell, then cover alternate values
+    rows = (count + cols - 1) // cols
+    streams, covers = [], []
+    for i in range(count):
+        x, y = 12 + i % cols * 90, 14 + i // cols * 24
+        word = "MINT LEAF" if style in ("line", "paragraph") else "MINT"
+        label = f"BT /F1 10 Tf {x} {y} Td ({word}) Tj ET"
+        width = {"half": 12, "line": 65}.get(style, 34)
+        fill = int(style in ("table", "paragraph") or i % 2 == 0)
+        bar = f"q {fill} g {x - 3} {y - 4} {width} 15 re f Q"
+        if style == "table":
+            streams.extend([f"{x - 6} {y - 8} 90 24 re S", bar])
+        if style == "paragraph":
+            streams.append(f"q 1 g {x - 5} {y - 6} 80 19 re f Q")
+        if style == "before":
+            streams.append(bar)
+        streams.append(label)
+        if style == "gap":
+            covers.append(f"0 g {x + 40} {y - 4} 34 15 re f")
+        elif style not in ("before", "paragraph") and (style != "table" or i % 2 == 0):
+            covers.append(bar)
+    if style == "later":
+        covers.append("1 g 10 11 6 5 re f")
+    return _page("\n".join(streams + covers).encode(), cols * 90 + 12, rows * 24 + 12, "Courier")
+
+
+def _page(stream, width, height, font, inside=b""):
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 450 250] /Contents 4 0 R "
-        b"/Resources << /Font << /F1 5 0 R >> /XObject << /Panel 6 0 R >> "
+        f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Contents 4 0 R ".encode()
+        + b"/Resources << /Font << /F1 5 0 R >> /XObject << /Panel 6 0 R >> "
         b"/ExtGState << /Fade << /ca 0.5 >> /Mix << /BM /Multiply >> >> >> >>",
         b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        f"<< /Type /Font /Subtype /Type1 /BaseFont /{font} >>".encode(),
         b"<< /Type /XObject /Subtype /Form /BBox [0 0 450 250] /Length %d >>\nstream\n"
         % len(inside) + inside + b"\nendstream",
     ]
