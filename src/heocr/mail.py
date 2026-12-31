@@ -13,7 +13,7 @@ from itertools import groupby
 from typing import Callable
 from urllib.parse import unquote
 
-from heocr import _updates, htmlread
+from heocr import _updates, htmlread, office_switches
 from heocr.contract import Block, Document, Unread, time_left, time_limit_reached, time_up
 from heocr.identify import identify
 from heocr.ocr.bidi import logical_with_order
@@ -267,7 +267,14 @@ class _Envelope:
 
             self.render(message(raw, self))
         else:
-            self.render(self.parse(raw))
+            try:
+                body = self.parse(raw)
+            except _BAD:
+                # Complete attachment parts can precede the first body part.
+                if self.files and office_switches.PARTIAL_MAIL:
+                    self.render([])
+                raise
+            self.render(body)
 
     def html(self, text, image=None, *, visual=False):
         # A stale meta tag must not reinterpret the decoded message.

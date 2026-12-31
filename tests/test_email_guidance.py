@@ -10,7 +10,7 @@ from email.policy import SMTP
 from pathlib import Path
 from unittest import mock
 
-from heocr import cli, extract, validate
+from heocr import cli, extract, office_switches, validate
 from heocr.contract import Block
 from heocr.identify import identify
 from tests.synth.pdf import PdfPage, TextLine, make_pdf
@@ -208,6 +208,23 @@ class EmailGuidance(unittest.TestCase):
         self.assertIn("email_unreadable", [u.reason for u in doc.unread])
         self.assertIn("היום", doc.text)
         self.assertEqual([b.text for b in doc.blocks if "email_quote" in b.flags], ["> אתמול"])
+
+    def test_truncated_multipart_keeps_attachments_before_any_body(self):
+        message = sample()
+        message.make_mixed()
+        message["MIME-Version"] = "1.0"
+        for name in ("example.txt", "empty.txt"):
+            message.add_attachment(b"hidden", maintype="text", subtype="plain", filename=name)
+        raw = message.as_bytes()
+        broken = raw.rsplit(b"--" + message.get_boundary().encode(), 1)[0]
+        with mock.patch.object(office_switches, "PARTIAL_MAIL", False):
+            self.assertNotIn("example.txt", extract(broken).text)
+        doc = extract(broken)
+        for name in ("example.txt", "empty.txt"):
+            self.assertEqual(doc.text.count(name), 1)
+        self.assertNotIn("hidden", doc.text)
+        self.assertIn("email_attachments_not_read", doc.flags)
+        self.assertEqual([u.reason for u in doc.unread].count("email_unreadable"), 1)
 
     def test_truncated_alternative_and_mixed_twins(self):
         message = sample()
