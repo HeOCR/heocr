@@ -794,6 +794,7 @@ def table_document(doc, engine):
             return doc
         try:
             reader = CrnnReader(path, model.sha256)
+            reader.min_confidence = models.TABLE_READER_MIN_CONFIDENCE
             reader.settles_words = True
             doc._ocr_engines[key] = reader
         except (OSError, ValueError):  # onnxruntime or numpy is missing, which a download would not change
