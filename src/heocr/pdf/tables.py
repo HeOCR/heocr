@@ -213,7 +213,7 @@ def _save_amount(cell: Cell, drawn: str, value: dict[str, str]) -> None:
         cell.normalized_number = value
 
 
-def rulings(page) -> tuple[list[Rule], list[Rule]]:
+def rulings(page, atoms=()) -> tuple[list[Rule], list[Rule]]:
     """Horizontal and vertical ruling lines of a page, in points, top-left origin."""
     import pypdfium2.raw as raw
 
@@ -226,6 +226,7 @@ def rulings(page) -> tuple[list[Rule], list[Rule]]:
     horizontal: list[Rule] = []
     vertical: list[Rule] = []
     shades: list[tuple[float, float, float, float]] = []
+    frames = []
     cut: list[tuple[float, float]] = []  # (y, x) where a clipping path cuts a vertical line off
     for obj in page.get_objects(max_depth=8):
         if obj.type != raw.FPDF_PAGEOBJ_PATH:
@@ -281,10 +282,26 @@ def rulings(page) -> tuple[list[Rule], list[Rule]]:
             vertical[before[1]:] = _shown(vertical[before[1]:], x0, x1, y0, y1)
             shades[before[2]:] = [part for s in shades[before[2]:]
                                   if (part := (max(s[0], x0), max(s[1], y0), min(s[2], x1), min(s[3], y1))) and part[0] < part[2] and part[1] < part[3]]
+        # A single closed stroke with four straight sides and curved corners.
+        # The short straight parts alone can leave a word outside the grid.
+        if (stroke.value and count > 5 and len(subpath) == count
+                and len(horizontal) == before[0] + 2 and len(vertical) == before[1] + 2
+                and raw.FPDFPathSegment_GetClose(segment)):
+            left, right = sorted(v.pos for v in vertical[-2:])
+            top, bottom = sorted(h.pos for h in horizontal[-2:])
+            if (all(left < h.start < h.end < right for h in horizontal[-2:])
+                    and all(top < v.start < v.end < bottom for v in vertical[-2:])):
+                frames.append((left, top, right, bottom))
     vertical = _merge(vertical)
     horizontal.extend(_cut_edges(cut, _merge(horizontal), vertical))
     horizontal = _merge(horizontal + _shaded_rows(shades, vertical))
-    ends, sides = _filled_border(shades, horizontal, vertical)
+    ends, sides = _filled_border(shades, horizontal, vertical, atoms)
+    if vertical and (frames or shades) and any(a.text == "?" for a in atoms):
+        for frame in frames + _clipped_frames(shades):
+            if _one_row(frame, [], horizontal, vertical, atoms=atoms, framed=True):
+                left, top, right, bottom = frame
+                ends.extend([Rule(top, left, right), Rule(bottom, left, right)])
+                sides.extend([Rule(left, top, bottom), Rule(right, top, bottom)])
     return (_merge(horizontal + ends), _merge(vertical + sides)) if ends else (horizontal, vertical)
 
 
@@ -319,7 +336,21 @@ def _shaded_rows(shades, vertical: list[Rule]) -> list[Rule]:
             if on_column(x0, y0, y1) and on_column(x1, y0, y1) for y in (y0, y1)]
 
 
-def _filled_border(shades, horizontal: list[Rule], vertical: list[Rule]) -> tuple[list[Rule], list[Rule]]:
+def _clipped_frames(shades):
+    """A browser can clip the same fill to each of the four edges of a rounded border."""
+    strips = [tuple(round(v, 1) for v in box) for box in shades]
+    across = [(l, t, r, b) for l, t, r, b in strips if 0 < b - t <= THIN_FILL and r - l > 2 * MIN_GAP]
+    down = [(l, t, r, b) for l, t, r, b in strips if 0 < r - l <= THIN_FILL and b - t > 2 * MIN_GAP]
+    bottoms = {(l, r, b) for l, _, r, b in across}
+    rights = {(t, r, b) for _, t, r, b in down}
+    lefts = {}
+    for l, t, _, b in down:
+        lefts.setdefault((l, t), set()).add(b)
+    return [(l, t, r, b) for l, t, r, _ in across for b in lefts.get((l, t), ())
+            if (l, r, b) in bottoms and (t, r, b) in rights]
+
+
+def _filled_border(shades, horizontal: list[Rule], vertical: list[Rule], atoms=()) -> tuple[list[Rule], list[Rule]]:
     """The outer lines of a grid whose border is a filled shape and not a line: a ring, a box behind the table, or its
     shadow, as browsers draw rounded and mixed borders. The shape alone says nothing, since cards, charts and highlights
     are filled too. It is a border where the grid fills it: column lines run from its top to its bottom, and a row line
@@ -344,19 +375,20 @@ def _filled_border(shades, horizontal: list[Rule], vertical: list[Rule]) -> tupl
         ends += [Rule(top, left, right), Rule(bottom, left, right)]
         sides += [Rule(left, top, bottom), Rule(right, top, bottom)]
         closed.append((x0, x1, _positions([v.pos for v in columns]), left, right))
-    for box in boxes if closed else ():
-        if (found := _one_row(box, closed, horizontal, vertical)) is not None:
+    questions = bool(vertical and len(boxes) >= 2 and any(a.text == "?" for a in atoms))
+    for box in boxes if closed or questions else ():
+        if (found := _one_row(box, closed, horizontal, vertical, boxes if questions else (), atoms)) is not None:
             top, bottom, left, right = found
             ends += [Rule(top, left, right), Rule(bottom, left, right)]
             sides += [Rule(left, top, bottom), Rule(right, top, bottom)]
     return ends, sides
 
 
-def _one_row(box, closed, horizontal: list[Rule], vertical: list[Rule]) -> tuple[float, float, float, float] | None:
-    """The edges (top, bottom, left, right) of a table of one row whose border is a filled shape. No row line inside can
-    show that the shape is a border, so another table of the page must: one with a border as wide, at the same place
-    across the page, and with the same column lines (``closed``). Every column line runs from the shape's top to its
-    bottom, and no line crosses it."""
+def _one_row(box, closed, horizontal: list[Rule], vertical: list[Rule], boxes=(), atoms=(), *,
+             framed=False) -> tuple[float, float, float, float] | None:
+    """The edges (top, bottom, left, right) of a framed table of one row. No row line inside can
+    show that the shape is a border. Look for a matching table on the page (``closed``), or a thin frame around an
+    answered question. Every column line runs from the shape's top to its bottom, and no line crosses it."""
     x0, y0, x1, y1 = box
     if any(y0 + THIN_FILL < h.pos < y1 - THIN_FILL and min(h.end, x1) - max(h.start, x0) > MIN_PIECE for h in horizontal):
         return None
@@ -368,7 +400,31 @@ def _one_row(box, closed, horizontal: list[Rule], vertical: list[Rule]) -> tuple
         if (abs(start - x0) <= SNAP and abs(end - x1) <= SNAP and len(others) == len(places)
                 and all(abs(a - b) <= SNAP for a, b in zip(others, places))):
             return min(v.start for v in columns), max(v.end for v in columns), left, right
+    # Two nested outlines give the inner and outer edges of a thin border. A single fill
+    # could just be a shaded card. Use the inner edge for the cells.
+    framed = framed or any(0 < x0 - l <= THIN_FILL and 0 < y0 - t <= THIN_FILL
+                           and 0 < r - x1 <= THIN_FILL and 0 < b - y1 <= THIN_FILL for l, t, r, b in boxes)
+    if framed and question_rows([x0, *places, x1], [y0, y1], atoms):
+        return y0, y1, x0, x1
     return None
+
+
+def question_rows(xs, ys, atoms) -> bool:
+    """Each row has a question in the same outside column and a separate answer in another column."""
+    if len(xs) < 3 or len(ys) < 2:
+        return False
+    questions = {0, len(xs) - 2}
+    answers = set(range(len(xs) - 1))
+    for top, bottom in zip(ys, ys[1:]):
+        row = [a for a in atoms if not a.is_space and top < a.cy < bottom and xs[0] < a.cx < xs[-1]]
+        if any(a.x0 + .5 < x < a.x1 - .5 for a in row for x in xs[1:-1]):
+            return False
+        cells = ["".join(a.text for a in row if left <= a.cx < right) for left, right in zip(xs, xs[1:])]
+        questions &= {i for i, text in enumerate(cells) if "?" in text and any(c.isalpha() for c in text)}
+        answers &= {i for i, text in enumerate(cells) if "?" not in text and any(c.isalnum() for c in text)}
+        if not questions or not answers:
+            return False
+    return True
 
 
 def _broken(columns: list[Rule], rows: list[float]) -> bool:
@@ -638,19 +694,22 @@ def _release_unruled_body(table: Table, inside: list[Atom]) -> Table:
 def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
     """Statistics tables rule their columns and their header but not their body's rows: the body closes as one tall row. Its
     frame says where it ends and its columns are known, so each of its text lines is a row. Only for a body of numbers: at
-    least ``UNRULED_BODY_LINES`` text lines, half of them with bare numbers in two columns or more. A cell that spans columns
+    least ``UNRULED_BODY_LINES`` text lines, half of them with bare numbers in two columns or more, or a short final
+    body with a separate label and aligned figures on every line (``_short_number_rows``). A cell that spans columns
     of the header is cut at them; a heading that crosses one, a year alone on its line too, stays whole in its own row. A
     row of numbers that crosses one says the columns are not those of the header: the table stays as it was. A row with more
     ruled rows below it is cut only if it has no label of its own: a timetable's row holds many lines and is one row."""
     if table.ink is not None or not table.xs or "tableformer_proposed" in table.flags:
         return table
     out, cut, points, seen = [], False, {}, set()
+    short = False
     for row in table.rows:
         lines = _body_lines(table, row, inside)
         if not lines or row is not table.rows[-1] and _one_label(table, lines):
             out.append(row)
             continue
         cut = True
+        short |= len(lines) < UNRULED_BODY_LINES
         seen.update(id(a) for line in lines for word in line for a in word)
         middles = [sum(a.y0 + a.y1 for w in line for a in w) / (2 * sum(map(len, line))) for line in lines]
         heads = _row_heads(table, lines)
@@ -686,7 +745,10 @@ def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
         return table
     out = [part for row in out for part in _under_headings(row)]
     kept = _words_whole([a for a in inside if id(a) not in seen], [cell["box"] for row in out for cell in row if cell["box"]])
-    return Table(table.bbox, out, [*table.flags, "table_body_unruled", "table_rows_unruled"], table.xs, table.ink, {**kept, **points})
+    flags = [*table.flags, "table_body_unruled", "table_rows_unruled"]
+    if short:
+        flags.append("table_short_number_rows")
+    return Table(table.bbox, out, flags, table.xs, table.ink, {**kept, **points})
 
 
 def _words_whole(atoms: list[Atom], boxes: list[list[float]]) -> dict[int, tuple[float, float]]:
@@ -905,6 +967,53 @@ def _middle(word: list[Atom]) -> float:
     return (min(a.x0 for a in word) + max(a.x1 for a in word)) / 2
 
 
+def _short_number_rows(table: Table, row: list[dict], lines: list[list[list[Atom]]], inside: list[Atom], height: float) -> bool:
+    """A short body needs a ruled heading for each column and a full set of aligned figures beside each row label.
+
+    Look only below the header, with space between successive lines. A stack of values beside one shared label,
+    a wrapped cell or the hours in a timetable gives too little evidence to divide a ruled row.
+    """
+    if len(lines) < 2 or row is not table.rows[-1] or len(table.rows) not in (2, 3):
+        return False
+    header = table.rows[-2]
+    if len(header) < 3 or len(header) != len(table.xs) - 1:
+        return False
+    for cell in header:
+        if not cell["box"] or cell["colspan"] != 1 or cell["rowspan"] != 1:
+            return False
+        if not any(not a.is_space and _within(a, cell["box"], 0) for a in inside):
+            return False
+
+    # Fit each word wholly under its heading, even when only the header has column rulings.
+    columns = [[[] for _ in lines] for _ in header]
+    previous = None
+    for i, line in enumerate(lines):
+        top = min(a.y0 for word in line for a in word)
+        if previous is not None and top - previous < 0.25 * height:
+            return False
+        previous = max(a.y1 for word in line for a in word)
+        for word in line:
+            k = next((c for c, (x0, x1) in enumerate(zip(table.xs, table.xs[1:]))
+                      if x0 - INSIDE <= word[0].x0 and word[-1].x1 <= x1 + INSIDE), None)
+            if k is None:
+                return False
+            columns[k][i].append(word)
+
+    def labels(column):
+        return all(any(a.text.isalpha() for word in cell for a in word) for cell in column)
+
+    def figures(column):
+        if not all(len(cell) == 1 and _bare(cell[0]) and any(a.text.isdigit() for a in cell[0])
+                   and not any(a.text in (":", "/") for a in cell[0]) for cell in column):
+            return False
+        # Numeric columns can be left-aligned, centered or right-aligned.
+        edges = [(word[0].x0, _middle(word), word[-1].x1) for (word,) in column]
+        return any(max(xs) - min(xs) <= 0.35 * height for xs in zip(*edges))
+
+    return (labels(columns[0]) and all(map(figures, columns[1:]))
+            or labels(columns[-1]) and all(map(figures, columns[:-1])))
+
+
 def _body_lines(table: Table, row: list[dict], inside: list[Atom]) -> list[list[list[Atom]]]:
     """The text lines, top to bottom and each as its words, of a row that is a whole body of numbers; else nothing."""
     if len(row) < 2 or any(cell["placeholder"] or cell["rowspan"] != 1 or not cell["box"] for cell in row):
@@ -913,9 +1022,10 @@ def _body_lines(table: Table, row: list[dict], inside: list[Atom]) -> list[list[
     if not ink:
         return []
     heights = sorted(a.y1 - a.y0 for a in ink)
-    lines = [_overprinted(visual_words(line), table.xs) for line in _text_rows(ink, heights[len(heights) // 2])]
+    height = heights[len(heights) // 2]
+    lines = [_overprinted(visual_words(line), table.xs) for line in _text_rows(ink, height)]
     if len(lines) < UNRULED_BODY_LINES:
-        return []
+        return lines if _short_number_rows(table, row, lines, inside, height) else []
     columns = [{next((c for c in range(len(table.xs) - 1) if table.xs[c] <= _middle(run[0]) < table.xs[c + 1]), None)
                 for run in _runs(line) if len(run) == 1 and _bare(run[0]) and any(a.text.isdigit() for a in run[0])}
                for line in lines]  # a number in a phrase is text: a ruled row of wrapped text stays one row

@@ -555,6 +555,11 @@ On scans, heocr can recover closed table grids drawn with faint rulings. If a
 scanned PDF already has a usable OCR text layer, heocr can recover the grid from
 the image and put the existing text into its cells.
 
+A rounded frame with full-height column lines can hold a single question
+and answer. On a searchable scan, a short faint grid can stand alone when
+each row has a question in the same outer column and an answer in another
+column. Neither case needs a second table on the page.
+
 Use `--join-tables` (Python `join_tables=True`) to export adjacent fragments
 of a supported table as one CSV or XLSX sheet, and to write them as one table in the Markdown
 and Word views, where the table starts. A row that the page's end cut in two is one row
@@ -950,7 +955,7 @@ print(doc.text)
 - `heocr file.pdf -o tables.xlsx`, `doc.to_xlsx()` (bytes) and `heocr.write_xlsx(doc, path)` write one sheet per table. Column A is on the right for right-to-left tables. The tab gives the table number and the page (`p`) or slide (`s`) when known. Select A1 for a note about omitted non-table text, an adjacent recorded heading where available, and orange review cells. Word documents can lack page numbers. A merged cell keeps its value at its first position. Long text wraps.
 - Excel can calculate with recognized whole numbers, decimal amounts, percentages and currency values. For example, `12.50%` stores `0.125`. The format retains the printed decimal places, grouping and sign. Excel can localize separators. Dates, codes such as `007`, ranges, ambiguous values and flagged readings stay as text. A cell beginning with a formula-like expression is always literal. Check orange cells before using totals because Excel sums skip text. A number alone cannot always distinguish a code from a quantity. Check the column labels and original before relying on the data.
 - `doc.tables_csv()` gives one CSV text per table. It keeps the original strings and leaves positions covered by a span empty. Use the XLSX export when opening untrusted content in a spreadsheet. CSV readers can interpret strings as formulas.
-- `doc.to_docx()` (bytes) / `heocr.write_docx(doc, path)`: a Word file. Paragraphs are right to left, with Hebrew runs marked right to left, in Arial (which has Hebrew letters in Word, LibreOffice and Google Docs). Headings use Word's Heading 1–6 styles. List items keep their labels as read, written as text. Tables are Word tables, right to left when the table is. Each new page starts on a new page. Notes, comments, headers and footers follow the body in their own sections, as in `doc.text`, under Hebrew titles when most of the body is Hebrew. Footnote references are not marked in the body (as in `doc.text`). Figures that were not read leave no trace, as in `doc.text`.
+- `doc.to_docx()` (bytes) / `heocr.write_docx(doc, path)`: a Word file. Paragraphs are right to left, with Hebrew runs marked right to left, in Arial (which has Hebrew letters in Word, LibreOffice and Google Docs). Headings use Word's Heading 1–6 styles. List items keep their labels as read, written as text. Tables are Word tables, right to left when the table is. Recorded cell widths guide the columns, with room for numbers and dates. A very wide table gets a landscape section, then the page returns to portrait. If needed, the table alone uses smaller type, down to 7 pt. Source page boundaries start new Word pages. A header or footer with a known source page appears once in that page’s Word section. A single number stays literal. Consecutive verified page numbers use PAGE fields starting at the printed number. An explicit footnote reference in a paragraph or table cell and its matching note become an editable Word footnote. A raised digit by itself is insufficient to link a note. Unassigned material, unlinked notes and comments follow the body under Hebrew titles when most of the body is Hebrew. Figures that were not read leave no trace, as in `doc.text`.
 - `doc.blocks`, `doc.pages`, `doc.unread`, `doc.flags`: the same record as Python objects.
 
 **Paragraphs from OCR and PDF text layers.** Tesseract often reads each printed line as a paragraph of its own, or a whole column as one, so the record's blocks and lines follow the printed lines. A PDF's text layer has no paragraphs either: the reader starts a new block only at a wider gap, so a column whose paragraphs are set apart by an indent alone is one block. The text, Markdown and Word views join the lines of running text into paragraphs, from the boxes the record keeps (`heocr.paragraphs`). The record itself is the same either way. Plain text sets a joined paragraph apart with an empty line; Word writes it as one paragraph.
@@ -1104,6 +1109,10 @@ heocr reads ordinary scans by default with its own line reader, `heocr-reader-mo
 
 On a Hebrew line that opens with a dash in Tesseract's reading, heocr checks for a horizontal stroke at the right edge of the scan line. If both readers agree on the opening word, the dash can replace a stray quote or fill a gap. An ellipsis can also come back between matching words or where the line reader left one or two dots after the same final word.
 
+A full-page scan with unusable invisible text can use the line reader even if the hidden text looks like garbled Latin words. Such pages keep the usual page model for locating lines. The pointed line reader can still add vowel marks. On such a scan the modern line reader can leave a line as the page reader read it. Numbers can still be misread. When the page sample shows pointed print, the pointed reader uses the confidence of the retained reading. Otherwise it only adds marks to lines the page reader left bare on these scans. For prose and table cells, heocr keeps extra vowel points from the page reading only when they fit the letters and leave the other reading’s text and existing points intact.
+
+When a damaged hidden layer agrees closely with the sampled print, heocr keeps its usual page reading for deciding whether to replace the layer. Both readings can still be wrong.
+
 It reads eligible full-page OCR on image files and PDFs with the default modern model. On a phone photo it reads each piece of a line that the photo reader found; Tesseract keeps a photo's order, and keeps the whole-page reading that a doubtful photo also gets. A photo of pointed print is read by the pointed line reader as before. `--ocr-model auto` uses the matching reader after selecting a page model. Text already supplied by a PDF text layer remains on the text-layer route.
 
 **Old, pointed and literary print** has a line reader of its own, `heocr-reader-print-v1.1` (16.6 MB, an int8 copy of v1.0 that reads the same), in the release wheel since 0.4.10. `heocr --download-model old-print` (or `modern-literature`, `pointed`) fetches the kind's 5.7 MB Tesseract model. In Python: `for name in heocr.models.files_for("old-print"): heocr.models.download(name)`. It then reads the lines whenever you name the kind of print with `--ocr-model old-print`, `modern-literature` or `pointed`, and the Tesseract model of that kind keeps the lines the reader is unsure of. It also reads pages that look like photos, because scans of yellowed paper do. Without it (an install from the GitHub repository), the bundled modern line reader reads old print in its place (document flag `modern_line_reader_for_print`; better than Tesseract alone, not as good as its own reader), and Tesseract reads literary and pointed print alone (the modern reader writes no vowel marks). The command line then says once how to get the reader (`heocr --download-model heocr_lines_print`), and the document is flagged `print_line_reader_unavailable`.
@@ -1208,9 +1217,9 @@ safetensors, ONNX and ONNX Runtime installed, run
 prints. The optional prior runs offline. The export credits DICTA, The Israel
 Center for Text Analysis, under CC BY 4.0.
 
-Some lines keep Tesseract's text because the model cannot write them: lines with niqqud (three marks or more) or with a letter outside the model's alphabet. Lines where Tesseract read `<`, `>`, `≤` or `≥` beside a number and the model has other signs keep it too. So do lines with a sign or a number that another step put in. Their block says `crnn_characters_missing`. A zero the model reads between two Hebrew letters is written as a samekh, which it resembles in small print. Where its word differs from Tesseract's only in look-alikes, a 0 or a capital I is taken from Tesseract ("ltem-o1" for "Item-01"). Characters that stand one and a third line heights apart or more have a space between them, as two fields of a form do.
+Some lines keep Tesseract's text because the model cannot write them: lines with niqqud (three marks or more; one on a scan with hidden text) or with a letter outside the model's alphabet. Lines where Tesseract read `<`, `>`, `≤` or `≥` beside a number and the model has other signs keep it too. So do lines with a sign or a number that another step put in. Their block says `crnn_characters_missing`. A zero the model reads between two Hebrew letters is written as a samekh, which it resembles in small print. Where its word differs from Tesseract's only in look-alikes, a 0 or a capital I is taken from Tesseract ("ltem-o1" for "Item-01"). Characters that stand one and a third line heights apart or more have a space between them, as two fields of a form do.
 
-Where the figures of the two readings differ, the output has the model's. The block, or the table cell, gets the flag `number_readers_differ`, and `checks.number_readings` of the block or table gives both: `first` is Tesseract's, `second` the model's (`second_model` is `crnn`), each with the confidence of its least sure part from 0 to 100, and the line's `bbox`. Only the figures that differ are listed, and a side that has none is an empty string. Two readings that agree can still both be wrong.
+Where the figures of the two readings differ and the line reader replaces the line, the output has the model's. The block, or the table cell, gets the flag `number_readers_differ`, and `checks.number_readings` of the block or table gives both: `first` is Tesseract's, `second` the model's (`second_model` is `crnn`), each with the confidence of its least sure part from 0 to 100, and the line's `bbox`. Only the figures that differ are listed, and a side that has none is an empty string. Two readings that agree can still both be wrong.
 
 A line that holds only one figure with a sign before it ("+17°C", "-3.5%", "± 0.4") gets its sign from the ink on the page, and the model reads the figure without it. A plus or minus before a bare whole number is left as it was read: "18+" and "+18" look the same in a Hebrew line. Signs inside a sentence are not checked this way.
 
@@ -1290,7 +1299,12 @@ the whole image again as one line when:
 Its reading replaces the print reading only when it holds more Hebrew words, or as many words and more Hebrew
 letters. The block then carries `tool: heocr-reader-handwriting v1.2`, `ocr.engine: heocr-reader-handwriting` and the
 flag `handwriting_reader`, and its box is the whole image. The page's `signals.handwriting_lines` records why the image
-was read again, the words and letters of both readings, and whether the handwriting reading was kept. A printed line
+was read again, the words and letters of both readings, and whether the handwriting reading was kept. `veto` there says
+why a reading was refused: `form` (print OCR found number boxes, or a table with print in it) or `no_writing` (the image
+holds rules, boxes or specks, but no ink that can be handwriting). The line is then listed in `unread`
+(`ocr_line_unread`), unless print reads it surely. Where the image leaves in doubt whether it holds handwriting, the
+reading is kept: its block and page carry the flag `handwriting_line_unsure`, and `unread` has an entry of that name with
+the place, so check that text against the image. A printed line
 the print reader reads well, and a page of several lines, never reach the handwriting reader.
 
 Turn it off with `--no-handwriting-lines` or `handwriting_lines=False`; the record then shows
@@ -1419,7 +1433,9 @@ handwriting collections where printed prompts can win the first reading. To repl
 lines must each produce four or more characters with reader confidence of 0.85 or higher. Those lines
 must account for at least 70% of the page's weight. A detection weighs its character count, with a
 minimum of four even for a failed or empty detection and a maximum of 64. This keeps short fragments
-from outvoting whole lines. This is a heuristic, and a confident
+from outvoting whole lines. A line whose picture can't hold handwriting never counts as confident, but its
+weight still counts against the page. The lines of a ruled sheet are judged together, so most of them decide for
+a line that is in doubt. This is a heuristic, and a confident
 reading can still be wrong. If the check fails, print stays. The page signals record `gate="confident"`,
 `routed` and, when readings were available, `confident_lines`, `confident_weight` and `total_weight`. Both readers can run, so this costs more CPU.
 The Python equivalent is `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("ruled", mode="confident"))`.
@@ -1430,8 +1446,9 @@ Explicit `force`, `auto` and `confident` modes keep their own routing rules.
 
 * The geometry score must reach 2.0 for manuscripts or 1.75 for ruled responses. The scanner examines
   the entire input raster before handwriting crops or rectification. A detected code, a surviving QR
-  finder pattern or an unavailable check keeps the whole page on ordinary OCR. No payload is recorded.
-* Print must be weak by the `auto` rule. Tables, turned print, text without confidence and pages where
+  finder pattern or an unavailable check keeps the whole page on ordinary OCR. A GS1 DataBar (the small code on
+  fruit and coupons) doesn't count, because the scanner often sees one in ordinary handwriting. No payload is recorded.
+* Print must be weak by the `auto` rule. Tables with text, turned print, text without confidence and pages where
   at least 60% of characters come from blocks scoring 80 or above stay on ordinary OCR. The character-weighted
   mean must be below 50 for manuscripts or below 75 for response sheets with printed prompts.
 * At least five lines must read confidently using the weights above. Require 90% support for ruled responses

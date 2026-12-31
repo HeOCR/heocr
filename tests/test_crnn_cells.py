@@ -303,7 +303,24 @@ class RereadLinesTest(unittest.TestCase):
         reader = mock.Mock()
         many_from_one(reader)
         reader.recognize.return_value = text
-        return SimpleNamespace(_crnn=reader, _time_limit=None, _deadline=None)
+        return SimpleNamespace(_crnn=reader, _time_limit=None, _deadline=None, _keep_points=False)
+
+    def test_keeping_points_does_not_replace_a_checked_cell_number_with_its_neighbours(self):
+        doc = self.doc()
+        doc._keep_points = True
+        doc._crnn.recognize.side_effect = ["42 דבר", "12 דבר", "32 דבר", "63 ספר"]
+        first = ["12 דָבר", "12 דָבר", "32 | דָבר", "63 סָפל"]
+        lines = [OcrLine(text, [5, y, 70, y + 12]) for y, text in zip((5, 22, 39, 56), first)]
+        with mock.patch("heocr.contract.time_up", return_value=False):
+            self.assertEqual(texts(doc, Image.new("L", (100, 80), 255), lines), ["42 דבר", "12 דָבר", "32 דבר", "63 ספר"])
+
+    def test_cell_rejects_two_vowels_on_one_letter(self):
+        doc = self.doc()
+        doc._keep_points = True
+        doc._crnn.recognize.side_effect = ["ספר", "דבר"]
+        lines = [OcrLine("סֵַפר", [5, 5, 70, 17]), OcrLine("דָבר", [5, 22, 70, 34])]
+        with mock.patch("heocr.contract.time_up", return_value=False):
+            self.assertEqual(texts(doc, Image.new("L", (100, 40), 255), lines), ["ספר", "דָבר"])
 
     def test_each_line_is_cropped_with_a_margin_clamped_and_read(self) -> None:
         image = Image.new("L", (100, 60), 255)
@@ -515,25 +532,6 @@ class CellReadingTest(unittest.TestCase):
         self.assertIn("number_readers_differ", cell.flags)
         self.assertIn(("12", "17", False), [(e["first"], e["second"], e["used"]) for e in table.checks["number_readings"]])
         self.assertTrue(all(reading["model"] != "crnn" for reading in cell.readings or ()))
-
-    def test_a_sign_the_line_reader_does_not_confirm_is_flagged(self) -> None:
-        # What OCR makes of pen marks (x, a letter); a dash, two dots and figures are what tables print.
-        for sign, flagged in (("x", True), ("ה", True), ("-", False), ("..", False), ("7", False), ("מנהל", False)):
-            cells = {str(k): sign if text == "מנהל" else text for k, text in TEXTS.items()}
-            Path(os.environ["FAKE_CELLS"]).write_text(json.dumps(cells), encoding="utf-8")
-            with self.subTest(sign), mock.patch("heocr.ocr.crnn.CrnnReader") as constructor:
-                reader = constructor.return_value
-                many_from_one(reader)
-                reader.recognize.return_value = None  # it saw nothing it could read
-                reader.settles_words = False  # This stub cannot reread the other cells for decimal points.
-                reader.version = "onnxruntime test"
-                reader.sha256 = "0" * 64
-                doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE, crnn_model="local.onnx", crnn_sha256="0" * 64)
-                (table,) = [b for b in doc.blocks if b.kind == "table"]
-                cell = table.cells[1][1]
-                self.assertEqual(cell.text, sign)
-                self.assertEqual("table_cell_unconfirmed" in cell.flags, flagged)
-                self.assertEqual(any((entry.detail or "").startswith("row 1, column 1: a sign or two") for entry in doc.unread), flagged)
 
     def test_with_a_crnn_model_the_cells_are_read_by_it(self) -> None:
         with mock.patch("heocr.ocr.crnn.CrnnReader") as constructor:

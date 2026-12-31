@@ -6,6 +6,29 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+## 0.4.30
+
+- **More raised footnote numbers are kept on scans.**
+
+- **An optional reader for fully pointed scans.** Choose heocr-reader-fullypointed v1.0 with `--ocr-pointed fullypointed` or `ocr_pointed="fullypointed"`.
+  For scans of pages that are pointed throughout. On partly pointed pages it can leave marks out. For those, and for phone photos, keep the default reader.
+
+- **PDFs with vowel marks on recovered letters.** Reading such a PDF could stop with an error when heocr had recovered a letter from the page. It can now finish, also inside tables, and keeps the marks that come with the letter.
+
+- **Scans are read again on a Mac when `TMPDIR` is `/tmp` or not set,** as in a scheduled job or a program that starts heocr with few settings. `/tmp` is a link on a Mac, and some Tesseract builds could not open files through it, so the page came back without text.
+
+- **Short statistical tables in PDFs with text.** Where the header rules show the columns and each line below has a label and aligned figures, the lines can become separate rows even without horizontal lines between them.
+
+- **Framed questions in PDFs with text.** The rule for a single framed question and its answer in PDFs made by a browser has changed: the two can stay in their cells.
+
+- **Doubtful amounts in scanned tables.** In scanned tables, heocr now warns about some amounts where a sign or a decimal point may have been lost.
+
+- **Hebrew scans in PDFs with an unusable hidden text layer are read more closely to the print.** Some scanned PDFs carry an invisible layer of garbled text. When heocr discards such a layer, it now also reads the printed lines with its line reader. Reading these files can take longer.
+
+- **On small cuts without any text, heocr makes up handwriting less often.** Some cuts that hold only rules or specks now get a warning that no text was found. A handwriting reading that stays in doubt is marked `handwriting_line_unsure` in the flags and in `unread`, and `signals.handwriting_lines.veto` in the record says why a reading was refused.
+
+- **The choice between print and handwriting on a whole page also checks the picture.** A confident handwriting line counts towards handwriting only when its picture can hold handwriting.
+
 ## 0.4.29
 
 - **Dense scanned number tables keep more of their column names.** Where the names are printed in boxes, the boxes now help decide which words form one name and which columns it covers. More names printed on several lines come out in one cell, though some are still split; in tables with names in two languages, each language mostly keeps its own row. A header without such boxes is still put together from the gaps between its words, and so is one where the boxes would put the names of two columns into one cell.

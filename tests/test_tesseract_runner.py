@@ -57,6 +57,29 @@ class RunnerTest(unittest.TestCase):
             self.markup.append(base.with_suffix(".hocr"))
         return subprocess.CompletedProcess(cmd, 0, b"", b"")
 
+    @unittest.skipIf(os.name == "nt", "a path on Windows is kept as given")
+    def test_files_are_named_by_a_path_without_links(self):
+        real = self.folder / "real"
+        real.mkdir()
+        link = self.folder / "link"
+        link.symlink_to(real, target_is_directory=True)
+        tesseract.set_runner(self.run_fixture)
+        image = Image.new("L", (12, 12), 255)
+        with mock.patch.dict(os.environ), mock.patch.object(tempfile, "tempdir", str(link)):
+            os.environ.pop("TESSDATA_PREFIX", None)
+            engine = tesseract.Tesseract.find(sys.executable, timeout=13)
+            self.calls.clear()
+            engine.recognize(image, psm=7)
+            engine.recognize_line_batch([image, image], 300)
+            configs = self.folder / "configs"
+            configs.mkdir()
+            data = tesseract._temporary_tessdata(self.folder / "heb.traineddata", configs, "heb")
+        self.assertEqual(len(self.calls), 2)
+        for cmd, _ in self.calls:
+            for path in cmd[1:3]:
+                self.assertTrue(path.startswith(os.path.realpath(real) + os.sep), path)
+        self.assertEqual(os.path.realpath(data), str(data))
+
     def test_discovery_single_image_and_ordered_batch_use_hook(self):
         tesseract.set_runner(self.run_fixture)
         with mock.patch.dict(os.environ):
