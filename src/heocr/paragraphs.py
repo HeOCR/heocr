@@ -570,6 +570,47 @@ def paragraphs(blocks: list["Block"], turns: dict | None = None) -> list[tuple["
     return out
 
 
+# In minutes a speaker or a vote can start flush with the surrounding text.
+_TURN = re.compile(r'(?:החלטה|החלטת|החלטות|הוחלט|הו(?:ו)?עדה החליטה|הצבעה|תוצאות ההצבעה|בעד|נגד|נמנעים|'
+                   r'ה?יושב ראש|ה?יו[״"]ר|חבר הכנסת|חברת הכנסת|השר|השרה)(?:\s|$)')
+
+
+def _prose_breaks(lines: list[_Line], kinds: list[str]) -> None:
+    """A tall glyph can change a box's height or centre without a change of type or line spacing.
+
+    Reconsider a size veto or a short last line just beyond the pitch limit. Require full, aligned
+    neighbours already joined on one side, independently of any join made here.
+    """
+    original = kinds.copy()
+    for i, kind in enumerate(original):
+        if kind != "break":
+            continue
+        a, b = lines[i:i + 2]
+        if (a.block != b.block or a.run != b.run or not a.solid or not b.plain or min(a.width, b.width) <= 0
+                or not a.pitch or not 0.8 * a.pitch <= b.middle - a.middle <= 1.30 * a.pitch):
+            continue
+        if (not a.text.rstrip(_MARKS + " ")[-1:].isalpha() or not re.match("[א-ת]", b.text)
+                or len(b.text.split()) < 3 or _MARKER.match(b.text) or ":" in b.text or _TURN.match(b.text)):
+            continue
+        tail = b.width < 0.8 * a.width and _finished(b.text)
+        if not tail and not (b.solid and abs(a.end - b.end) <= ALIKE * a.size):
+            continue
+        if _same_size(a, b) and not (tail and b.middle - a.middle > GAP * a.pitch):
+            continue
+        # Compare the measured size (limited by pitch) and the average character width.
+        width = (a.width / a.letters) / (b.width / b.letters)
+        if (max(width, 1 / width) > SAME_SIZE or max(a.size, b.size) > 1.3 * min(a.size, b.size)
+                or abs(a.start - b.start) > 0.4 * a.size):
+            continue
+        for j in (i - 2, i + 1):
+            if j < 0 or original[j:j + 2] != ["join", "join"] or lines[j + 2].block != a.block or lines[j + 2].run != a.run:
+                continue
+            if all(c.block == a.block and c.run == a.run and c.solid and abs(c.start - a.start) <= ALIKE * a.size
+                   and abs(c.end - a.end) <= ALIKE * a.size for c in lines[j:j + 2]):
+                kinds[i] = "join"
+                break
+
+
 def _segment(blocks: list["Block"], order: dict[int, int], turns: dict) -> list[tuple["Block", bool]]:
     """One stretch of neighbouring OCR text blocks, which may run over several pages."""
     pages: dict[int | None, list] = {}
@@ -592,6 +633,7 @@ def _segment(blocks: list["Block"], order: dict[int, int], turns: dict) -> list[
     relations = _relations(lines, columns)
     if "join" not in relations and not columns:
         return [(block, False) for block in blocks]
+    _prose_breaks(lines, relations)
     words = _vocabulary(lines)
     by_index = {order[id(block)]: block for block in blocks}
     out: list[tuple[Block, bool]] = []

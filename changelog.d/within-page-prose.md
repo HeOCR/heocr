@@ -1,0 +1,1 @@
+- **Fewer paragraph breaks inside a Hebrew sentence.** A tall letter or a slightly lower last line can now stay in the same paragraph when the surrounding lines match in spacing and alignment.
