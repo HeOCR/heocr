@@ -658,9 +658,10 @@ class CrnnReader:
         return readings if word_confidence else [None if reading is None else reading.text for reading in readings]
 
     def read_many(self, crops, *, word_confidence=False, alternatives=True, convention_evidence=None,
-                  progress=None, gated=True) -> list[LineReading | None]:
+                  progress=None, gated=True, refused=None) -> list[LineReading | None]:
         """Read many line crops: each line's text and figures, or None below the model's minimum confidence, unless ``gated`` is false.
 
+        If supplied, the refused mapping receives below-limit readings by input position.
         Dynamic batches group at most BATCH_LINES crops of similar widths and
         keep scores inside each crop's unpadded frames. ``progress`` is called with the number of lines read after each batch.
         """
@@ -673,6 +674,9 @@ class CrnnReader:
             if self.pointing_prior is not None:
                 readings = self.pointing_prior.reread(self, frames, readings, tags)
             for i, line, reading in zip(group, frames, readings, strict=True):
+                if refused is not None and reading is None:
+                    # Decode the existing frames only. Never admit this text through the gate.
+                    refused[i] = self._read(line, gated=False)
                 results[i] = self._with_high(reading, crops[i], line)
             read += len(group)
             if progress is not None:
@@ -1827,6 +1831,11 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> 
         boxes.append(box)
     to_read = [k for k, line in enumerate(lines) if line.text.strip()]
     options = {"convention_evidence": [lines[k].text for k in to_read]} if getattr(reader, "convention_aware", False) is True else {}
+    if cells is not None:
+        from heocr.models import TABLE_LINE_READER
+
+        if getattr(reader, "sha256", None) == TABLE_LINE_READER.sha256:
+            options["refused"] = {}
     found = dict(zip(to_read, reader.read_many([image.crop(boxes[k]) for k in to_read], **options)))
     pointed = {} if whole_rows or not _settles_words(reader) else _points_seen(reader, image, lines, boxes, [k for k in to_read if found[k] is None])
     readings = []
@@ -1861,7 +1870,32 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> 
         readings.append(LineReading(line.text, tuple((f, c / 100) for f, c in tesseract_figures((w.text, w.confidence) for w in line.words)))
                         if reading is None else reading)
         read_any = read_any or (reading is not None and bool(line.text.strip()))
+    # These are temporary cell lines. Keep the accepted result of the decimal check, if any.
+    if cells is not None and options.get("refused"):
+        sizes = Counter(cells)
+        for i, other in options["refused"].items():
+            k = to_read[i]
+            if sizes[cells[k]] == 1 and readings[k].confidence is None:
+                if note := _refused_figure(lines[k], other):
+                    lines[k].number_readings.append(note)
+                    read_any = True
     return readings if read_any or not any(line.text.strip() for line in lines) else None
+
+
+_SINGLE_FIGURE = re.compile(r"[+−-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?%?")
+
+
+def _refused_figure(line, reading):
+    """A review note about a competing figure. The page reading stays in the cell."""
+    first, second = line.text.strip(), reading.text.strip()
+    if (reading.confidence is None or reading.confidence < 0.80
+            or not _SINGLE_FIGURE.fullmatch(first) or not _SINGLE_FIGURE.fullmatch(second)
+            or re.sub(r"\D", "", first) == re.sub(r"\D", "", second)):
+        return None
+    return {"first": first, "second": second, "used": False, "bbox": line.bbox,
+            "first_confidence": min((w.confidence for w in line.words), default=None),
+            "second_confidence": round(reading.confidence * 100, 1),
+            "second_model": "crnn", "below_minimum": True}
 
 
 def read_row_tables(doc, image, tables) -> dict[int, tuple[str | None, dict | None, tuple[tuple[str, float], ...]]]:
@@ -1884,6 +1918,8 @@ def read_row_tables(doc, image, tables) -> dict[int, tuple[str | None, dict | No
         if reading.confidence is None:  # Tesseract's own text came back
             if any(reading.signs):
                 out[id(pieces[k])] = None, number_reading([(word.text, word.confidence) for word in line.words], line.text, reading, line.bbox), ()
+            elif line.number_readings:
+                out[id(pieces[k])] = None, line.number_readings[0], ()
             continue
         entry = number_reading([(word.text, word.confidence) for word in line.words], line.text, reading, line.bbox) if figures_differ(line.text, reading.text) or any(reading.signs) else None
         out[id(pieces[k])] = reading.text, entry, reading.figures
