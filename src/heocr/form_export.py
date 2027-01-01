@@ -11,6 +11,7 @@ from heocr.table_export import table_grid
 _BLANK = re.compile(r"[_＿‗]{2,}")
 _SPLIT = re.compile(r"\s*:\s*|\s+[-–]\s+")
 _MARK = re.compile(r"\[\s*([xX✓✔])?\s*\]|\(\s*([xX✓✔])?\s*\)|[☐☑☒]")
+_POINTS = re.compile(r"(?<=[א-ת])[\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7]+")
 _TITLE = re.compile(r"^(?:טופס|בקשה|form|application)\b", re.IGNORECASE)
 _SECTION = re.compile(r"^(?:\d+[.)]\s*)?(?:פרטי|פרטים|section)\b", re.IGNORECASE)
 _CONTINUED = re.compile(r"\s*(?:\(\s*(?:המשך|continued)\s*\)|\[\s*(?:המשך|continued)\s*\])$", re.IGNORECASE)
@@ -23,8 +24,13 @@ _HINTS = {
 }
 
 
+def _key(text: str) -> str:
+    """Match form keywords by their letters. Keep the original text in the form."""
+    return _POINTS.sub("", text)
+
+
 def _hint(label: str) -> str | None:
-    tokens = set(re.findall(r"[^\W\d_]+", label.casefold()))
+    tokens = set(re.findall(r"[^\W\d_]+", _key(label).casefold()))
     return next((kind for kind, words in _HINTS.items() if words & tokens), None)
 
 
@@ -201,7 +207,7 @@ def _running_form_title(blocks):
         if block.role != "header" or block.page is None:
             continue
         for text, _ in _lines(block):
-            if _TITLE.match(text) and len(text.split()) <= 7:
+            if _TITLE.match(_key(text)) and len(text.split()) <= 7:
                 pages_by_title[text].add(block.page)
     repeated = [title for title, pages in pages_by_title.items() if any(page + 1 in pages for page in pages)]
     return repeated[0] if len(repeated) == 1 else None
@@ -223,7 +229,7 @@ def _continues(section, block, text, box, page_heights):
 def export(doc: Document, *, join_pages=False) -> list[dict]:
     """Return one supported form per source document, or an empty list."""
     body = [block for block in doc.blocks if block.role == "body"]
-    form_context = any(_TITLE.match(text) and len(text.split()) <= 7
+    form_context = any(_TITLE.match(_key(text)) and len(text.split()) <= 7
                        for block in body for text, _ in _lines(block))
     running_title = _running_form_title(doc.blocks) if join_pages and not form_context else None
     form_context = form_context or running_title is not None
@@ -233,7 +239,7 @@ def export(doc: Document, *, join_pages=False) -> list[dict]:
         from heocr.pdf.form_grid_rows import aligned_pairs
 
         headings = {text for block in body for text, _ in _lines(block)
-                    if _SECTION.match(text) and ":" not in text and len(text.split()) <= 6}
+                    if _SECTION.match(_key(text)) and ":" not in text and len(text.split()) <= 6}
         grid_context = form_context or len(headings) >= 2
         if grid_context:
             recovered_pairs = aligned_pairs(body, _hint)
@@ -285,13 +291,13 @@ def export(doc: Document, *, join_pages=False) -> list[dict]:
                 continue
             if len(text.split()) > 8 or not any(ch.isalpha() for ch in text) or ":" in text:
                 continue
-            if _TITLE.match(text) or (block.kind == "heading" and block.level == 1 and title is None):
+            if _TITLE.match(_key(text)) or (block.kind == "heading" and block.level == 1 and title is None):
                 title = title or text
                 continue
             if join_pages and _continues(current, block, text, box, page_heights):
                 current["pages"].extend(_page(block))
                 continue
-            if block.kind == "heading" or (form_context and (_SECTION.match(text) or (
+            if block.kind == "heading" or (form_context and (_SECTION.match(_key(text)) or (
                     box and block.page in typical and box[3] - box[1] >= 1.18 * typical[block.page]))):
                 end_section(text, _page(block))
     end_section(None)

@@ -1,0 +1,1 @@
+- **Form export recognizes Hebrew titles, section headings and field labels with vowel marks.** The exported text keeps the marks as read.

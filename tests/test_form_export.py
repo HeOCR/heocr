@@ -14,6 +14,33 @@ def paragraph(text, *, kind="text", level=None, page=0):
 
 
 class FormExportTest(unittest.TestCase):
+    def test_pointed_form_matches_by_letters_and_keeps_the_printed_marks(self):
+        for title in ("טופס חוג", "טוֹפֶס חוּג"):
+            with self.subTest(title=title):
+                doc = Document("3" * 64, 1, "docx", "fixture", blocks=[
+                    paragraph(title),
+                    paragraph("פְּרָטִים"),
+                    paragraph("שֵׁם: שׁוּלִי"),
+                    paragraph("תַּאֲרִיךְ: מָחָר"),
+                    paragraph("חֲתִימָה:"),
+                ])
+                before = doc.to_dict()
+                form, = doc.to_forms()
+                self.assertEqual(form["title"], title)
+                self.assertEqual(form["sections"][0]["title"], "פְּרָטִים")
+                self.assertEqual([(f["label"], f["value"], f["kind"])
+                                  for section in form["sections"] for f in section["children"]], [
+                    ("שֵׁם", "שׁוּלִי", "text"), ("תַּאֲרִיךְ", "מָחָר", "date"), ("חֲתִימָה", "", "signature"),
+                ])
+                self.assertEqual(doc.to_dict(), before)
+
+    def test_pointed_words_still_need_a_form_and_a_complete_label(self):
+        for title, line in [("שִׁיר", "שֵׁם: שׁוּלִי"), ("טוֹפֶס", "שֵׁמוֹת: שׁוּלִי"),
+                            ("טוֹפֶסִים", "שם: שׁוּלִי"), ("טוֹפֶס", "ש־ם: שׁוּלִי")]:
+            with self.subTest(title=title, line=line):
+                doc = Document("4" * 64, 1, "docx", "fixture", blocks=[paragraph(title), paragraph(line)])
+                self.assertEqual(doc.to_forms(), [])
+
     def test_group_children_follow_each_pair_column_in_logical_order(self):
         cells = [[Cell(value) for value in row] for row in [
             ["שם המבקש", "דוגמה", "מספר תיק", "42"],
