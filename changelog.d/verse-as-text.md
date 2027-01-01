@@ -1,0 +1,1 @@
+- **Numbered Hebrew verse.** When a page is read in pieces, wide gaps between pointed phrases can look like table columns. If successive verse numbers and stops show that the lines run across the gaps, HeOCR keeps them as text.

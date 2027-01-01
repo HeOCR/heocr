@@ -5,8 +5,7 @@ no rulings for ``ocrtables`` to find) each column can be a block of its own, so 
 column by column: every cell of the first column, then every cell of the next. Its words and numbers
 were there, in an order no reader of the page would follow.
 
-This module finds such tables in the OCR result, from geometry only, and gives their cells back in
-rows:
+This module uses geometry and the OCR readings to find these tables and return their cells in rows.
 
 - **Pieces.** The page's words are cut into pieces at column gaps (``COLUMN_GAP_HEIGHTS`` line heights,
   at least ``COLUMN_GAP_MIN_PT``), each keeping Tesseract's word order.
@@ -89,6 +88,7 @@ LINE_GAPS_PER_ROW = 2  # joined lines are at most this many times the number of 
 SPLIT_ROWS = 0.5  # at least this share of a run's rows is made of two Tesseract lines or more
 LEFTOVER_CHARS = 3  # at most this many characters left over inside a number's box
 DUPLICATE_OVERLAP = 0.9  # a piece whose text is in another's, with this share of its box inside the other's, is that piece again
+_POINTED = re.compile(r"[א-ת][\u05b0-\u05bb\u05c7]")
 _AMOUNT = re.compile(r"[₪$€+−-]?\s*\d[\d.,:/−–-]*\s*[%₪$€]?")
 _LIST_NUMBER = re.compile(r"^\s*(?:\((\d{1,4})\)|(\d{1,4})[.)])\s+[^\W\d_]")
 _HEBREW_FINALS = str.maketrans("ךםןףץ", "כמנפצ")
@@ -768,6 +768,43 @@ def _phrases(part: list[Piece], share: float = VERSE_SHARE) -> bool:
     return phrases >= share * len(pieces) and statistics.median(len(p.words) for p in pieces) >= VERSE_WORDS
 
 
+def _numbered_verse(table: TableRows, scale: float, rulings) -> bool:
+    """Wide spaces in pointed verse can line up like cells. Look for consecutive
+    numbers attached to phrases at the left edge, with the preceding verses
+    ending in *different* columns. Separate figures still belong in a table."""
+    previous = None
+    consecutive = False
+    for row in table.rows:
+        cells = [" ".join(p.text for p in cell) for cell in row]
+        if any(c.isdigit() for text in cells[:-1] for c in text):
+            return False
+        edge = cells[-1]
+        if not any(c.isdigit() for c in edge):
+            previous = None
+            continue
+        phrase, _, number = edge.rpartition(" ")
+        if len(row[-1]) != 1 or not number.isdecimal() or len(number) > 3:
+            return False
+        if not _POINTED.search(phrase) or any(c.isdigit() for c in phrase):
+            return False
+        end = max((i for i, text in enumerate(cells[:-1]) if text), default=-1)
+        if end < 0 or not (cells[end].endswith((":", "׃")) and _POINTED.search(cells[end])):
+            return False
+        current = int(number)
+        if previous and current == previous[0] + 1 and end != previous[1]:
+            consecutive = True
+        previous = current, end
+    if not consecutive:
+        return False
+    left, top, right, bottom = (v / scale for v in table.bbox)
+    horizontal, vertical = rulings()
+    # A vertical stroke through the print is not a divider in a gutter.
+    spans = [(p.bbox[0] / scale, p.bbox[2] / scale) for row in table.rows for cell in row for p in cell]
+    return not (any(top < r.pos < bottom and r.start < right and r.end > left for r in horizontal)
+                or any(left < r.pos < right and r.start < bottom and r.end > top
+                       and not any(a < r.pos < b for a, b in spans) for r in vertical))
+
+
 def _divided(pieces: list[Piece], height: float, vertical, verse_only: bool = False) -> list[list[Piece]] | None:
     """The pieces on the two sides of a vertical rule between page columns, or None. ``vertical`` are (x, top, bottom), in pixels.
     Columns of verse have level rows, as a table's two columns have: they are told by their phrases. With ``verse_only`` only
@@ -1195,6 +1232,8 @@ def table_rows(lines: list[OcrLine], scale: float, rtl: bool, *, layout: bool = 
     if out and not cell_lines and any(_period_name(piece.text) for piece in pieces):
         _add_period_names(out, _rows(pieces), boxes, rtl, height)
     if cell_lines:
+        if rtl and rulings is not None:
+            return [table for table in out if len(table.rows[0]) < 3 or not _numbered_verse(table, scale, rulings)]
         return out
     from heocr.pdf.ocrheaders import with_wrapped_headings
 
