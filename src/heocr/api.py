@@ -1217,6 +1217,10 @@ def extract(
         from heocr.handwriting_notebook import report
 
         report(doc)
+    if ocr and doc._rtl and (kind.format == "pdf" or kind.format in IMAGE_FORMATS):
+        from heocr.ocr import scan_sections
+
+        scan_sections.mark(doc)
     if text_form != _text_form.AS_READ:
         _text_form.apply_to_document(doc, text_form)
     return doc
