@@ -142,6 +142,7 @@ class RuleListTest(unittest.TestCase):
                 repairs.PDF_INLINE_BRACKETS,
                 repairs.PDF_CELL_SIGN_ORDER,
                 repairs.PDF_CELL_AMOUNT_ORDER,
+                repairs.PDF_CELL_DUPLICATE_AMOUNT,
             ):
                 continue  # their integration tests supply glyph, layout, or OCR evidence
             repair = getattr(repairs, rule.rule_id)

@@ -378,7 +378,7 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
             # Keep the ligature letters at the same position, as PDFium does for mapped ligatures.
             for char in characters:
                 atom = Atom(char, *box, size or 1.0, index, repaired, font, after_space=follows_space,
-                            type_size=em if tall else 0.0, run=run, column_em=em if tight else 0.0)
+                            type_size=em if tall else 0.0, run=run, column_em=em if tight else 0.0, render_mode=mode)
                 if digit is not None:
                     atom.unsure_digit, atom.digit_glyph, atom.digit_options = digit.unsure, digit.glyph, digit.options
                     if digit.shown:
@@ -1313,6 +1313,7 @@ def _log_cell_repairs(doc: Document, table: Block) -> None:
     table.repairs += _logged(ledger.bullets, ledger.eth, by_ocr, shifted, ledger.digits) + repairs.record(repairs.PDF_BIDI_PUNCTUATION, ledger.punctuation)
     table.repairs += repairs.record(repairs.PDF_CELL_SIGN_ORDER, ledger.sign_order)
     table.repairs += repairs.record(repairs.PDF_CELL_AMOUNT_ORDER, ledger.amount_order)
+    table.repairs += repairs.record(repairs.PDF_CELL_DUPLICATE_AMOUNT, ledger.duplicate_amount)
     table._cell_repairs = None
 
 

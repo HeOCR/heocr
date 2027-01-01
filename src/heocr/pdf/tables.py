@@ -95,6 +95,7 @@ class CellRepairs:
     punctuation: Counter = field(default_factory=Counter)  # (as decoded, as read): pdf_bidi_punctuation
     sign_order: Counter = field(default_factory=Counter)
     amount_order: Counter = field(default_factory=Counter)
+    duplicate_amount: Counter = field(default_factory=Counter)
 
     def cell(self, atoms: list[Atom], rtl: bool, **properties) -> Cell:
         """Read native cell text and retain the evidence for a corrected amount."""
@@ -182,6 +183,47 @@ class CellRepairs:
             elif atom.repaired in (repairs.FONT_DIGIT_GLYPHS.rule_id, repairs.FONT_DIGITS_BY_OCR.rule_id):
                 self.digits[(atom.repaired, atom.layer_text, atom.text)] += 1
         return "\n".join(texts)
+
+
+def _duplicate_amount(atoms: list[Atom]) -> tuple[str, list[float]] | None:
+    """A searchable copy can interleave with the printed amount in the same ruled cell."""
+    hidden = [a for a in atoms if a.render_mode == 3 and not a.is_space]
+    if not hidden:
+        return None
+    visible = [a for a in atoms if a.render_mode == 0 and not a.is_space]
+    if len(visible) != len(hidden) or any(a.render_mode not in (0, 3) or a.unsure_digit or a.repaired
+                                          for a in atoms if not a.is_space):
+        return None
+    text = "".join(a.text for a in hidden)
+    if text != "".join(a.text for a in visible):
+        return None
+    # Require grouping or a balanced accounting pair. Leave plain IDs and years alone.
+    whole = text[1:-1] if text.startswith("(") and text.endswith(")") else text
+    if whole == text and "," not in text:
+        return None
+    if not re.fullmatch(r"[1-9][0-9]{0,2}(?:,[0-9]{3}){0,4}", whole):
+        return None
+
+    boxes = []
+    for layer in (visible, hidden):
+        if not layer[0].run[0] or any(a.run != layer[0].run for a in layer):
+            return None
+        if any(a.is_space and a.run == layer[0].run and layer[0].index < a.index < layer[-1].index
+               for a in atoms):
+            return None
+        placed = "".join(a.text for a in sorted(layer, key=lambda a: a.cx))
+        # PDFium can mirror the brackets of a right-to-left object.
+        if placed != text and not (whole != text and placed == ")" + whole + "("):
+            return None
+        if max(a.y0 for a in layer) >= min(a.y1 for a in layer):
+            return None
+        boxes.append([min(a.x0 for a in layer), min(a.y0 for a in layer),
+                      max(a.x1 for a in layer), max(a.y1 for a in layer)])
+    left, top, right, bottom = boxes[0]
+    x0, y0, x1, y1 = boxes[1]
+    if max(left, x0) >= min(right, x1) or max(top, y0) >= min(bottom, y1):
+        return None
+    return text, boxes[0]
 
 
 def _drawn_unit_amount(text: str, ordered: list[Atom], ink: list[Atom]) -> tuple[str, dict[str, str]] | None:
@@ -1112,7 +1154,7 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
         taken: set[int] = set()
         ledger = CellRepairs(repairs_on)
         cells_out: list[list[Cell]] = []
-        for row in table.rows:
+        for row_index, row in enumerate(table.rows):
             ordered = sorted(row, key=lambda cell: -cell["col"] if rtl else cell["col"])
             out_row: list[Cell] = []
             for cell in ordered:
@@ -1132,6 +1174,14 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
                     continue
                 flags = ["narrow"] if narrow else []
                 result = ledger.cell(mine, rtl, colspan=cell["colspan"], rowspan=cell["rowspan"], flags=flags, bbox=box)
+                if (repairs_on and box and table.ink is None and 0 < row_index < len(table.rows) - 1
+                        and cell["rowspan"] == cell["colspan"] == 1 and not result.readings
+                        and (copy := _duplicate_amount(mine)) and copy[0] != result.text):
+                    amount, bounds = copy
+                    ledger.duplicate_amount[result.text, amount] += 1
+                    result.readings = [{"model": "pdf_text_layer", "text": result.text, "confidence": None}]
+                    result.text = amount
+                    result._lines = [[amount, bounds]]
                 if "ink" in cell and not result.text.strip():
                     # A grid found in the page image under an OCR layer: an empty cell is blank paper, or ink the layer
                     # has no text for (a mark, a stamp, handwriting, or text its OCR missed), or a blacked-out box. Never
