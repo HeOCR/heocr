@@ -1,0 +1,1 @@
+- **Budget tables in PDFs.** HeOCR can export more rows when wider amounts narrow the gaps between columns. It keeps rows as text when it cannot place the figures reliably.
