@@ -72,6 +72,12 @@ def _parser() -> argparse.ArgumentParser:
                         help="keep literal list labels and only explicit headings in Word and PowerPoint Markdown")
     documents.add_argument("--docx-fields", action=argparse.BooleanOptionalAction, default=True,
                         help="export cached PAGE and NUMPAGES fields from Word paragraphs (on by default; --no-docx-fields turns it off)")
+    documents.add_argument("--running-lines", action="store_true",
+                        help="use repeated lines across PDF pages to identify headers and footers")
+    documents.add_argument("--page-folios", action="store_true",
+                        help="identify isolated PDF page numbers by their sequence")
+    documents.add_argument("--join-page-sentences", action="store_true",
+                        help="continue confirmed PDF sentences across page turns in Word, bookmarking the source page")
     documents.add_argument("--document-roles", action=argparse.BooleanOptionalAction, default=True,
                         help="tag page headers, footnotes and footers, with pagewise JSON order (on by default; --no-document-roles turns it off)")
     documents.add_argument("--footnote-zones", action=argparse.BooleanOptionalAction, default=True,
@@ -638,6 +644,9 @@ def _command(argv, checkpoints) -> int:
                 ocr_photo_pieces=args.ocr_photo_pieces,
                 ocr_line_reader=args.ocr_line_reader,
                 document_roles=args.document_roles,
+                running_lines=args.running_lines,
+                page_folios=args.page_folios,
+                join_page_sentences=args.join_page_sentences,
                 footnote_zones=args.footnote_zones,
                 pdf_wide_lists=args.pdf_wide_lists,
                 pdf_tagged_headings=args.pdf_tagged_headings,

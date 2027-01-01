@@ -558,8 +558,22 @@ def _body(doc: "Document", stories: Stories) -> str:
     _footnotes(stories, notes, rtl)
     page_margins = margins(doc, body)
     current = None
+    joins = set()
+    if doc._join_paragraphs and doc.options.get("join_page_sentences"):
+        from heocr.docx.page_turns import continuations
+
+        joins = continuations(doc, body)
     around = _around(body, [""] * len(body), rtl)
     for block, near in zip(body, around):
+        if id(block) in joins:
+            # Bookmark the first run from the incoming source page. The
+            # following paragraph still starts that page's Word section.
+            number = block.page + 1
+            start = f'<w:bookmarkStart w:id="{number}" w:name="HeOCRPage_{number}"/>'
+            end = f'<w:bookmarkEnd w:id="{number}"/>'
+            tail = _runs(" ", rtl) + start + _runs(block.text, rtl) + end
+            parts[-1] = parts[-1].removesuffix("</w:p>") + tail + "</w:p>"
+            continue
         where = block.page if block.page is not None else block.slide
         if previous is not None and where is not None and where != previous:
             page_break = True
