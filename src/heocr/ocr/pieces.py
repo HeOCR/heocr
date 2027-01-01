@@ -168,7 +168,11 @@ class Detector:
             options.intra_op_num_threads = min(threads, os.cpu_count() or 1)
             options.add_session_config_entry("session.intra_op.allow_spinning", "0")  # idle threads sleep: other work may need the CPU
             options.log_severity_level = 3
-            self._session = onnxruntime.InferenceSession(data, options, providers=["CPUExecutionProvider"])
+            from heocr._image_batch import photo_session
+
+            self._session = photo_session(
+                lambda: onnxruntime.InferenceSession(data, options, providers=["CPUExecutionProvider"])
+            )
             self._input = self._session.get_inputs()[0].name
         except Exception as exc:
             # ONNX Runtime has its own exception types for invalid graphs and unavailable providers.

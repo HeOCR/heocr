@@ -45,8 +45,23 @@ Word paragraphs and tables follow the document flow. PowerPoint follows the
 slide list, then positions text shapes within each slide. Excel follows the
 workbook's sheet order and the sheet's start column. Word footnotes, slide
 speaker notes and spreadsheet comments have separate roles in the record.
+In both text and Markdown, each Excel comment starts with its sheet and cell
+address, for example `[Budget!B3]`.
+In plain text, Word, PowerPoint and Excel tables use empty fields between
+bars to keep values after a merged cell in their logical columns. A merged
+heading at the end of a row needs no extra bars. For a rectangular grid or
+values containing literal bars, use the CSV export.
 The record retains explicit bidi directions and logical signed numbers.
 See [Office text direction](record.md#office-text-direction) for the fields.
+
+Excel text and Markdown include hidden values by default. Look for the bilingual
+label on a hidden sheet's title and the hidden row and column counts above each
+affected table. For a copy of the visible cells, use
+`heocr book.xlsx --xlsx-visible-only -f markdown` or
+`heocr.extract(path, xlsx_visible_only=True).text`. The copy reports omissions.
+JSON and other exports still include the hidden data. See
+[Excel visibility](record.md#excel-visibility) before sharing a copy.
+In PowerPoint, a tall picture beside stacked text boxes can overlap both rows. When consecutive text boxes share a column and are vertically separate, their text runs from the top box down. A nested bullet carries its extra depth in `level`. Word indents the label and its text together, up to eight additional steps.
 
 ### Tesseract
 
@@ -98,6 +113,10 @@ sudo apt install libreoffice-writer libreoffice-calc libreoffice-impress
 **Windows:** install LibreOffice from [libreoffice.org](https://www.libreoffice.org/download/). If `soffice.exe` is not on the `PATH`, set `HEOCR_SOFFICE` to its path, or pass `soffice=` / `--soffice`.
 
 Each conversion runs with a throwaway profile and stops after 180 seconds (`convert_timeout` / `--convert-timeout`).
+
+### Saved web pages
+
+For lists in a saved web page, a nested item carries its extra depth in `level`. The outer items omit it. Text and Markdown show indentation and Word indents from the paragraph’s starting edge. An otherwise empty link or button can use the first nonempty `alt` label of an external image. The document flag `html_image_label` records this. The image stays unread and no network request is made.
 
 ## Which flags for which document
 
@@ -482,6 +501,24 @@ a drawn rule or a line of underscores, when the body cites the first note with a
 small raised number. Each note is its own block with role `footnote` and the flag
 `footnote_zone`. This step is on by default with the page roles;
 `--no-footnote-zones` (Python `footnote_zones=False`) turns only it off.
+
+### Word and PowerPoint in Markdown
+
+A short Hebrew title can be a heading even when the author used a regular
+paragraph or a text box. In Word, look for a centred bold line with larger
+letters or extra space above the following text. On a slide, look for one
+larger box of text above the rest. The record marks inferred headings with
+`office_visual_title`. Explicit headings keep their original levels.
+
+Markdown uses standard bullets and indents children under their parent.
+It uses automatic numbering only for consecutive decimal labels ending
+in a period. Hebrew letters, gaps and special markers stay literal.
+Plain text and the record keep the source labels.
+
+For the previous Markdown view, use `--literal-labels` or
+`heocr.extract(path, literal_labels=True).markdown`. This keeps literal
+labels and limits Markdown headings to the ones the author marked.
+It leaves the record and plain text unchanged.
 
 ### Lists in a PDF
 
@@ -985,6 +1022,21 @@ print(doc.text)
 `text_form` (`--text-form`) chooses how the output text is spelled. `as_read`, the default, keeps it exactly as read: the record is unchanged. `nfc` applies Unicode NFC and writes Hebrew presentation forms (U+FB1D–U+FB4F) and the Yiddish ligatures װ ױ ײ as plain letters and marks (וו, וי, יי). `unicode` does that and also writes geresh (׳), gershayim (״) and maqaf (־) for an ASCII apostrophe (or ’) after a Hebrew letter, and a double quote (or ”) or hyphen between Hebrew letters. A colon stays a colon: it cannot be told from a verse end, so it never becomes sof pasuq. No reader produces teamim. Word spans and the other offsets into the text move with it, and `options.text_form` names the form.
 
 `heocr.validate(record)` checks a record (a dict) against the contract and returns a list of errors, which is empty when it is valid.
+
+For a folder of photos, the command line can read two image files at once.
+
+```sh
+heocr photos/*.jpg --workers 2 -o text/
+```
+
+The default is one file at a time. With two workers, use standalone images and text, Markdown or JSON output.
+Files are written in argument order. A bad input is reported on standard error and the other files continue.
+The command returns a failure status if any file failed. A time limit applies to each input separately.
+Press Ctrl-C to stop both workers.
+
+For a folder of photos on a computer with at least 8 GB of RAM, try `--workers 2` if you have memory to spare.
+Two large photos can use substantial memory at the same time. Keep the default of one worker if you have less
+than 8 GB of RAM or other applications are already using most of it.
 
 Use up to eight workers for batches of independent image files. The iterator yields a
 complete document record for each input, in input order, using the same options

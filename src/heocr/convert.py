@@ -47,6 +47,7 @@ CONVERSIONS = {
 }
 FILTERS = {"docx": "docx:MS Word 2007 XML", "xlsx": "xlsx:Calc MS Excel 2007 XML", "pptx": "pptx:Impress MS PowerPoint 2007 XML"}
 TO_DOCX = {fmt: ext for fmt, (ext, target) in CONVERSIONS.items() if target == "docx"}
+SOFFICE_NOT_FOUND = "LibreOffice (soffice) not found; install it, or pass soffice="
 _MAC_APP = "/Applications/LibreOffice.app/Contents/MacOS/soffice"
 
 
@@ -73,7 +74,7 @@ class LibreOffice:
             if not cmd and Path(_MAC_APP).is_file():
                 cmd = _MAC_APP
         if not cmd:
-            raise ConversionError("converter_unavailable", "LibreOffice (soffice) not found; install it, or pass soffice=")
+            raise ConversionError("converter_unavailable", SOFFICE_NOT_FOUND)
         argv = [cmd] if isinstance(cmd, str) else list(cmd)
         version, sha = _identity(tuple(argv))
         return cls(argv, version, sha, timeout)

@@ -11,6 +11,7 @@ from pathlib import Path
 from heocr import __version__
 from heocr.api import DEFAULT_MODEL, PHOTO_PREPROCESS_MODES, _source_bytes, extract
 from heocr.contract import MAX_PAGES
+from heocr.convert import CONVERSIONS, SOFFICE_NOT_FOUND
 from heocr.handwriting import HandwritingConfig
 from heocr.handwriting_page import SEGMENTERS as HW_PAGE_SEGMENTERS, HandwritingPageConfig
 from heocr.models import missing_readers
@@ -51,6 +52,8 @@ def _parser() -> argparse.ArgumentParser:
     photos = parser.add_argument_group("Photos and scans")
     hybrid = parser.add_argument_group("Hybrid OCR and costs")
 
+    common.add_argument("--workers", type=int, choices=(1, 2), default=1,
+                        help="read independent image files concurrently, writing in input order (default: 1)")
     common.add_argument("-o", "--output", type=Path, help="write here instead of standard output; with several input files, a folder")
     common.add_argument(
         "-f",
@@ -65,6 +68,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     common.add_argument("--no-ocr", action="store_true", help="do not run OCR; pages that need it are reported unread")
     common.add_argument("--force-ocr", action="store_true", help="read every PDF page by OCR, ignoring its text layer (a workaround for a text layer heocr reads badly)")
+    documents.add_argument("--literal-labels", action="store_true",
+                        help="keep literal list labels and only explicit headings in Word and PowerPoint Markdown")
     documents.add_argument("--docx-fields", action=argparse.BooleanOptionalAction, default=True,
                         help="export cached PAGE and NUMPAGES fields from Word paragraphs (on by default; --no-docx-fields turns it off)")
     documents.add_argument("--document-roles", action=argparse.BooleanOptionalAction, default=True,
@@ -136,6 +141,7 @@ def _parser() -> argparse.ArgumentParser:
     documents.add_argument("--soffice", help="the LibreOffice program (soffice), when it is not on the PATH")
     documents.add_argument("--convert-timeout", type=float, metavar="SECONDS", help="time limit for one LibreOffice conversion (default: 180)")
     documents.add_argument("--max-pages", type=int, default=MAX_PAGES, metavar="N", help=f"read at most N pages or image frames (default: {MAX_PAGES}); the rest are reported unread")
+    documents.add_argument("--no-resume", action="store_true", help="do not save or reuse finished pages of long PDFs in your private local cache")
     documents.add_argument("--time-limit", type=float, metavar="SECONDS", help="stop reading a document after SECONDS (none by default); what is left is reported unread")
     common.add_argument("--ocr-lang", default="heb", help="Tesseract language list (default: heb; e.g. heb+eng)")
     engines.add_argument("--psm", type=int, default=3, help="Tesseract page segmentation mode (default: 3)")
@@ -265,6 +271,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="read PowerPoint slides hidden in the presentation too (by default each is one unread entry)")
     documents.add_argument("--xlsx-merge-spans", action="store_true",
                         help="preserve native Excel merge spans across otherwise empty rows and columns")
+    documents.add_argument("--xlsx-visible-only", action="store_true",
+                        help="omit hidden Excel sheets, rows and columns from text and Markdown only, with counts")
     documents.add_argument("--xlsx-split-tables", action="store_true",
                         help="read each block of rows between empty rows of an Excel sheet as a table of its own")
     reading.add_argument("--ocr-boundary-punctuation", action="store_true",
@@ -361,10 +369,12 @@ def _terminate(signum, frame) -> None:
 def main(argv: list[str] | None = None) -> int:
     """The command line. SIGTERM ends it with status 143 after the usual clean-up; library use installs no handler."""
     from heocr import _updates
+    from heocr._image_batch import command
 
     worker = _updates.check()
     try:
-        return _run_with_signals(argv)
+        with command():
+            return _run_with_signals(argv)
     finally:
         if worker is not None:
             worker.join(timeout=0.5)
@@ -384,6 +394,16 @@ def _run_with_signals(argv):
 
 
 def _main(argv: list[str] | None = None) -> int:
+    from heocr.pdf import resume
+
+    try:
+        with resume.command() as checkpoints:
+            return _command(argv, checkpoints)
+    except KeyboardInterrupt:
+        return 130
+
+
+def _command(argv, checkpoints) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["regress"]:
         from heocr.regress import main as regress
@@ -458,6 +478,11 @@ def _main(argv: list[str] | None = None) -> int:
         parser.error("give -o FILE.pdf or redirect the PDF output")
     if fmt in ("docx", "xlsx") and not args.output and sys.stdout.isatty():
         parser.error(f"a {'Word' if fmt == 'docx' else 'workbook'} file is not shown on a terminal: give -o FILE.{fmt}, or redirect the output")
+    if args.workers > 1:
+        if len(args.file) < 2 or fmt not in ("text", "markdown", "json"):
+            parser.error("--workers 2 requires multiple image files and text, Markdown or JSON output")
+        if args.ocr_hybrid or args.vlm_base is not None or args.tables is not None:
+            parser.error("--workers 2 is for local image reading without optional table or VLM models")
     try:
         vlm = None if args.no_vlm else "auto"
         if any(value is not None for value in (args.vlm_base, args.vlm_adapter, args.vlm_mode, args.vlm_arm, args.vlm_device,
@@ -531,15 +556,21 @@ def _main(argv: list[str] | None = None) -> int:
     for _, output in outputs:
         if output is not None and any(_same_file(output, path) for path in inputs):
             parser.error(f"the output {output} is one of the input files; write it elsewhere")
+    read = extract
+    if args.workers > 1:
+        from heocr._image_batch import ordered_reader
+
+        read = ordered_reader(outputs)
     status, pointed_hint_shown, table_hint_shown, tesseract_hint_shown = 0, False, False, False
     csv_written: dict[str, str] = {}  # table file (one file on a case-blind disk) -> the input it came from
     for name, output in outputs:
+        checkpoints.prepare(args)
         try:
             source = _input_source(name)
             if fmt in ("hocr", "alto", "pdf"):
                 # Use exactly the same bytes for recognition and ink fitting.
                 source = _source_bytes(source)
-            doc = extract(
+            doc = read(
                 source,
                 repairs=not args.no_repairs,
                 ocr=not args.no_ocr,
@@ -611,6 +642,7 @@ def _main(argv: list[str] | None = None) -> int:
                 pdf_wide_lists=args.pdf_wide_lists,
                 pdf_tagged_headings=args.pdf_tagged_headings,
                 docx_fields=args.docx_fields,
+                literal_labels=args.literal_labels,
                 phone_model=args.phone_model,
                 phone_model_sha256=args.phone_model_sha256,
                 force_ocr=args.force_ocr,
@@ -637,6 +669,7 @@ def _main(argv: list[str] | None = None) -> int:
                 pptx_hidden_slides=args.pptx_hidden_slides,
                 xlsx_merge_spans=args.xlsx_merge_spans,
                 xlsx_split_tables=args.xlsx_split_tables,
+                xlsx_visible_only=args.xlsx_visible_only,
                 text_form=args.text_form,
                 tables=args.tables,
                 tables_models=args.tables_models,
@@ -697,6 +730,9 @@ def _main(argv: list[str] | None = None) -> int:
                 if hasattr(sys.stdout, "reconfigure"):
                     sys.stdout.reconfigure(encoding="utf-8")
                 sys.stdout.write(out)
+            if checkpoints.file is not None and not output:
+                sys.stdout.flush()
+            checkpoints.stop(complete="time_limit_reached" not in doc.flags)
         except OSError as exc:
             where = f"{name}: " if len(outputs) > 1 else ""
             print(f"heocr: {where}{exc}", file=sys.stderr)
@@ -758,7 +794,12 @@ def _main(argv: list[str] | None = None) -> int:
                           "could not be confirmed (table_figures_unconfirmed)", file=sys.stderr)
             for item in doc.unread:
                 where = f"page {item.page + 1}: " if item.page is not None else ""
-                detail = f" ({item.detail})" if item.detail else ""
+                message = item.detail
+                if item.reason == "converter_unavailable" and message == f"format {doc.format}; {SOFFICE_NOT_FOUND}":
+                    target = CONVERSIONS[doc.format][1]
+                    message = (f"format {doc.format}; LibreOffice not found. Install LibreOffice or use --soffice PATH "
+                               f"to point to its executable. You can also save a copy as .{target} and read that copy.")
+                detail = f" ({message})" if message and not (doc._xlsx_visible_only and item._xlsx_hidden_sheet) else ""
                 print(f"heocr: unread: {where}{item.reason}{detail}", file=sys.stderr)
     return status
 
