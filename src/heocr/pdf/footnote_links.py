@@ -124,19 +124,20 @@ def _split(block, anchors):  # anchors: line index -> (text, note id, kind)
     return parts
 
 
-def mark(doc: Document, pdf_bytes: bytes, endnotes: bool = False) -> None:
-    """Use a reciprocal, same-page link and a margin footnote to attach a note."""
+def mark(doc: Document, pdf_bytes: bytes, endnotes: bool = False) -> dict[int, list[_Link]]:
+    """Attach reciprocal links. Return the links read successfully, keyed by page."""
     import pypdfium2 as pdfium
 
     roles = ("footnote", "body") if endnotes else ("footnote",)  # body-line endnotes only when document roles were asked for
     pages = {b.page for b in doc.blocks if b.role in roles and b.source == "text_layer" and b.page is not None}
     if not pages or time_up(doc):
-        return
+        return {}
     grouped = defaultdict(list)
     for i, block in enumerate(doc.blocks):
         if block.page in pages:
             grouped[block.page].append((i, block))
 
+    linked = {}
     anchors, notes = defaultdict(dict), {}
     try:
         with PDFIUM, closing(pdfium.PdfDocument(pdf_bytes)) as pdf:
@@ -148,6 +149,7 @@ def mark(doc: Document, pdf_bytes: bytes, endnotes: bool = False) -> None:
                         links = _links(pdf, page, page_index)
                 except pdfium.PdfiumError:
                     continue
+                linked[page_index] = links
                 for i, j, text, note, note_text, label, kind in _matches(blocks, links):
                     note_id = f"pdf-{page_index + 1}-{label}"
                     anchors[i][j] = (text, note_id, kind)
@@ -156,10 +158,11 @@ def mark(doc: Document, pdf_bytes: bytes, endnotes: bool = False) -> None:
                                           lines=[replace(block.lines[0], text=note_text)],
                                           flags=[*block.flags, "pdf_footnote_link"])
     except pdfium.PdfiumError:
-        return
+        return {}
 
     if notes:
         if doc._plain_blocks is None:
             doc._plain_blocks = tuple(doc.blocks)
         doc.blocks[:] = [part for i, b in enumerate(doc.blocks)
                          for part in (_split(b, anchors[i]) if i in anchors else [notes.get(i, b)])]
+    return linked

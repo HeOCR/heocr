@@ -483,6 +483,13 @@ small raised number. Each note is its own block with role `footnote` and the fla
 `footnote_zone`. This step is on by default with the page roles;
 `--no-footnote-zones` (Python `footnote_zones=False`) turns only it off.
 
+When a smaller note below the rule and a raised number after a Hebrew word
+agree, the reader can link them even on a PDF without hyperlinks. All calls and
+labels on the page must form one unambiguous sequence. Word gets editable
+footnotes and Markdown gets references. Plain text keeps the original digits.
+For example, a number beside a year or in a list item stays as printed. Turning off footnote zones also disables
+these links. Existing reciprocal PDF links work independently.
+
 ### Lists in a PDF
 
 A PDF does not say what is a list. On pages with a text layer, lines that start with

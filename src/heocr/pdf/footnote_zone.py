@@ -272,7 +272,14 @@ def _pieces(block: Block, separator: _Separator, below: set[int], starts: dict[i
     return out
 
 
-def mark(doc: Document, pdf_bytes: bytes) -> None:
+@dataclass(frozen=True)
+class PrintedNotes:
+    calls: list[_Number]
+    lines: list[Line]
+    starts: dict[int, int]
+
+
+def mark(doc: Document, pdf_bytes: bytes) -> dict[int, PrintedNotes]:
     import pypdfium2 as pdfium
 
     pages = {p.index: p for p in doc.pages if p.width > 0 and p.height > 0}
@@ -297,9 +304,11 @@ def mark(doc: Document, pdf_bytes: bytes) -> None:
                 except pdfium.PdfiumError:
                     continue
     except pdfium.PdfiumError:
-        return
+        return {}
     zones = {index: found for index, (separators, numbers, _) in seen.items()
              if (found := _proved(grouped[index], pages[index], separators, numbers))}
+    proved = set(zones)
+    evidence = {}
     known = [(found, _sizes(found.y, seen[index][2])[0]) for index, found in zones.items()]
     for index, (separators, numbers, sizes) in seen.items():
         if known and index not in zones and (found := _continued(grouped[index], pages[index], separators, numbers, sizes, known)):
@@ -310,6 +319,13 @@ def mark(doc: Document, pdf_bytes: bytes) -> None:
         starts = _note_starts(lines, seen[index][1], y)
         if len(lines) > 1 and _PAGE_NUMBER.fullmatch(lines[-1].text) and id(lines[-1]) not in starts:
             lines.pop()  # a page number well above the edge of the page
+        # Retain only the evidence from the existing pass. A continuation
+        # under the next page's rule may still belong to this page's last note.
+        if index in proved and (index + 1 not in zones or index + 1 in proved):
+            numbers = seen[index][1]
+            body_size, note_size = _sizes(y, seen[index][2])
+            if 0 < note_size < (1 - SAME_SIZE) * body_size:
+                evidence[index] = PrintedNotes([n for n in numbers if n.reference and n.y < y], lines, starts)
         below = {id(line) for line in lines}
         arranged: list[Block] = []
         notes: list[Block] = []
@@ -325,7 +341,7 @@ def mark(doc: Document, pdf_bytes: bytes) -> None:
         changed[index] = [b for b in arranged if b.role != "footer"] + notes + footers
         pages[index].flags = [*pages[index].flags, "footnote_zone"]
     if not changed:
-        return
+        return evidence
     if doc._plain_blocks is None:
         doc._plain_blocks = tuple(doc.blocks)
     emitted = set()
@@ -337,3 +353,4 @@ def mark(doc: Document, pdf_bytes: bytes) -> None:
             result.extend(changed[block.page])
             emitted.add(block.page)
     doc.blocks[:] = result
+    return evidence
