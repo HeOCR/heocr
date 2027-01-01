@@ -1,0 +1,1 @@
+- **Stray digits above bilingual PDF letterheads.** With `ocr_logo_marks=True`, image OCR checks the shape of a possible emblem above a Hebrew and English caption. When it removes a digit, the block records the original reading and the rule that applied.
