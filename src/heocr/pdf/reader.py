@@ -2127,13 +2127,13 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
             # only: reflowing or re-reading the page here could lose correct layer text.
             from heocr.pdf.ocrlayertables import deskewed_ink
 
-            for box, value in deskewed_ink(*layer_scan, text.atoms):
-                if not value:
+            for box, value, shapes in deskewed_ink(*layer_scan, text.atoms):
+                if not value and shapes > 1:
                     doc.unread.append(Unread(scope="block", reason="table_cell_ink_unread", page=index, bbox=box,
-                                             detail="Ink in a tilted grid cell with no text in the OCR layer"))
-                elif _layer_mark_like(value):
+                                             detail="Possible writing in a tilted grid cell with no OCR layer text"))
+                else:
                     doc.unread.append(Unread(scope="block", reason="table_cell_unconfirmed", page=index, bbox=box,
-                                             detail="A short OCR layer reading in a tilted grid cell may be a pen mark"))
+                                             detail="Check a possible mark in this tilted grid cell against the scan"))
     if regions.get("redaction_boxes"):
         flags = flags + ["redaction_box"]
     headings = outlined_headings(page, layer, built.lines) if stats.paths and not time_up(doc) else []
@@ -7302,13 +7302,6 @@ CELL_HALF_MIN_CONFIDENCE = 85.0  # alone, without the other evidence below
 _LINE_FIGURE = re.compile(r"[\d\s\-–—−]+$")
 _LINE_SIGN = re.compile(r"[\d\s\-–—−_וןיIl|/\\]+$")
 _CELL_NUMBER_SHAPE = re.compile(r"^[\d.,/%₪\-]+$")
-
-
-def _layer_mark_like(text):
-    """One or two characters, as OCR makes of a pen mark. Not figures, which short cells mostly hold and OCR reads well, nor
-    the dash and the two dots that tables print for "none" and "not available"."""
-    seen = "".join(text.split())
-    return 0 < len(seen) <= 2 and seen not in ("-", "–", "—", "−", "..") and not any(ch.isdigit() for ch in seen)
 
 
 def _mark_like(text, crop, scale: float, confidence: float | None) -> bool:

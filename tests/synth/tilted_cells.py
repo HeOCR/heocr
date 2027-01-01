@@ -4,7 +4,7 @@ import zlib
 from PIL import Image, ImageDraw
 
 
-def form(*, angle=2.5, grid=True, visible=False):
+def form(*, angle=2.5, grid=True, visible=False, contents=None):
     page = Image.new("L", (900, 1200), 255)
     draw = ImageDraw.Draw(page)
     for y in range(90, 360, 45):
@@ -17,8 +17,12 @@ def form(*, angle=2.5, grid=True, visible=False):
             draw.line((90, y, 810, y), fill=0, width=2)
         # An isolated printed divider crosses a blank cell.
         draw.line((330, 719, 570, 719), fill=0, width=2)
-        for x in (210, 450, 690):
-            draw.line((x - 30, 550, x, 585, x + 30, 525), fill=0, width=7)
+        for y in (560, 720, 880):
+            for x in (210, 450, 690):
+                if contents is not None:
+                    contents(draw, x, y)
+                elif y == 560:
+                    draw.line((x - 30, 550, x, 585, x + 30, 525), fill=0, width=7)
     page = page.rotate(angle, resample=Image.Resampling.BICUBIC, fillcolor=255)
     pixels = zlib.compress(page.tobytes())
     layer = (b"q 300 0 0 400 0 0 cm /I Do Q\nBT /F 12 Tf " + (b"0" if visible else b"3")
