@@ -1,0 +1,1 @@
+- **Hebrew letters copied as spaces in PDFs.** When a broken text map loses much of the Hebrew on a page, heocr reads the picture by OCR. For smaller losses or when OCR is unavailable, it keeps the readable text and warns the reader to check the page.
