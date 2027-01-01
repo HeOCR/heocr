@@ -1033,11 +1033,37 @@ def _replace_damaged_layer(doc: Document, index: int, page, width, height, signa
     return False
 
 
+def _layer_readings(engine, image, scale, lines):
+    """One independent PSM 7 reading per crop, in sample order, on the same engine.
+
+    Keep batches bounded even for a page of pooled short lines. An incomplete
+    or failed batch provides no evidence. Retry that group one line at a time
+    so a failed individual check still takes the normal unavailable route.
+    """
+    dpi = round(scale * 72)
+    for start in range(0, len(lines), AHEAD_BATCH):
+        crops = []
+        for line in lines[start:start + AHEAD_BATCH]:
+            box = line.bbox
+            crops.append(image.crop((max(0, int((box[0] - 2) * scale)), max(0, int((box[1] - 2) * scale)),
+                                     int((box[2] + 2) * scale), int((box[3] + 2) * scale))))
+        if len(crops) > 1 and isinstance(engine, Tesseract):
+            try:
+                results = engine.recognize_line_batch(crops, dpi)
+            except (OcrUnavailable, OSError, ValueError):
+                results = []
+            if len(results) == len(crops):
+                yield from results
+                continue
+        for crop in crops:
+            yield engine.recognize(crop, dpi=dpi, psm=7)
+
+
 def _check_ocr_layer(doc: Document, page, built: PageLines) -> LayerCheck | None:
     """A second reading of an invisible OCR layer.
 
     Up to ``LAYER_CHECK_LINES`` lines with at least ``LAYER_CHECK_MIN_LETTERS`` letters, spread over the
-    page, are OCR'd one by one (``--psm 7``) and compared with the layer, letters only. The result
+    page, are OCR'd as separate lines (``--psm 7``) and compared with the layer, letters only. The result
     also holds our reading's confidence and both sides' misspelt-word shares, from which
     ``LayerCheck.layer_is_wrong`` decides. When no line has that many letters, short lines are pooled
     (``_pooled_lines``). None when there is no OCR engine, or nothing to check.
@@ -1058,25 +1084,17 @@ def _check_ocr_layer(doc: Document, page, built: PageLines) -> LayerCheck | None
     sample = groups[::step][:LAYER_CHECK_LINES]
     image, scale = _render(page, frame_of(page))
     ratios, confidences, readings = [], [], []
-    read_lines: dict[int, tuple[str, list]] = {}  # id(line) -> (our reading, its words)
-
-    def reading(line):
-        if id(line) not in read_lines:
-            box = line.bbox
-            crop = image.crop((max(0, int((box[0] - 2) * scale)), max(0, int((box[1] - 2) * scale)), int((box[2] + 2) * scale), int((box[3] + 2) * scale)))
-            result = engine.recognize(crop, dpi=round(scale * 72), psm=7)
-            read_lines[id(line)] = (" ".join(line_.text for line_ in result.lines), [w for line_ in result.lines for w in line_.words])
-        return read_lines[id(line)]
+    readings_by_line = _layer_readings(engine, image, scale, [line for group in sample for line in group])
 
     for group in sample:
         texts = []
         for line in group:
             try:
-                text, words = reading(line)
+                result = next(readings_by_line)
             except OcrUnavailable:
                 return None
-            texts.append(text)
-            confidences.extend(w.confidence for w in words)
+            texts.append(" ".join(item.text for item in result.lines))
+            confidences.extend(w.confidence for item in result.lines for w in item.words)
         text = " ".join(texts)
         readings.append(text)
         read = "".join(ch for ch in text if ch.isalpha())
@@ -1126,10 +1144,8 @@ def _digit_agreement(doc: Document, built: PageLines, image, scale: float) -> tu
         return None, 0, None
     step = max(1, len(digit_lines) // LAYER_CHECK_LINES)
     ratios, digits, confidences = [], 0, []
-    for line in digit_lines[::step][:LAYER_CHECK_LINES]:
-        box = line.bbox
-        crop = image.crop((max(0, int((box[0] - 2) * scale)), max(0, int((box[1] - 2) * scale)), int((box[2] + 2) * scale), int((box[3] + 2) * scale)))
-        result = engine.recognize(crop, dpi=round(scale * 72), psm=7)
+    sample = digit_lines[::step][:LAYER_CHECK_LINES]
+    for line, result in zip(sample, _layer_readings(engine, image, scale, sample), strict=True):
         text = " ".join(line_.text for line_ in result.lines)
         # Numbers as a bag, not a string: the two readings may order a row's cells differently.
         layer, ours = Counter(re.findall(r"\d+", line.text)), Counter(re.findall(r"\d+", text))
@@ -1405,6 +1421,11 @@ def _read_pdf(body: bytes, doc: Document) -> None:
         if forms is not None:
             forms.close()
         pdf.close()
+    if doc.pages and all("heocr_search_layer" in p.flags for p in doc.pages):
+        # The layer already preserves physical OCR blocks and their roles.
+        # Keep the same paragraph joining rules in the plain view.
+        doc._plain_blocks = tuple(replace(b, source="ocr") for b in doc.blocks)
+        return
     if doc.options.get("repairs", True):
         _repair_rtl_brackets(doc)
         _repair_latin_wraps(doc)
@@ -1837,6 +1858,11 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
                digit_fonts: DigitFonts | None = None) -> None:
     digit_fonts = digit_fonts if digit_fonts is not None else DigitFonts()
     text = page_text(page, eth_fonts, font_maps, shifted=shifted, digit_fonts=digit_fonts, repair=doc.options.get("repairs", True))
+    if "HeOCRBlank" in text.fonts and not doc.options.get("force_ocr"):
+        from heocr.pdf.search_read import read_layer
+
+        if read_layer(doc, index, page):
+            return
     settled = _settle_unsure_digits(doc, page, text, digit_fonts) if text.misdrawn_digits else {}
     width, height = page.get_size()  # after the frame: a page whose CropBox shows nothing has its MediaBox by now
     stats = object_stats(page)
@@ -4526,9 +4552,12 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
             if ruled is not None:
                 pieces = ruledcells.cut_at_lines(ruled, pieces)
             pieces = found.cut_apart(image, pieces)
-            return ruled, pieces, hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc), count=count)
+            # Keep the leans with the reading. A flattened page has its own pieces and leans.
+            slopes = hardphoto.leans(image.convert("L"), pieces)
+            read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc), count=count, slopes=slopes)
+            return ruled, pieces, read, slopes
 
-        ruled, pieces, read = reading(image, pieces)
+        ruled, pieces, read, slopes = reading(image, pieces)
         sheet = None
         if (doc._photo and not time_up(doc) and flatsheet.may_bend(pieces) and (flattener := flatsheet.flattener_for(doc)) is not None
                 and (flat := flattener.flat(image)) is not None):
@@ -4541,7 +4570,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                     pass  # the first reading stands
             if other is not None and flatsheet.sure_text(line for line, _ in other[2]) > flatsheet.SURER * flatsheet.sure_text(line for line, _ in read):
                 sheet, image = flat, flat.image
-                ruled, pieces, read = other
+                ruled, pieces, read, slopes = other
     except OcrUnavailable:
         return None, turn
     result = OcrResult([line for line, _ in read])
@@ -4555,7 +4584,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                 return None, turn
             engine.hebrew_page = True
             try:
-                read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc), count=count)
+                read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc), count=count, slopes=slopes)
             except OcrUnavailable:
                 return None, turn
             result = OcrResult([line for line, _ in read])
@@ -4563,7 +4592,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
                 return None, turn
     progress.stage(doc, "ocr")  # its brackets and figures once more
     gray = image.convert("L")
-    boxes = _bracket_boxes(gray, read, pieces)
+    boxes = _bracket_boxes(gray, read, pieces, slopes)
     numbers = _ocr_number_engine(doc)
     number_words = None
     if numbers is not None and numbers is not engine:
@@ -4752,17 +4781,13 @@ def _table_arithmetic(blocks) -> None:
             block.flags.append(UNCONFIRMED)
 
 
-def _bracket_boxes(gray, read, pieces) -> int:
+def _bracket_boxes(gray, read, pieces, slopes) -> int:
     """The boxes printed as "[X]" and "[ ]" among the pieces, put into their lines by the ink between the brackets."""
     from heocr.ocr import bracketcells, hardphoto
     from heocr.ocr.bracketboxes import bracket_boxes
 
-    lean: list[float] = []
-
     def crop(i):
-        if not lean:
-            lean.extend(hardphoto.leans(gray, pieces))
-        return hardphoto.straightened(gray, pieces[i], lean=lean[i])
+        return hardphoto.straightened(gray, pieces[i], lean=slopes[i])
 
     return bracketcells.settle(read, pieces, crop, bracket_boxes)
 
@@ -6336,6 +6361,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             from heocr.ocr.latin_parentheses import review as review_latin_parentheses
             from heocr.ocr.percentage_range_stop import review as review_percentage_range_stop
             from heocr.ocr.paired_quotes import review as review_quotes
+            from heocr.ocr.raised_numbers import review as review_raised_numbers
             from heocr.ocr.repeated_heading import review as review_headings
             from heocr.ocr.slanted_quotes import review as review_slanted_quotes
             from heocr.ocr.small_heading import review as review_small_heading
@@ -6364,6 +6390,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             if slanted := review_slanted_quotes(gray, doc.blocks[first:], line_records.by_line):
                 flags = flags + ["ocr_slanted_quotes"]
                 signals["ocr_slanted_quotes"] = slanted
+            if changes := review_raised_numbers(gray, doc.blocks[first:], line_records.by_line):
+                flags = flags + ["ocr_raised_number"]
+                signals["ocr_raised_number"] = changes
             if changes := review_percentage_range_stop(gray, doc.blocks[first:], line_records.by_line):
                 flags = flags + ["ocr_percentage_range_stop"]
                 signals["ocr_percentage_range_stop"] = changes
