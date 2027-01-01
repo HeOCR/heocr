@@ -1,0 +1,1 @@
+- Keep detached numbered captions and page counters outside scanned number tables when the layout and wording identify them. Keep their text in reading order.

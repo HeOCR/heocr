@@ -1391,7 +1391,10 @@ def print_weak(page: Page, blocks) -> tuple[bool, float | None]:
     it read (``ocr_short_for_ink``), or its Tesseract words average under ``PRINT_WEAK_CONFIDENCE``. Blocks read by
     the print line reader carry no Tesseract confidence and count only through the first two, but on a photo the page
     says what it was (``PRINT_SURE``)."""
-    texts = [block for block in blocks if block.text and block.text.strip()]
+    # A caption released from a number grid is still the same table reading.
+    # Moving it to a paragraph must not give the print reader an extra vote.
+    texts = [block for block in blocks if block.text and block.text.strip()
+             and "ocr_numeric_margin" not in getattr(block, "flags", ())]
     scored = [(len(block.text), (block.ocr or {}).get("mean_confidence")) for block in texts]
     scored = [(n, c) for n, c in scored if c is not None]
     confidence = sum(n * c for n, c in scored) / sum(n for n, _ in scored) if scored else page.signals.get(PRINT_SURE)

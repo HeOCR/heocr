@@ -5460,6 +5460,13 @@ def _numeric_sheet(doc, index, engine, image, scale, width, height, page_class, 
         doc.blocks.append(block)
     read += _ocr_blocks(doc, index, engine, OcrResult(other), scale)
     flags = flags + ["ocr_tables", "ocr_numeric_grid"] + ["ocr_two_lists" if beside else "ocr_tables_below"] * (len(tables) > 1)
+    if not beside and stacked is None:
+        from heocr.pdf import numeric_margins
+
+        positions = [i for i in range(first, len(doc.blocks)) if "ocr_numeric_grid" in doc.blocks[i].flags]
+        if len(positions) == len(tables):
+            for pos, grid in reversed(list(zip(positions, tables))):
+                doc.blocks[pos:pos + 1] = numeric_margins.release(doc.blocks[pos], grid, gray, scale)
     amount_marks.check(doc, doc.blocks[first:], gray, scale, flags, signals)
     if edge_lines:
         flags.append("ocr_numeric_edge_prose")
