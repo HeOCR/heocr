@@ -1,5 +1,7 @@
 # heocr
 
+**🌐 Website: [heocr.org](https://heocr.org)**
+
 **An open pipeline for getting Hebrew text out of documents.**
 
 `heocr` looks at a document and works out what it is: its format, and for a PDF the state of each page's text layer. It then sends each part to the right tool:
@@ -255,7 +257,7 @@ Every entry has a scope (`document`, `page` or `block`), a reason, and where pos
 | `ocr_route_unavailable`, `ocr_failed`, `ocr_found_no_text`, `ocr_short_for_ink` | Tesseract missing or failing, or a page whose ink, or on a photo whose text, OCR did not read |
 | `image_region_*`, `image_*` | Image regions and embedded images: not read, too small, or low confidence. A region whose text is already in the layer, or that is blank, is no loss: it is counted in the page's coverage (`image_regions_text_in_layer`, `image_regions_blank`), not here |
 | `table_row_ink_unread` | A table row with ink in its cells that OCR read none of |
-| `table_cell_unconfirmed` | A scanned table cell whose two readings (`heb` and the number model) differ, neither confident, or whose figure the readings disagree on (`table_cell_figures_differ`); the readings are kept in the cell. Also a cell read as a letter or sign or two that the line reader does not confirm: it can be a pen mark |
+| `table_cell_unconfirmed` | A scanned table cell whose two readings (`heb` and the number model) differ, neither confident, or whose figure the readings disagree on (`table_cell_figures_differ`); the readings are kept in the cell. Also a broad mark read as a short label that the line reader does not confirm, or a thin letter or bar read from a straight line across the cell. Either can be a pen mark |
 | `table_cell_sign_unconfirmed` | A scanned table cell of one figure whose readings disagree on its plus or minus, and whose mark on the page doesn't tell; the readings are named |
 | `rotated_text_not_read` | Characters drawn at an angle other than vertical. Vertical text (90 or 270 degrees: a margin note, a stamp's caption) is read as its own lines after the page's body, flagged `rotated_text` |
 | `text_outside_page` | Characters drawn outside the page's visible box |

@@ -88,6 +88,7 @@ class RectifyTest(unittest.TestCase):
         self.assertEqual(reader.read(self.doc, self.image), ("hw_page_time_limit", []))
         segmenter.segment.assert_not_called()
 
+    @patch("heocr.handwriting_page.can_be_handwriting", new=lambda crop: True)  # the strokes are placeholders
     def test_extract_records_choice_including_when_print_stays(self):
         for mode, score in (("force", .98), ("confident", .98), ("confident", .2)):
             reader = Mock()

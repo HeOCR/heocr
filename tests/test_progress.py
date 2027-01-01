@@ -166,7 +166,7 @@ class LineTest(unittest.TestCase):
         heard = Heard()
         reporter = told.Reporter(heard)
         reporter.page(4, 9)
-        return SimpleNamespace(_deadline=None, _time_limit=None, unread=[], options={}, _progress=reporter, **fields), heard
+        return SimpleNamespace(_deadline=None, _keep_points=False, _time_limit=None, unread=[], options={}, _progress=reporter, **fields), heard
 
     @unittest.skipUnless(RUNTIME, "needs the crnn extra")
     def test_the_line_model_counts_after_each_batch(self) -> None:
