@@ -489,6 +489,29 @@ class PagePathTest(unittest.TestCase):
                                                        config)
         self.assertNotIn("/private/", doc.to_json())
 
+    def test_notebook_remembers_which_stage_failed(self):
+        from heocr.handwriting_page import read_notebook
+
+        reader = HandwritingPageReader(HandwritingPageConfig("kraken-blla"))
+        doc = SimpleNamespace(_deadline=None, _hw_diagnostics=None, flags=[])
+        page = SimpleNamespace(page_class="T5")
+        with (patch("heocr.handwriting_notebook.notebook_lines", return_value=[Mock()]),
+              patch("heocr.handwriting_page.load_segmenter", side_effect=OSError("private path")) as load):
+            for _ in range(2):
+                self.assertFalse(read_notebook(doc, invented_page(), page, 1, reader))
+        self.assertEqual(doc.flags, ["hw_page_segmenter_unavailable"])
+        load.assert_called_once()
+
+    def test_unavailable_line_reader_is_not_a_segmenter_failure(self):
+        for nc, target in ((False, "heocr.handwriting_page.load_line_reader"), (True, "heocr.ocr.handwriting_nc.load")):
+            with (self.subTest(nc=nc), patch("heocr.handwriting_page.load_segmenter", return_value=FakeSegmenter()),
+                  patch(target, side_effect=RuntimeError("/private/model/path")) as load):
+                config = HandwritingPageConfig("kraken-blla", reader_nc=nc)
+                doc = HandwritingTest.assert_forced_unread(self, png(invented_page()), "handwriting_reader_unavailable", config)
+                self.assertNotIn("hw_page_segmenter_unavailable", doc.pages[0].flags)
+                self.assertNotIn("/private/", doc.to_json())
+                load.assert_called_once()
+
     def test_default_extraction_protects_strong_print(self):
         with patch("heocr.handwriting_page.load_segmenter") as load:
             engine = Mock(lang="heb", psm=3, version="tesseract invented", route=None)

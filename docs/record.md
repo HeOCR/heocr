@@ -10,7 +10,7 @@ and how v1 may change is in [contract-v1.md](contract-v1.md).
 | Field | What it holds |
 |---|---|
 | `schema` | `"heocr_document.v1"` |
-| `producer` | `name` (`heocr`), `version`, and `components`: every external tool and model used, with its version or hash. `missing_readers`, present only when a reader of table cells or of pointed print was needed and is not installed, gives each one's `name` and the command that installs it (`install`) |
+| `producer` | `name` (`heocr`), `version`, and `components`: every external tool and model used, with its version or hash. `missing_readers`, present only when a reader of table cells or of pointed print was needed but unavailable, gives each reader's `name` and model download command (`install`) |
 | `document` | `sha256`, `bytes`, `format` (decided from the content), `format_evidence`, and `page_count` when known. **Never a file name or path.** |
 | `options` | The options the record was made with: `repairs`, `ocr`, `convert`, `max_pages`, `check_numbers`, `reading_order` (`by`: `network` with the order network's `model_sha256`, or `rules`), `time_limit` when one is set, `pdf_tagged_headings` (`true`) when `--pdf-tagged-headings` marked headings in a PDF, and `text_form` (`nfc` or `unicode`) when the text was respelled (`--text-form`) |
 | `pages` | One entry per page, slide or image frame, in order (below) |
@@ -230,6 +230,22 @@ With `--pptx-text-boxes`, paragraphs inside explicitly declared text boxes
 can receive the `textbox` role when their positions establish distinct
 side-by-side boxes. The recorded paragraph text and slide order stay intact.
 
+### Excel visibility
+
+Plain text and Markdown label hidden and very hidden sheets and count hidden
+rows and columns in each copied table. Counts cover positions in the extracted
+grid, so empty rows and columns already left out do not count.
+
+`--xlsx-visible-only` or `heocr.extract(..., xlsx_visible_only=True)` omits
+hidden sheets and their contents, hidden rows and columns, and comments on
+hidden cells from these two views. It reports how many sheets, populated
+values and comments were omitted, counting a cell at an intersection once.
+A merged value belongs to its top-left cell. Hiding that cell leaves any
+visible part of the merge empty. Visible formulas can still display results
+based on hidden data. The option is for copying, not redaction. The record,
+including JSON, retains all cells and visibility flags, as do the underlying
+tables used by other exports.
+
 ### Excel tables between empty rows
 
 With `--xlsx-split-tables` or `heocr.extract(..., xlsx_split_tables=True)`, each block of rows between empty rows of a sheet is a table block of its own (flag `split_at_empty_rows`), with the columns that block uses. A merged range that covers rows on both sides of a gap keeps them together. By default a sheet is one table block with its empty rows left out.
@@ -337,6 +353,8 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `possible_spread`, `spread_split`;
   - `page_size_corrected` (the PDF states a page size that cannot be right, such as 1,240 inches for a scan that says 1 dpi, and one picture covers the page: `width`, `height` and all boxes are those of the page at the resolution its picture plausibly has. The page signal of the same name has the `stated_size` in points and that `dpi`).
 - **OCR:**
+  - `raised_number_uncertain` on a PDF text-layer block means a small raised number may belong to a note. The reading stays as it was. On scans, an uncertain reading stays unchanged without this warning.
+  - `ocr_raised_number` on a page counts scan repairs separating a raised note from a figure. The block records the original and corrected forms.
   - `ocr_bullet_colon` (page flag and count of repairs). A colon introducing a Hebrew bullet list can be read as a full stop. The word reader gives the same final word with a colon and the scan shows two aligned dots.
   - `ocr_unverified`, `ocr_short_for_ink`, `ocr_empty_with_ink`, `render_dpi_reduced`, `deskewed`;
   - `ocr_found_no_text` (a page that OCR read and got no text from; `unread` has an entry with the same name);
@@ -410,7 +428,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `number_possibly_missed` (experimental `ocr_flag_numbers`: on a scanned table cell where a second reading finds more numbers than the text holds; the cell's `readings` keep both, and its text is unchanged), `number_flags_capped` (a page had more regions of unread ink than are asked about), `number_flags_unavailable` (the document: no usable second model);
   - `line_reader_unavailable` (document flag: a scan was read by Tesseract alone, because the file of the line reader is not installed)
   - `print_line_reader_unavailable` (document flag: the line reader of old, literary and pointed print, a download, is not installed; literary and pointed print were read by Tesseract alone)
-  - `table_line_reader_unavailable` (document flag: a scanned table was found, and the reader of table cells, `heocr-reader-table`, a download, is not installed and could not be downloaded: offline mode, a time limit or a failed download. The page's line reader read the cells; `producer.missing_readers` has the command that installs it)
+  - `table_line_reader_unavailable` (document flag). HeOCR could not obtain or open the table reader, so the page reader read the cells. `producer.missing_readers` gives the model download command even when the file is present but cannot be opened.
   - `modern_line_reader_for_print` (document flag: without that reader, old print was read by the bundled modern line reader in its place)
   - `pointed_line_reader_unavailable` (document flag: the line reader of pointed print, `heocr-reader-pointed`, a download, is not installed; pointed print was read by the print line reader in its place)
   - `pointed_line_reader_outdated` (document flag: only an earlier release's `heocr-reader-pointed` is installed, and the current one could not be downloaded: offline mode, a time limit or a failed download. Pages read by OCR were not probed for vowel marks; `heocr --download-model pointed` updates it)
@@ -463,7 +481,7 @@ Reasons are an open list. Those in use:
 | `number_possibly_missed` | Experimental `ocr_flag_numbers`: a second read of ink outside recognized words finds a possible missed number. Each word gets a `part_line` entry with its own `page` and `bbox` in the record's page frame. The primary text stays intact. The command line reports these entries on stderr and Markdown omits them. |
 | `table_row_ink_unread` | A table row with ink in its cells that OCR read none of |
 | `table_cell_ink_unread` | On a scan with another program's OCR text layer, a table cell that is empty in the text although the image shows ink there: a word or number that OCR missed, a mark, a stamp or handwriting (cell flag `layer_empty_with_ink`). One entry per cell, with `scope` `block`, the cell's box, and its row and cell number counted from 1. The page's status does not change |
-| `table_cell_unconfirmed` | A scanned table cell whose two readings disagree, neither confident, or whose figure the readings disagree on (`table_cell_figures_differ`); the readings are in the cell |
+| `table_cell_unconfirmed` | A scanned table cell whose two readings disagree, neither confident, or whose figure the readings disagree on (`table_cell_figures_differ`); the readings are in the cell. Also a broad mark read as a short label that the line reader does not confirm, or a thin letter or bar read from a straight line across the cell. Either can be a pen mark |
 | `table_cell_amount_unsure` | The detail names the row, column and mark to check against the scan. The box locates the cell. |
 | `table_cell_sign_unconfirmed` | A scanned table cell of one figure whose readings disagree on its plus or minus, where the mark's shape does not tell; the detail names the readings |
 | `checkbox_state_unsure` | A printed tick box found with `ocr_tick_boxes` whose state is not clear: the text has no sign for it |

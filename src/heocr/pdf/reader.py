@@ -84,7 +84,8 @@ from heocr.pdf.ocrpixel import ink_rows, recover_pixel_lines, uncovered_lines, w
 from heocr.pdf.ocrsparse import recover_scan_lines
 from heocr.pdf.ocrlatin import reread_latin_edges, reread_latin_runs
 from heocr.pdf.ocrtables import (
-    CELL_PSM, CELL_TEXT_PAGE_EDGE, LINE_PSM, cell_crop, cell_has_faint_ink, cell_has_ink, cell_psm, cell_window, faint_cell_image,
+    CELL_PSM, CELL_TEXT_PAGE_EDGE, LINE_PSM, cell_crop, cell_has_faint_ink, cell_has_ink, cell_has_only_lines, cell_psm, cell_window,
+    cells_with_a_line_of_their_own, faint_cell_image,
     image_rulings, isolated_cell_text, isolated_cell_text_geometry, tables_in,
 )
 from heocr.pdf.perspective import rectify_grid
@@ -1328,6 +1329,7 @@ def _read_pdf(body: bytes, doc: Document) -> None:
     import pypdfium2 as pdfium
     import pypdfium2.version as pdfium_version
 
+    from heocr.pdf import resume
     from heocr.pdf.acroform import AcroForm
 
     doc.components["pypdfium2"] = str(pdfium_version.PYPDFIUM_INFO)
@@ -1378,7 +1380,10 @@ def _read_pdf(body: bytes, doc: Document) -> None:
                     raise OSError("PDF page could not be sampled") from exc
 
             routes.detect_pointed(doc, pages, preview)
-        for index in range(pages):
+        # Rebuild document-wide evidence above. Replay only raw page results,
+        # before any of the final passes can change earlier pages.
+        checkpoints = resume.restore(doc, pages, forms, digit_fonts)
+        for index in range(checkpoints.done if checkpoints else 0, pages):
             if time_up(doc):
                 pages_left_unread(doc, index, pages)
                 break
@@ -1400,6 +1405,8 @@ def _read_pdf(body: bytes, doc: Document) -> None:
                 del doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:]
                 del doc.form_fields[first_field:]
                 _page_unreadable(doc, pdf, index, exc)
+                if checkpoints:
+                    checkpoints.save(doc, index)
                 continue
             failed = call_failures(doc) - failed
             record = doc.pages[-1]
@@ -1412,6 +1419,8 @@ def _read_pdf(body: bytes, doc: Document) -> None:
                 record.flags.append("ocr_call_failed")
                 record.signals["ocr_calls_failed"] = failed
             _report_page_text_losses(doc, record, first_unread)
+            if checkpoints:
+                checkpoints.save(doc, index)
         forms.finish(doc)
         doc.font_maps += digit_fonts.records()
         if doc.options.get("check_numbers"):
@@ -1420,6 +1429,11 @@ def _read_pdf(body: bytes, doc: Document) -> None:
         if forms is not None:
             forms.close()
         pdf.close()
+    if doc.pages and all("heocr_search_layer" in p.flags for p in doc.pages):
+        # The layer already preserves physical OCR blocks and their roles.
+        # Keep the same paragraph joining rules in the plain view.
+        doc._plain_blocks = tuple(replace(b, source="ocr") for b in doc.blocks)
+        return
     if doc.options.get("repairs", True):
         _repair_rtl_brackets(doc)
         _repair_latin_wraps(doc)
@@ -1852,6 +1866,11 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
                digit_fonts: DigitFonts | None = None) -> None:
     digit_fonts = digit_fonts if digit_fonts is not None else DigitFonts()
     text = page_text(page, eth_fonts, font_maps, shifted=shifted, digit_fonts=digit_fonts, repair=doc.options.get("repairs", True))
+    if "HeOCRBlank" in text.fonts and not doc.options.get("force_ocr"):
+        from heocr.pdf.search_read import read_layer
+
+        if read_layer(doc, index, page):
+            return
     settled = _settle_unsure_digits(doc, page, text, digit_fonts) if text.misdrawn_digits else {}
     width, height = page.get_size()  # after the frame: a page whose CropBox shows nothing has its MediaBox by now
     stats = object_stats(page)
@@ -3677,6 +3696,42 @@ def _mostly_unread(record: Page, unread) -> bool:
             or "ocr_short_for_ink" in reasons and round(record.coverage.get("ink_outside_ocr_share", 0), 2) >= PLAIN_REREAD_INK)
 
 
+@dataclass
+class _LayerLines:
+    """Raw photo line batches from the first reading of a scan. A second layout can ask for exactly the same cuts.
+    Keep only successful predictions, before either reading combines them with the text and boxes it found."""
+    batches: dict = field(default_factory=dict)
+    retry: bool = False
+
+    def read(self, reader, images, settings, recognize):
+        from heocr.handwriting_page import _image_key
+
+        key = settings, tuple(_image_key(image) for image in images)
+        if self.retry:
+            saved = self.batches.get(key)
+            if saved is not None and saved[0] is reader:
+                return copy.deepcopy(saved[1])
+            return recognize()
+        result = recognize()
+        self.batches[key] = reader, copy.deepcopy(result)
+        return result
+
+
+@dataclass
+class _PhotoBatches:
+    """The batch reader used by hardphoto. Neither single-line mode sets the engine's page language."""
+    engine: Tesseract
+    lines: _LayerLines
+
+    def recognize_batch(self, images, dpi, *, psm):
+        engine = self.engine
+        if psm not in (7, 13):
+            return engine.recognize_batch(images, dpi, psm=psm)
+        settings = (dpi, psm, engine.lang, engine.hebrew_page, engine.photo_gray_otsu, engine.read_marks,
+                    tuple(engine.cmd), engine.tessdata, engine.timeout)
+        return self.lines.read(engine, images, settings, lambda: engine.recognize_batch(images, dpi, psm=psm))
+
+
 def _ocr_over_layer(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags) -> None:
     """Read a page by OCR whose own text is not used. A scan is the same picture whatever hidden text lies behind it: it is read
     as one with none (T5), and its record keeps the page's own class."""
@@ -3685,7 +3740,17 @@ def _ocr_over_layer(doc: Document, index: int, page, width, height, page_class, 
     starts = [len(items) for items in lists]
     first = starts[2]
     before = copy.deepcopy(signals) if scan else None
-    _ocr_page(doc, index, page, width, height, "T5" if scan else page_class, signals, text, flags)
+    lines = (_LayerLines() if scan and page_class != "T5" and doc._default_model and doc._deadline is None
+             and doc._progress is None and doc._crnn is None else None)
+
+    def read_as(kind, found, notes):
+        doc._layer_lines = lines
+        try:
+            _ocr_page(doc, index, page, width, height, kind, found, text, notes)
+        finally:
+            doc._layer_lines = None
+
+    read_as("T5" if scan else page_class, signals, flags)
     if (scan and page_class != "T5" and len(doc.pages) == first + 1 and not time_up(doc)
             and (_left_unread(doc.pages[-1]) or _mostly_unread(doc.pages[-1], doc.unread[starts[1]:]))):
         # The page is left with little text. Read it the way any other page with a text layer is read, and take that reading when
@@ -3693,7 +3758,9 @@ def _ocr_over_layer(doc: Document, index: int, page, width, height, page_class, 
         kept = [items[start:] for items, start in zip(lists, starts)]
         for items, start in zip(lists, starts):
             del items[start:]
-        _ocr_page(doc, index, page, width, height, page_class, before, text, list(flags))
+        if lines is not None:
+            lines.retry = True
+        read_as(page_class, before, list(flags))
         if (len(doc.pages) != first + 1 or doc.pages[-1].route != "ocr" or _sure_letters(doc.blocks[starts[0]:])
                 < max(PLAIN_REREAD_MIN, PLAIN_REREAD_TIMES * _sure_letters(kept[0]))):
             for items, start, reading in zip(lists, starts, kept):
@@ -4531,6 +4598,9 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         if not pieces or not found.upright(pieces):
             return None, turn
         count = _photo_count(doc)
+        batches = engine
+        if doc._photo and doc._layer_lines is not None and type(engine) is Tesseract:
+            batches = _PhotoBatches(engine, doc._layer_lines)
 
         def reading(image, pieces):
             ruled = ruledcells.find(image.convert("L"), pieces) if OCR_TABLE_ROWS else None
@@ -4543,7 +4613,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
             pieces = found.cut_apart(image, pieces)
             # Keep the leans with the reading. A flattened page has its own pieces and leans.
             slopes = hardphoto.leans(image.convert("L"), pieces)
-            read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc), count=count, slopes=slopes)
+            read = hardphoto.read(batches, image, pieces, RENDER_DPI, more=lambda: not time_up(doc), count=count, slopes=slopes)
             return ruled, pieces, read, slopes
 
         ruled, pieces, read, slopes = reading(image, pieces)
@@ -6350,6 +6420,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             from heocr.ocr.latin_parentheses import review as review_latin_parentheses
             from heocr.ocr.percentage_range_stop import review as review_percentage_range_stop
             from heocr.ocr.paired_quotes import review as review_quotes
+            from heocr.ocr.raised_numbers import review as review_raised_numbers
             from heocr.ocr.repeated_heading import review as review_headings
             from heocr.ocr.slanted_quotes import review as review_slanted_quotes
             from heocr.ocr.small_heading import review as review_small_heading
@@ -6378,6 +6449,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             if slanted := review_slanted_quotes(gray, doc.blocks[first:], line_records.by_line):
                 flags = flags + ["ocr_slanted_quotes"]
                 signals["ocr_slanted_quotes"] = slanted
+            if changes := review_raised_numbers(gray, doc.blocks[first:], line_records.by_line):
+                flags = flags + ["ocr_raised_number"]
+                signals["ocr_raised_number"] = changes
             if changes := review_percentage_range_stop(gray, doc.blocks[first:], line_records.by_line):
                 flags = flags + ["ocr_percentage_range_stop"]
                 signals["ocr_percentage_range_stop"] = changes
@@ -6795,18 +6869,23 @@ def _cell_number_boxes(text, result, geometry, window, scale, offset):
     return found
 
 
-def _cell_to_read(image, box, scale: float, ticks) -> tuple:
-    """(a cell's image for OCR, or None without ink; whether its ink is faint; the tick boxes in it, painted out)."""
+def _cell_to_read(image, box, scale: float, ticks, own_line: bool = True) -> tuple:
+    """(a cell's image for OCR, or None without ink; whether its ink is faint; the tick boxes in it, painted out). With
+    ``own_line`` a line along the cell's side is ink too: it can be a pen's (``cells_with_a_line_of_their_own``).
+    Without a grid there is no neighbouring cell to confirm that a line continues."""
     crop = cell_crop(image, box, scale, whole=True)
     in_cell = tickboxes.in_window(ticks, cell_window(image, box, scale, whole=True)) if ticks else []
     if in_cell:
         crop = tickboxes.without_boxes(crop, in_cell, round(scale * 72))
     # What the wider crop takes in belongs to the letters of the plain one: it makes no blank cell a written one.
     plain = crop if in_cell else cell_crop(image, box, scale)
-    if cell_has_ink(plain):
-        return crop, False, in_cell
-    if not cell_has_faint_ink(plain):
+    inked = cell_has_ink(plain)
+    if not inked and not cell_has_faint_ink(plain):
         return None, False, in_cell
+    if not own_line and cell_has_only_lines(plain, scale, at_side=True):
+        return None, False, in_cell
+    if inked:
+        return crop, False, in_cell
     # Ink too light for the ink test: read with its contrast stretched, and flagged so.
     return faint_cell_image(crop), True, in_cell
 
@@ -6819,8 +6898,9 @@ def _cells_ahead(engine, numbers, image, scale: float, grids, text_scale, ticks)
     dpi = round(scale * 72)
     cells = []
     for grid in grids:
+        own_line = cells_with_a_line_of_their_own(grid)
         for cell in (cell for row in grid.rows for cell in row if not cell["placeholder"]):
-            crop = _cell_to_read(image, cell["box"], scale, ticks)[0]
+            crop = _cell_to_read(image, cell["box"], scale, ticks, id(cell) in own_line)[0]
             if crop is not None:
                 if text_scale is not None:
                     crop = isolated_cell_text(crop, text_scale)
@@ -6886,6 +6966,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
         final_nuns = Counter()
         checks = {"numbers": 0, "agreed": 0, "disagreed": 0, "read_by_number_model": 0}
         cell_numbers: list[dict] = []  # cells whose figures Tesseract and the line model read differently
+        own_line = cells_with_a_line_of_their_own(grid)
         for row in grid.rows:
             ordered = sorted(row, key=lambda cell: -cell["col"] if doc._rtl else cell["col"])
             out_row: list[Cell] = []
@@ -6896,7 +6977,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     continue
                 x0, y0, x1, y1 = cell["box"]
                 cell_bbox = [x0 + ox, y0 + oy, x1 + ox, y1 + oy]
-                crop, faint, in_cell = _cell_to_read(image, cell["box"], scale, ticks)
+                crop, faint, in_cell = _cell_to_read(image, cell["box"], scale, ticks, id(cell) in own_line)
                 if crop is None:
                     signs = tickboxes.in_cell("", None, in_cell, dpi)
                     out_row.append(Cell(signs, colspan=cell["colspan"], rowspan=cell["rowspan"], bbox=cell_bbox,
@@ -6904,6 +6985,7 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     read += len(signs.replace(" ", ""))
                     continue
                 inked += 1
+                cell_image = crop
                 native_crop = crop if text_scale is not None and text_scale < 1 else None
                 geometry = ((0, 0), (1, 1))
                 if text_scale is not None:
@@ -7000,6 +7082,12 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                     lines_all.extend(result.lines)
                 if faint:
                     cell_flags.append("faint_ink_read")
+                line_sign = (bool(text.strip()) and not _LINE_FIGURE.match(text.strip())
+                             and cell_has_only_lines(cell_image, scale))
+                if line_sign and not _LINE_SIGN.match(text.strip()):
+                    # A divider the grid does not have, or a cell struck out with a pen: ink, but no such text.
+                    text, cell_crnn, line_sign = "", False, False
+                    cell_flags = [flag for flag in cell_flags if flag != "crnn_cell_read"]
                 if not text.strip():
                     empty += 1
                     cell_flags.append("ocr_empty_with_ink")
@@ -7069,6 +7157,18 @@ def _ocr_tables(doc: Document, index: int, engine, image, scale: float, grids, n
                             doc.unread.append(Unread(scope="block", reason="table_cell_sign_unconfirmed", page=index,
                                                      bbox=cell_bbox.copy(),
                                                      detail=f"row {len(rows)}, column {len(out_row)}: the readings disagree on the sign: {named}"))
+                if line_sign and "table_cell_unconfirmed" not in cell_flags:
+                    cell_flags.append("table_cell_unconfirmed")
+                    doc.unread.append(Unread(scope="block", reason="table_cell_unconfirmed", page=index, bbox=cell_bbox.copy(),
+                                             detail=f"row {len(rows)}, column {len(out_row)}: a straight line across the cell, read as "
+                                                    "a sign; it can be a divider or a pen stroke"))
+                if (doc._crnn is not None and not cell_crnn and "table_cell_unconfirmed" not in cell_flags
+                        and _mark_like(text, cell_image, scale, first["confidence"]) and not time_up(doc)):
+                    # Of a tick, a cross or a scribble Tesseract makes a sign or two; the line reader makes nothing of it.
+                    cell_flags.append("table_cell_unconfirmed")
+                    doc.unread.append(Unread(scope="block", reason="table_cell_unconfirmed", page=index, bbox=cell_bbox.copy(),
+                                             detail=f"row {len(rows)}, column {len(out_row)}: a sign or two that the line reader "
+                                                    "does not confirm; it can be a pen mark"))
                 if (_garbled_cell(text) and number_value(text) is None
                         and not any(f.startswith("number_read_") for f in cell_flags)):
                     # Letters and marks no table cell holds (letters and commas for an amount, ₪ fused with
@@ -7184,7 +7284,21 @@ CELL_HALF_READING = True
 # for an amount). Cells it matches are read wrong; cells read right do not match it.
 _GARBLED_CELL = re.compile(r"[=\]\[<>*+^~\\]|[ךםןףץ][\u05d0-\u05ea]|₪[\u05d0-\u05ea]|[\u05d0-\u05ea]₪|\d[\u05d0-\u05ea]{2,}|[\u05d0-\u05ea]{2,}\d|[\u05d0-\u05ea][.,/]+\d")
 CELL_HALF_MIN_CONFIDENCE = 85.0  # alone, without the other evidence below
+# What thin straight lines can truly be in a cell: a 1 or a dash, and with a doubt flag a thin letter or a bar.
+_LINE_FIGURE = re.compile(r"[\d\s\-–—−]+$")
+_LINE_SIGN = re.compile(r"[\d\s\-–—−_וןיIl|/\\]+$")
 _CELL_NUMBER_SHAPE = re.compile(r"^[\d.,/%₪\-]+$")
+
+
+def _mark_like(text, crop, scale: float, confidence: float | None) -> bool:
+    """One or two characters, as OCR makes of a pen mark. Not figures, which short cells mostly hold and OCR reads well, nor
+    the dash and the two dots that tables print for "none" and "not available"."""
+    from heocr.pdf.cellrules import broad_mark
+
+    seen = "".join(text.split())
+    if not 0 < len(seen) <= 2 or seen in ("-", "–", "—", "−", "..") or any(ch.isdigit() for ch in seen):
+        return False
+    return broad_mark(crop, scale, uncertain=confidence is not None and confidence < 50)
 
 
 def _prose_cell(text):

@@ -19,7 +19,7 @@
           "additionalProperties": {"type": "string"}
         },
         "missing_readers": {
-          "description": "HeOCR's readers of tables and pointed print that this document needed and that are not installed, with the command that installs each. Absent when none was missing.",
+          "description": "Readers of tables and pointed print that this document needed but could not use, with the command to download each model. Omitted when all needed readers were available.",
           "type": "array",
           "minItems": 1,
           "items": {

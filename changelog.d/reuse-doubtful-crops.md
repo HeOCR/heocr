@@ -1,1 +1,0 @@
-- **Faster checks on hard-to-read photos.** HeOCR now reuses a line reading when the crop and image preparation are unchanged.
