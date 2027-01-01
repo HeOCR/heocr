@@ -627,6 +627,71 @@ class PageOrderTest(unittest.TestCase):
         self.assertEqual(doc.pages[0].coverage["chars_ocr"], 62)
         self.assertEqual([b.lines[0].text for b in doc.blocks], [b.text for b in doc.blocks])
 
+    def test_two_new_openings_must_advance_or_the_whole_page_stays(self):
+        for number in ("7", "6", "8"):
+            with self.subTest(number=number):
+                doc = self.book()
+                doc.blocks[3].lines[0]._raised = (note_marks.Raised("", "עלעציהגן", number, opening=True),)
+                before = doc.to_dict(), doc.text
+                note_marks.apply(doc)
+                if number == "8":
+                    self.assertEqual(doc.blocks[3].text, "8 על עצי הגן")
+                    self.assertEqual(doc.pages[0].signals["ocr_note_marks_read"], 3)
+                else:
+                    self.assertEqual((doc.to_dict(), doc.text), before)
+
+    def test_an_existing_label_counts_even_without_a_raised_candidate(self):
+        for label in ("7)", "[7]", "7", "(6)", "5) מראה מקום. 7)", "8) ראו גם. 7)", "\u200f7)"):
+            with self.subTest(label=label):
+                doc = self.book()
+                last = doc.blocks[-1]
+                last.lines[0].text = last.text = label + " ועל השבילים."
+                before = doc.to_dict(), doc.text
+                note_marks.apply(doc)
+                self.assertEqual((doc.to_dict(), doc.text), before)
+
+    def test_a_label_between_existing_notes_and_a_body_call_can_agree(self):
+        doc = self.book()
+        for index, text in ((2, "6) ראו בספר"), (4, "8) ועל השבילים.")):
+            block = doc.blocks[index]
+            block.lines[0].text = block.text = text
+            block.lines[0]._raised = ()
+        doc.blocks[3].lines[0]._raised = (note_marks.Raised("", "עלעציהגן", "7", opening=True),)
+        note_marks.apply(doc)
+        self.assertEqual([b.text for b in doc.blocks[2:]], ["6) ראו בספר", "7 על עצי הגן", "8) ועל השבילים."])
+        self.assertEqual(doc.blocks[0].text, "הגן נפתח7")
+
+    def test_a_citation_and_a_bare_folio_in_another_margin_are_not_openings(self):
+        doc = self.book()
+        note = doc.blocks[2]
+        note.text = note.lines[0].text = "ראו בספר (עמוד 7)"
+        note.lines[0]._raised = (note_marks.Raised("", "ראובספרעמוד7", "7", opening=True),)
+        last = doc.blocks[-1]
+        last.text = last.lines[0].text = "3 המדור"
+        last.lines[0].bbox = [10, 960, 50, 971]
+        note_marks.apply(doc)
+        self.assertEqual(doc.blocks[2].text, "7 ראו בספר (עמוד 7)")
+        self.assertEqual(doc.pages[0].signals["ocr_note_marks_read"], 2)
+
+    def test_existing_bare_label_across_columns_still_vetoes_a_duplicate(self):
+        doc = self.book()
+        last = doc.blocks[-1]
+        last.text = last.lines[0].text = "7 הערה נוספת"
+        last.lines[0].bbox = [10, 910, 150, 925]
+        before = doc.to_dict()
+        note_marks.apply(doc)
+        self.assertEqual(doc.to_dict(), before)
+
+    def test_a_second_note_in_the_same_line_counts_too(self):
+        doc = self.book()
+        note = doc.blocks[2]
+        note.lines[0].text = note.text = "6) ראו בספר. 7) ראו גם"
+        note.lines[0]._raised = ()
+        doc.blocks[3].lines[0]._raised = (note_marks.Raised("", "עלעציהגן", "7", opening=True),)
+        before = doc.to_dict()
+        note_marks.apply(doc)
+        self.assertEqual(doc.to_dict(), before)
+
     def test_a_label_after_the_first_word_cancels_the_whole_page(self):
         for opening in (True, False):
             doc = self.book()

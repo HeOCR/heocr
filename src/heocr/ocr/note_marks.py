@@ -941,7 +941,44 @@ def _stage(blocks, edits):
     return proposed, delta
 
 
-def _edits(blocks):
+def _ordered_openings(blocks, edits, openings, height):
+    """Check the final labels together in reading order, including ones the line reader already saw."""
+    last = 0
+    proposed = set(openings.values())
+    margins = [line.bbox[2] for block in blocks for line in block.lines or ()
+               if id(line) in openings and line.bbox]
+    for block in blocks:
+        for line in block.lines or ():
+            added = id(line) in openings
+            marked = block.role == "footnote" or any(m.opening for m in line._raised)
+            if not added and not marked and (
+                    block.role in {"header", "footer"} or not line.bbox or line.bbox[1] < height / 2):
+                continue
+            text = edits.get(id(line), line.text).replace("\u200e", "").replace("\u200f", "")
+            first = re.match(r"^\s*[(\[]?([1-9]\d{0,2})(?:[.)\]](?!\d)|(?=\s|$))", text)
+            if added and (not first or first[1] != openings[id(line)]):
+                return False
+            if not first:
+                continue
+            # A bare number in a different margin may be a folio. A matching
+            # label still vetoes a second copy, even across columns.
+            if (not added and first[0][-1].isdecimal() and first[1] not in proposed
+                    and not marked and line.bbox and margins
+                    and all(abs(edge - line.bbox[2]) > line.bbox[3] - line.bbox[1] for edge in margins)):
+                continue
+            # Run-in notes can share a line. Exclude parenthesised citations
+            # like "(page 4)" before looking for another numbered opening.
+            rest = re.sub(r"\((?!\d{1,3}\))[^()]*\)", " ", text[first.end():])
+            numbers = [first[1], *re.findall(r"(?<!\S)[(\[]?([1-9]\d{0,2})[)\]](?=\s|$)", rest)]
+            for number in numbers:
+                if int(number) <= last:
+                    return False
+                last = int(number)
+    return True
+
+
+def _edits(blocks, height):
+    openings = {}
     edits, count = {}, 0
     for block in blocks:
         for line in block.lines or ():
@@ -952,10 +989,16 @@ def _edits(blocks):
                     continue
                 if not _only_number(text, new, mark):
                     return {}, 0
+                if mark.opening or not mark.before:
+                    if id(line) in openings:
+                        return {}, 0
+                    openings[id(line)] = _numbers(mark.text)
                 text = new
                 count += 1
             if text != line.text:
                 edits[id(line)] = text
+    if openings and not _ordered_openings(blocks, edits, openings, height):
+        return {}, 0
     return edits, count
 
 
@@ -970,7 +1013,7 @@ def apply(doc) -> None:
     for page in doc.pages:
         slots = pages[page.index]
         blocks = [doc.blocks[i] for i in slots]
-        edits, count = _edits(blocks)
+        edits, count = _edits(blocks, page.height)
         for block in blocks:
             for line in block.lines or ():
                 line._raised = ()
