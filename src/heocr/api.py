@@ -163,6 +163,7 @@ def extract(
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
     force_ocr: bool = False,
+    scan_emphasis: bool = False,
     crnn_model: str | os.PathLike[str] | None = None,
     crnn_sha256: str | None = None,
     crnn_convention: str | None = None,
@@ -406,6 +407,9 @@ def extract(
     hint for 72 DPI JPEGs with unread ink. Declare a phone capture when metadata is unavailable.
     ``force_ocr`` reads every PDF page by OCR, its text layer ignored (flag ``ocr_forced``): a workaround
     for a text layer heocr reads badly. It needs ``ocr``.
+    ``scan_emphasis=True`` estimates bold and underlining in short Hebrew labels before a colon
+    on scanned print for Word and Markdown. It can miss words or mistake larger letters for bold.
+    It does not change the text, identify speakers or add headings.
     ``ocr_line_v6`` opts Rivok Full page prose into a two-model reread of the existing lines.
     It takes a local pinned v6 ``.traineddata`` file. With router v2 it runs only on Rivok Full
     page OCR prose and can be supplied for a batch with mixed input captures.
@@ -829,6 +833,7 @@ def extract(
         doc._ocr_numbers = doc.options["ocr"]["reread_numbers"] = "scans"
     if hybrid is not None:
         doc.options["ocr"]["hybrid"] = hybrid.record
+    doc._scan_emphasis = scan_emphasis
     if force_ocr:
         doc.options["force_ocr"] = True
     if reading_order not in ("network", "rules"):

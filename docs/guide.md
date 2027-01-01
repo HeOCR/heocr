@@ -1006,6 +1006,19 @@ print(doc.text)
 - `doc.to_docx()` (bytes) / `heocr.write_docx(doc, path)`: a Word file. Paragraphs are right to left, with Hebrew runs marked right to left, in Arial (which has Hebrew letters in Word, LibreOffice and Google Docs). Headings use Word's Heading 1–6 styles. List items keep their labels as read, written as text. Tables are Word tables, right to left when the table is. Recorded cell widths guide the columns, with room for numbers and dates. A very wide table gets a landscape section, then the page returns to portrait. If needed, the table alone uses smaller type, down to 7 pt. Source page boundaries start new Word pages. A header or footer with a known source page appears once in that page’s Word section. A single number stays literal. Consecutive verified page numbers use PAGE fields starting at the printed number. An explicit footnote reference in a paragraph or table cell and its matching note become an editable Word footnote. A raised digit by itself is insufficient to link a note. Unassigned material, unlinked notes and comments follow the body under Hebrew titles when most of the body is Hebrew. Figures that were not read leave no trace, as in `doc.text`.
 - `doc.blocks`, `doc.pages`, `doc.unread`, `doc.flags`: the same record as Python objects.
 
+**Speaker labels on scans.** Try `heocr minutes.pdf --scan-emphasis -o minutes.docx` or
+`extract(source, scan_emphasis=True)`. In Word and Markdown, this shows likely emphasis
+on short Hebrew labels such as a name before a colon. A detached line below a word
+can give it an underline. Letters heavier than the page and the adjoining text can
+give a short label bold type. Markdown uses `**` and inline `<u>` tags. Some viewers
+ignore those tags.
+
+This is a visual estimate. It can miss part of a name, mark a label that is not a
+speaker, or mistake larger print for bold. Check against the scan. It works on page
+OCR with word boxes, without another reading. For a PDF with a text layer, use
+`--force-ocr` only if you also want to replace that layer's reading with OCR.
+Plain text, headings and the JSON record stay the same.
+
 **Paragraphs from OCR and PDF text layers.** Tesseract often reads each printed line as a paragraph of its own, or a whole column as one, so the record's blocks and lines follow the printed lines. A PDF's text layer has no paragraphs either: the reader starts a new block only at a wider gap, so a column whose paragraphs are set apart by an indent alone is one block. The text, Markdown and Word views join the lines of running text into paragraphs, from the boxes the record keeps (`heocr.paragraphs`). The record itself is the same either way. Plain text sets a joined paragraph apart with an empty line; Word writes it as one paragraph.
 
 - A line stays on its own line unless everything says that it runs on: it is a long line of running text, it reaches the edge that other lines of its column reach (or the next word would not have fitted), and the next line lies right below it, starts at the same edge and is of the same size. The joined lines must also read as running text: a comma or another mark inside a line, and a sentence that ends. The first line of a paragraph may be indented, and the lines of a list item may start after its marker.
@@ -1090,6 +1103,7 @@ The options, all keyword-only:
 | `tesseract` | found | The Tesseract program, when it is not on the `PATH` |
 | `ocr_model` | `"modern-documents"` | The command line's default, the model `heocr-tess-modern-v1.0`. When its file is not installed, stock Tesseract reads and the document says `routed_model_unavailable`. With a fast-mix `profile`, `ocr_router` or `ocr_capture_type`, and with `profile="phone-specialist"` on the photos it applies to, the default is `heocr_modern_v1`, the model they are built on. Choose `"heb"`, `"stock"` or `None` to select stock explicitly, or pass a local `.traineddata` path. |
 | `force_ocr` | `False` | Read every PDF page by OCR, its text layer ignored (`--force-ocr`); flags each page `ocr_forced`. Needs `ocr` |
+| `scan_emphasis` | `False` | Estimate bold and underlining in short Hebrew OCR labels in Word and Markdown (`--scan-emphasis`) |
 | `check_numbers` | `None` | The second reading of numbers (below) |
 | `repairs` | `True` | `False` turns every repair rule off: the text exactly as extracted |
 | `join_paragraphs` | `True` | Join the lines of an OCR or PDF text-layer paragraph in the text, Markdown and Word views (above). `False` keeps every line as read. The record is the same either way. |

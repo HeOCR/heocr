@@ -39,7 +39,7 @@ from heocr.docx.stories import Margins, Note, Stories, linked_notes, margins
 from heocr.docx.widths import Layout, layout, numeric
 from heocr.paragraphs import view_blocks
 # The roles in the body flow, and the sections after it with their titles, as ``Document.text`` has them.
-from heocr.render import _INLINE_ROLES, _SECTIONS, with_redactions
+from heocr.render import _INLINE_ROLES, _SECTIONS, _emphasis, with_redactions
 
 if TYPE_CHECKING:  # pragma: no cover
     from heocr.contract import Block, Cell, Document
@@ -208,12 +208,34 @@ def _run_content(text: str) -> str:
     return "".join(parts)
 
 
-def _runs(text: str, rtl_paragraph: bool, bold: bool = False, points: int = 12) -> str:
+def _styled_runs(text, rtl_paragraph, spans):
+    """Resolve direction before splitting runs so punctuation stays with its script."""
+    cleaned = _clean(text)
+    if not spans or text != cleaned:
+        for piece, rtl in _script_runs(cleaned, rtl_paragraph):
+            yield piece, rtl, ""
+        return
+    spans = iter(spans)
+    start, end, style = next(spans, (len(text), len(text), ""))
+    at = 0
+    for piece, rtl in _script_runs(text, rtl_paragraph):
+        limit = at + len(piece)
+        while at < limit:
+            if at == end:
+                start, end, style = next(spans, (len(text), len(text), ""))
+            stop = min(limit, start if at < start else end)
+            yield text[at:stop], rtl, style if at >= start else ""
+            at = stop
+
+
+def _runs(text: str, rtl_paragraph: bool, bold: bool = False, points: int = 12, spans=()) -> str:
     out = []
-    for piece, rtl in _script_runs(_clean(text), rtl_paragraph):
+    for piece, rtl, style in _styled_runs(text, rtl_paragraph, spans):
         props = []
-        if bold:
+        if bold or style == "bold":
             props.append("<w:b/><w:bCs/>")
+        if style == "underline":
+            props.append('<w:u w:val="single"/>')
         if points != 12:
             props.append(f'<w:sz w:val="{points * 2}"/><w:szCs w:val="{points * 2}"/>')
         if rtl:
@@ -252,7 +274,7 @@ def _inline(text: str, rtl: bool, bold: bool, points: int, calls: list[tuple[int
 
 
 def _paragraph(text: str, rtl: bool, *, style: str | None = None, page_break: bool = False, indent: int = 0,
-               bold: bool = False, points: int = 12, calls: list[tuple[int, Note]] | None = None, lead: str = "") -> str:
+               bold: bool = False, points: int = 12, calls: list[tuple[int, Note]] | None = None, lead: str = "", spans=()) -> str:
     ppr = []
     if style:
         ppr.append(f"<w:pStyle w:val={quoteattr(style)}/>")
@@ -262,7 +284,7 @@ def _paragraph(text: str, rtl: bool, *, style: str | None = None, page_break: bo
     ppr.append("<w:bidi/>" if rtl else '<w:bidi w:val="0"/>')
     if indent:
         ppr.append(f'<w:ind w:start="{indent}"/>')
-    runs = _inline(text, rtl, bold, points, calls) if calls else _runs(text, rtl, bold, points)
+    runs = _inline(text, rtl, bold, points, calls) if calls else _runs(text, rtl, bold, points, spans)
     return f"<w:p><w:pPr>{''.join(ppr)}</w:pPr>{lead}{runs}</w:p>"
 
 
@@ -450,7 +472,9 @@ def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = ""
         level = min(max(block.level or 1, 1), 6)
         return [_paragraph(text, rtl, style=f"Heading{level}", page_break=page_break, calls=calls, lead=lead)]
     indent = LIST_INDENT if block.kind == "list_item" else 0
-    return [_paragraph(text, rtl, page_break=page_break, indent=indent, calls=calls, lead=lead)]
+    shift = len(text) - len(block.text)
+    spans = [(a + shift, b + shift, style) for a, b, style in _emphasis(block)]
+    return [_paragraph(text, rtl, page_break=page_break, indent=indent, calls=calls, lead=lead, spans=spans)]
 
 
 def _document_rtl(doc: "Document") -> bool:

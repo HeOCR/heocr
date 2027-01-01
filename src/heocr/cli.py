@@ -67,6 +67,8 @@ def _parser() -> argparse.ArgumentParser:
         help="turn every repair rule off: output the extracted text byte for byte",
     )
     common.add_argument("--no-ocr", action="store_true", help="do not run OCR; pages that need it are reported unread")
+    common.add_argument("--scan-emphasis", action="store_true",
+                        help="estimate bold and underlining in scanned Hebrew labels for Word and Markdown")
     common.add_argument("--force-ocr", action="store_true", help="read every PDF page by OCR, ignoring its text layer (a workaround for a text layer heocr reads badly)")
     documents.add_argument("--literal-labels", action="store_true",
                         help="keep literal list labels and only explicit headings in Word and PowerPoint Markdown")
@@ -646,6 +648,7 @@ def _command(argv, checkpoints) -> int:
                 phone_model=args.phone_model,
                 phone_model_sha256=args.phone_model_sha256,
                 force_ocr=args.force_ocr,
+                scan_emphasis=args.scan_emphasis,
                 crnn_model=args.crnn_model,
                 crnn_sha256=args.crnn_sha256,
                 crnn_convention=args.crnn_convention,

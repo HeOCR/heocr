@@ -155,6 +155,25 @@ def _md_table(block: "Block") -> str:
     return "\n".join(lines)
 
 
+def _emphasis(block: "Block") -> list[tuple[int, int, str]]:
+    """Project marked words through paragraph joins only if every token still agrees."""
+    if (block.kind != "text" or block.note_refs or not block.lines
+            or not any(line._scan_emphasis for line in block.lines)):
+        return []
+    tokens = iter(re.finditer(r"\S+", block.text))
+    spans = []
+    for line in block.lines:
+        hints = line._scan_emphasis
+        styles = {(a, b): style for a, b, style in hints[1]} if hints and hints[0] == line.text else {}
+        for word in re.finditer(r"\S+", line.text):
+            token = next(tokens, None)
+            if token is None or token[0] != word[0]:
+                return []
+            if style := styles.get(word.span()):
+                spans.append((token.start(), token.end(), style))
+    return spans if next(tokens, None) is None else []
+
+
 def _md_block(block: "Block") -> str:
     if block.kind == "table":
         return _md_table(block)
@@ -162,6 +181,9 @@ def _md_block(block: "Block") -> str:
         return "<!-- heocr: figure not read -->"
     label = block.label
     text = _md_with_refs(block.text, block.note_refs)
+    for start, end, style in reversed(_emphasis(block)):
+        left, right = ("**", "**") if style == "bold" else ("<u>", "</u>")
+        text = text[:start] + left + text[start:end] + right + text[end:]
     if label and _MD_LIST_MARKER.match(label):
         # "2." at the start of a line would become a Markdown list and be renumbered.
         label = _MD_LIST_MARKER.sub(r"\1\\\2", label)
