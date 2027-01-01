@@ -445,6 +445,50 @@ def _indented_columns(lines: list[_Line]) -> dict[int, set[int]]:
     return out
 
 
+# A surname, an initial and a parenthesised year near the start of an entry.
+_REFERENCE = re.compile(r"^[^\W\d_][^,\s\d:]{0,29},\s+[^\W\d_][.'׳’].{0,80}\([12]\d{3}[a-z]?\)")
+
+
+def _reference(first: _Line, rest: list[_Line]) -> bool:
+    """One author-year entry in its own block. Every continuation has the same hanging indent."""
+    if not first.plain or not _REFERENCE.match(first.text) or _MARKER.match(first.text):
+        return False
+    for line in rest:
+        if (line.run != first.run or line.rows or _LEADER.search(line.text) or _FIELD.match(line.text)
+                or _MARKER.match(line.text) or not ALIKE * first.size < line.start - first.start <= INDENT * first.size
+                or abs(line.start - rest[0].start) > ALIKE * first.size):
+            return False
+    return True
+
+
+def _reference_breaks(lines: list[_Line], out: list[str]) -> None:
+    """Preserve the reader's boundaries for adjacent references with matching hanging indents.
+
+    A join in the middle of an entry can otherwise strand its first line in a paragraph of its own.
+    Preserve existing word joins and hyphen repairs. A single-line entry needs a hanging neighbour.
+    """
+    starts = [i for i, line in enumerate(lines) if not i or line.block != lines[i - 1].block]
+    previous = None
+    for i, end in zip(starts, starts[1:] + [len(lines)]):
+        first = lines[i]
+        if ((i and out[i - 1] == "join") or (end < len(lines) and out[end - 1] == "join")
+                or not _reference(first, lines[i + 1:end])):
+            previous = None
+            continue
+        left, previous = previous, i
+        if left is None or lines[left].run != first.run:
+            continue
+        tolerance = ALIKE * first.size
+        if abs(lines[left].start - first.start) > tolerance:
+            continue
+        indents = [lines[j].start for j, stop in ((left + 1, i), (i + 1, end)) if j < stop]
+        if not indents or max(indents) - min(indents) > tolerance:
+            continue
+        for j in range(left, end - 1):
+            if out[j] != "join":
+                out[j] = "break" if j == i - 1 else "keep"
+
+
 def _relations(lines: list[_Line], columns: dict[int, set[int]] | None = None) -> list[str]:
     """For each pair of neighbouring lines: "join" (one paragraph), "keep" (the next line follows on its
     own line), or "break" (an empty line between them). ``columns``: what ``_indented_columns`` found."""
@@ -478,6 +522,8 @@ def _relations(lines: list[_Line], columns: dict[int, set[int]] | None = None) -
         if (far or joined and not (listed and marker)) and not _goes_on(lines, i):
             out[i] = "break"
         listed = marker
+    if "join" in out:
+        _reference_breaks(lines, out)
     return out
 
 
