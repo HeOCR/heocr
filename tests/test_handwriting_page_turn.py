@@ -626,6 +626,7 @@ def guarded(segmenter, reader):
                                                        segmenter_sha256="c" * 64), segmenter=segmenter, reader=reader)
 
 
+@patch("heocr.handwriting_page.can_be_handwriting", new=lambda crop: True)  # the strokes are placeholders
 class PrintSettlesTest(unittest.TestCase):
     """A page is segmented to find its turn only when its print reading leaves a handwriting route open."""
 
@@ -679,6 +680,7 @@ class PrintSettlesTest(unittest.TestCase):
         self.assertEqual(page.signals["hw_page_turn_degrees"], 270)  # print's turn left it upside down
 
 
+@patch("heocr.handwriting_page.can_be_handwriting", new=lambda crop: True)  # the strokes are placeholders
 class RuledRouteTurnTest(unittest.TestCase):
     """The default route for ruled answers, on a worksheet print turned."""
 

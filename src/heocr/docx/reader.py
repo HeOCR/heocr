@@ -61,8 +61,11 @@ def _open_image(data: bytes):
     try:
         image = Image.open(io.BytesIO(data))
         image.load()
-    except (UnidentifiedImageError, OSError, ValueError) as exc:
-        return None, 0, f"{type(exc).__name__}: not a raster format Pillow reads (EMF and WMF are not)"
+    except (UnidentifiedImageError, OSError, ValueError):
+        return None, 0, (
+            "HeOCR could not open this embedded image. "
+            "If you can see it in the document, save the image as a PNG and try that file."
+        )
     dpi = image.info.get("dpi", (RENDER_DPI, RENDER_DPI))[0] or RENDER_DPI
     dpi = round(min(max(float(dpi), 70.0), 600.0))  # PNG stores pixels per metre: 200 dpi reads as 199.9
     if image.mode in ("RGBA", "LA", "P"):
