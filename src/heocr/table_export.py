@@ -20,6 +20,7 @@ from collections import defaultdict
 import csv
 from dataclasses import replace
 import io
+import re
 import zipfile
 from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape, quoteattr
@@ -111,6 +112,66 @@ def _column(index: int) -> str:
     return name
 
 
+def _matching_subtotals(rows):
+    """Both printed totals must sum the same run, ruling out a decimal comma in each column."""
+    # Index the sums before each row. Subtracting a proposed subtotal gives
+    # the prefix before the first addend. Blank positions contribute nothing.
+    prefixes = {}
+    left = right = small_left = small_right = 0
+    for a, b in rows:
+        if a >= 1000 and b >= 1000:
+            start = prefixes.get((left - a, right - b))
+            # A positive, ungrouped addend would not scale with the other
+            # terms if commas were decimal points. All-grouped sums prove nothing.
+            if start is not None and small_left > start[0] and small_right > start[1]:
+                return True
+        prefixes[left, right] = small_left, small_right
+        left += a
+        right += b
+        small_left += 0 < a < 1000
+        small_right += 0 < b < 1000
+    return False
+
+
+def _merged_budget_cells(block, layouts, grid, contexts):
+    """Admit only stable pairs of horizontal budget and actual amounts under the same year."""
+    if block.source != "text_layer" or "ruled_table" not in block.flags:
+        return set()
+    pairs = []
+    for r, row in enumerate(grid[:6]):
+        for c, text in enumerate(row[:-3]):
+            header = re.fullmatch(r"תקציב\s+((?:19|20)[0-9]{2})", text)
+            if header and re.fullmatch(r"ביצוע\s+" + header[1], row[c + 2]):
+                pairs.append((r, c))
+    if not pairs:
+        return set()
+
+    merged = set()
+    for r, row in enumerate(layouts):
+        c = 0
+        for kind, cell, span in row:
+            if (kind == "cell" and cell is not None and span == cell.colspan == 2 and cell.rowspan == 1
+                    and not cell.flags and not cell.note_refs):
+                merged.add((r, c))
+            c += span
+
+    eligible = set()
+    for head, col in pairs:
+        columns = (col, col + 2)
+        if head + 1 < (block.header_rows or 0) or any(contexts[c].identifier for c in columns):
+            continue
+        if not all((r, c) in merged for r in range(head, len(grid)) for c in columns):
+            continue
+        rows = range(head + 1, len(grid))
+        if not all(re.fullmatch(r"0|[1-9][0-9]{0,2}(?:,[0-9]{3}){0,4}", grid[r][c])
+                   for r in rows for c in columns if grid[r][c]):
+            continue
+        values = ([int(grid[r][c].replace(",", "") or "0") for c in columns] for r in rows)
+        if _matching_subtotals(values):
+            eligible.update((r, c) for r in rows for c in columns if grid[r][c])
+    return eligible
+
+
 def _ref(row: int, col: int) -> str:
     return f"{_column(col)}{row + 1}"
 
@@ -121,6 +182,7 @@ def _sheet(block: "Block", default_rtl: bool, styles, name, heading, outside) ->
     rtl = _is_rtl(" ".join(" ".join(row) for row in grid), block.direction, default_rtl)
     widths, heights = dimensions(grid, merges)
     contexts = [column_context(col) for col in zip(*grid)]
+    budget_cells = _merged_budget_cells(block, layouts, grid, contexts)
     cols = "".join(f'<col min="{j}" max="{j}" width="{width}" customWidth="1"/>'
                    for j, width in enumerate(widths, 1))
     cols = f"<cols>{cols}</cols>" if cols else ""
@@ -138,6 +200,8 @@ def _sheet(block: "Block", default_rtl: bool, styles, name, heading, outside) ->
                 if not flagged and span == cell.rowspan == 1 and r >= (block.header_rows or 0):
                     value = amount(text, contexts[c])
                 address = _ref(r, c)
+                if (r, c) in budget_cells:
+                    value = amount(text, contexts[c])
                 if value:
                     number, pattern = value
                     cells.append(f'<c r="{address}" s="{styles.number(pattern)}" t="n"><v>{number}</v></c>')

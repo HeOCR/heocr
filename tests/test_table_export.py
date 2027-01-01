@@ -118,6 +118,64 @@ class XlsxTest(unittest.TestCase):
         table = next(b for b in _read_back(data).blocks if b.kind == "table")
         self.assertEqual(table_grid(table), table_grid(block))
 
+    def _budget(self, *, rows=None, heads=("תקציב 2031", "ביצוע\n2031"), source="text_layer"):
+        def row(name, a, b):
+            return [Cell(name), Cell(a, colspan=2), Cell(b, colspan=2)]
+        cells = [row("תכנית", *heads), row("חוג", "830", "650"), row("ציוד", "", "150"),
+                 row("הסעות", "420", "390"), row("סיכום", "1,250", "1,190")]
+        if rows:
+            cells.extend(rows)
+        doc = _doc()
+        doc.blocks = [Block("table", cells=cells, source=source, flags=["ruled_table"])]
+        return doc
+
+    def _xlsx_cells(self, doc):
+        with zipfile.ZipFile(io.BytesIO(doc.to_xlsx())) as z:
+            sheet = ElementTree.fromstring(z.read("xl/worksheets/sheet1.xml"))
+        return {c.get("r"): c for c in sheet.iter(f"{S}c")}
+
+    def test_paired_budget_subtotals_set_the_scale_without_removing_merges(self):
+        doc = self._budget()
+        before = doc.to_json(), doc.tables_csv()
+        cells = self._xlsx_cells(doc)
+        self.assertEqual(cells["B5"].findtext(f"{S}v"), "1250")
+        self.assertEqual(cells["D5"].findtext(f"{S}v"), "1190")
+        self.assertEqual(cells["B2"].get("t"), "n")
+        self.assertNotIn("B3", cells)
+        self.assertEqual(cells["D1"].get("t"), "inlineStr")
+        with zipfile.ZipFile(io.BytesIO(doc.to_xlsx())) as z:
+            sheet = ElementTree.fromstring(z.read("xl/worksheets/sheet1.xml"))
+            styles = ElementTree.fromstring(z.read("xl/styles.xml"))
+        merges = {m.get("ref") for m in sheet.iter(f"{S}mergeCell")}
+        self.assertIn("B5:C5", merges)
+        self.assertIn("D3:E3", merges)
+        formats = {f.get("numFmtId"): f.get("formatCode") for f in styles.iter(f"{S}numFmt")}
+        style = styles.find(f"{S}cellXfs")[int(cells["B5"].get("s"))]
+        self.assertEqual(formats[style.get("numFmtId")], "#,##0")
+        self.assertEqual(before, (doc.to_json(), doc.tables_csv()))
+
+    def test_merged_amounts_need_uniform_spans_plain_digits_and_matching_scale(self):
+        for text in ("12/3", "001", "2031", "1.250", "0541234567", "6.3.1", "89 ח", "-8",
+                     "1,234,567,890,123,456", "=27"):
+            with self.subTest(text=text):
+                doc = self._budget(rows=[[Cell("שורה"), Cell(text, colspan=2), Cell("5", colspan=2)]])
+                self.assertEqual(self._xlsx_cells(doc)["B2"].get("t"), "inlineStr")
+        for doc in (self._budget(heads=("קוד", "ביצוע 2031")),
+                    self._budget(heads=("תקציב 2031", "ביצוע 2030")),
+                    self._budget(source="ocr"),
+                    self._budget(rows=[[Cell("חדש"), Cell("1"), Cell("4"), Cell("", colspan=2)]]),
+                    self._budget(rows=[[Cell("חדש"), Cell("7", colspan=2, flags=["table_cell_unconfirmed"]),
+                                        Cell("8", colspan=2)]])):
+            self.assertEqual(self._xlsx_cells(doc)["B2"].get("t"), "inlineStr")
+
+    def test_one_sum_or_sums_consistent_with_decimal_commas_do_not_decide(self):
+        doc = self._budget()
+        doc.blocks[0].cells[-1][-1].text = "1,191"
+        self.assertEqual(self._xlsx_cells(doc)["B5"].get("t"), "inlineStr")
+        for row, text in zip(doc.blocks[0].cells[1:], ("1,400", "1,800", "2,100", "5,300")):
+            row[1].text = row[2].text = text
+        self.assertEqual(self._xlsx_cells(doc)["B5"].get("t"), "inlineStr")
+
     def test_quantities_and_range_labels(self):
         from decimal import localcontext
 

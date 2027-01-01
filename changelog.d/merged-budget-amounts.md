@@ -1,0 +1,1 @@
+- **Budget sheets in Excel.** Paired budget and actual amounts in merged cells can be added in Excel when matching subtotals establish the thousands separator. The cells keep their printed grouping and spans.
