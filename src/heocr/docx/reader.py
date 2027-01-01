@@ -81,11 +81,15 @@ def _open_image(data: bytes):
     return image, dpi, None
 
 
-def image_blocks(doc: Document, data: bytes, role: str, note_id: str | None, *, source: str, tool: str) -> list[Block]:
+def image_blocks(doc: Document, data: bytes, role: str, note_id: str | None, *, source: str, tool: str, slide: int | None = None) -> list[Block]:
     """An embedded image (DOCX, an HTML data URI) read by OCR, as text blocks; or a figure block recorded as unread."""
 
+    from heocr.review_warnings import picture
+
+    doc._picture_count += 1
+
     def unread(reason: str, detail: str | None = None) -> list[Block]:
-        doc.unread.append(Unread(scope="block", reason=reason, detail=detail))
+        picture(doc, Unread(scope="block", reason=reason, detail=detail), data, slide)
         return [Block(kind="figure", role=role, source=source, tool=tool, note_id=note_id, flags=[reason])]
 
     engine = engine_for(doc)
@@ -138,9 +142,8 @@ def image_blocks(doc: Document, data: bytes, role: str, note_id: str | None, *, 
             )
         )
     if dropped:
-        doc.unread.append(
-            Unread(scope="block", reason="image_ocr_low_confidence", detail=f"{dropped} of {len(groups)} paragraphs below confidence {REGION_MIN_CONFIDENCE:g}")
-        )
+        detail = f"{dropped} of {len(groups)} paragraphs below confidence {REGION_MIN_CONFIDENCE:g}"
+        picture(doc, Unread(scope="block", reason="image_ocr_low_confidence", detail=detail), data, slide)
     if not blocks:
         return [Block(kind="figure", role=role, source=source, tool=tool, note_id=note_id, flags=["image_ocr_low_confidence"])]
     return blocks

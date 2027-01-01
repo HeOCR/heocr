@@ -702,7 +702,7 @@ class _SlideReader:
         if data is None:
             self.doc.unread.append(Unread(scope="block", reason="image_not_read", detail=f"slide {self.number}: a picture without a readable part (linked or missing)"))
             return [Block(kind="figure", source="office_xml", tool=TOOL, slide=self.number, flags=["image_not_read"])]
-        blocks = image_blocks(self.doc, data, "body", None, source="office_xml", tool=TOOL)
+        blocks = image_blocks(self.doc, data, "body", None, source="office_xml", tool=TOOL, slide=self.number)
         for block in blocks:
             block.slide = self.number
         return blocks

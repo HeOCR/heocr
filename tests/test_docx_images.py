@@ -53,10 +53,12 @@ class DocxImageTest(unittest.TestCase):
         doc = self.extract([png(mode="RGBA")], [para(image_run(1))])
         self.assertEqual(doc.blocks[0].source, "ocr")
 
-    def test_blank_small_and_unsupported_images_are_reported(self) -> None:
+    def test_solid_images_keep_the_figure_and_unsupported_images_keep_the_notice(self) -> None:
         images = [png(ink=False), png(size=(10, 10), ink=False), b"\x01\x00\x00\x00 EMF-like bytes"]
         doc = self.extract(images, [para(image_run(1)), para(image_run(2)), para(image_run(3))])
-        self.assertEqual([u.reason for u in doc.unread], ["image_blank", "image_too_small", "image_format_not_supported"])
+        self.assertEqual([u.reason for u in doc.unread], ["image_format_not_supported"])
+        self.assertIn("(image_blank)", doc.markdown)
+        self.assertIn("(image_too_small)", doc.markdown)
         self.assertEqual([b.kind for b in doc.blocks], ["figure"] * 3)
 
     def test_ocr_off_or_missing_keeps_the_figure_unread(self) -> None:
@@ -86,6 +88,11 @@ class DocxImageTest(unittest.TestCase):
             doc = self.extract([png()], [para(image_run(1))])
         self.assertEqual([b.text for b in doc.blocks], ["כותרת"])
         self.assertEqual(doc.unread[0].detail, "1 of 2 paragraphs below confidence 50")
+        with mock.patch.dict(os.environ, {"FAKE_TSV": str(tsv)}):
+            repeated = self.extract([png()], [para(image_run(1)), para(image_run(1))])
+        self.assertEqual([b.text for b in repeated.blocks], ["כותרת", "כותרת"])
+        self.assertEqual([u.detail for u in repeated.unread], ["1 of 2 paragraphs below confidence 50. See picture 1, picture 2"])
+        self.assertEqual(repeated.markdown.count("image_ocr_low_confidence"), 2)
 
     def test_huge_image_is_scaled_under_the_cap(self) -> None:
         from heocr.docx.reader import _open_image

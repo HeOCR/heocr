@@ -1210,6 +1210,10 @@ def extract(
         report(doc)
     if text_form != _text_form.AS_READ:
         _text_form.apply_to_document(doc, text_form)
+    if doc.unread:
+        from heocr.review_warnings import finish
+
+        finish(doc)
     return doc
 
 

@@ -189,7 +189,7 @@ def to_markdown(doc: "Document") -> str:
                     md = f"[^{key}]: {_md_indent(md) if b.kind == 'table' else md}"
             previous_note = b.note_id
             parts.append(md)
-    for item in doc.unread:
+    for item in doc._markdown_unread or doc.unread:
         if item.reason == "number_possibly_missed":  # an opt-in flag on a reading, in the record only: the views do not change
             continue
         where = f" page {item.page + 1}" if item.page is not None else ""
