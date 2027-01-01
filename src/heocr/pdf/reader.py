@@ -2254,6 +2254,9 @@ def _read_region(doc: Document, index: int, atoms: list[Atom], tables, built: Pa
         tidy(table)  # D3g: learned proposals only, after arrange has extended them; ruled grids are never reshaped
         desnake(table)  # D3g: side-by-side blocks become one logical table, ruled or not
     _place_tables(doc, first, t_blocks)
+    if len(t_blocks) >= 3:
+        from heocr.pdf.ledger_parts import join_account_parts
+        join_account_parts(doc.blocks, first, t_blocks)
     return {
         "in_tables": in_tables,
         "in_lines": in_lines,
