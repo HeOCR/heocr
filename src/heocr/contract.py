@@ -158,6 +158,8 @@ class Line:
     number_boxes: list[dict[str, Any]] | None = None
     flags: list[str] = field(default_factory=list)
     words: list[dict[str, Any]] | None = field(default=None, kw_only=True)
+    ocr_readings: dict[str, Any] | None = field(default=None, kw_only=True, compare=False)
+    _comparison_words: tuple = field(default=(), kw_only=True, repr=False, compare=False)
     _word_source: str | None = field(default=None, repr=False, compare=False, kw_only=True)
 
     def _align_words(self) -> None:
@@ -189,6 +191,8 @@ class Line:
             out["number_boxes"] = boxes
         if self.words and _word_spans_match(self.words, self.text):
             out["words"] = self.words
+        if self.ocr_readings:
+            out["ocr_readings"] = self.ocr_readings
         return out
 
 
@@ -652,6 +656,43 @@ def _is_word_confidence(words: Any, text: str) -> bool:
     return True
 
 
+def _is_ocr_readings(pair: Any) -> bool:
+    if not isinstance(pair, dict) or pair.get("selected") not in ("tesseract", "crnn"):
+        return False
+    spans = pair.get("differences")
+    if not isinstance(spans, list) or not spans:
+        return False
+    if not all(isinstance(pair.get(k), str) for k in ("tesseract", "crnn")):
+        return False
+    first, second = pair["tesseract"].split(), pair["crnn"].split()
+    if not first or not second or first == second:
+        return False
+    i = j = 0
+    for entry in spans:
+        if not isinstance(entry, dict):
+            return False
+        a, b = entry.get("tesseract"), entry.get("crnn")
+        for span, start, size in ((a, i, len(first)), (b, j, len(second))):
+            if not (isinstance(span, list) and len(span) == 2 and all(type(n) is int for n in span)
+                    and start <= span[0] <= span[1] <= size):
+                return False
+        if first[i:a[0]] != second[j:b[0]] or first[a[0]:a[1]] == second[b[0]:b[1]]:
+            return False
+        i, j = a[1], b[1]
+    if first[i:] != second[j:]:
+        return False
+    if "words" in pair:
+        words = pair["words"]
+        if not isinstance(words, list) or len(words) != len(first):
+            return False
+        for word in words:
+            if not isinstance(word, dict) or not _is_box(word.get("bbox")):
+                return False
+            if "confidence" in word and not (type(word["confidence"]) in (int, float) and 0 <= word["confidence"] <= 100):
+                return False
+    return True
+
+
 def _is_bidi_runs(value: Any, text: Any) -> bool:
     if not isinstance(value, list) or not isinstance(text, str):
         return False
@@ -840,6 +881,8 @@ def validate(payload: Any) -> list[str]:
                 break
             if "number_boxes" in line and not _is_number_boxes(line["number_boxes"], line["text"]):
                 errors.append(f"{where}.lines number_boxes must match sorted text spans and have nonempty boxes")
+            if "ocr_readings" in line and not _is_ocr_readings(line["ocr_readings"]):
+                errors.append(f"{where}.lines ocr_readings must align differing words in both readings")
             if "words" in line and not _is_word_confidence(line["words"], line["text"]):
                 errors.append(f"{where}.lines words must match the line and carry 0–100 confidence scores")
         if block.get("source") == "ocr" and not (isinstance(block.get("ocr"), dict) and block["ocr"].get("status") == "unverified"):

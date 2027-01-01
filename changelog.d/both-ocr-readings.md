@@ -1,0 +1,1 @@
+- **Compare OCR readings while proofreading.** Use `--ocr-keep-readings` or `ocr_keep_readings=True` for both readings, word differences and available boxes on disputed prose lines. The chosen text stays the same.

@@ -102,6 +102,22 @@ Each block has an `id` (`b0`, `b1`, …), a `kind`, a `role`, a `source`, a `too
   A short doubtful word may have an `alternative` suggested by a small CTC
   beam. Repairs retain scores only for words they leave intact. Tesseract
   fallbacks, table cells, and lines with no scored words omit the array.
+- **Both line readings.** With `ocr_keep_readings=True` or `--ocr-keep-readings`,
+  `options.ocr.keep_readings` is true. On a prose line where both readers
+  returned words and disagree, `lines[].ocr_readings` holds the logical
+  strings `tesseract` and `crnn`. The key named by `selected` won at the
+  line decision. Later repairs may change `line.text`. These candidates
+  share one layout. Separate extractions can choose different routes.
+  Each entry in `differences` has a half-open, zero-based word range for
+  each reader. Slice each string's `.split()` with its range. An empty
+  range means a word only the other reader saw. A split or join can
+  span several words. When all original boxes match the Tesseract words,
+  `ocr_readings.words` has one entry per Tesseract word in that order, with
+  `bbox` in page coordinates and `confidence` from 0 to 100 when known.
+  Use the line box if no word box is available. The pair is absent on
+  agreement, including whitespace alone, and where the line lacks two
+  complete readings with a single choice, including some joined photo lines.
+  Table cell readings are separate.
 
 
 | `kind` | |

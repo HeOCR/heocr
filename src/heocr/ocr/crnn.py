@@ -8,6 +8,7 @@ import math
 import re
 import unicodedata
 from collections import Counter
+from dataclasses import replace
 from difflib import SequenceMatcher
 from functools import partial
 from pathlib import Path
@@ -1492,6 +1493,7 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
             block.flags.append("crnn_line_read_skipped")
             continue
         work.append((block, boxes))
+    keep_readings = (doc.options.get("ocr") or {}).get("keep_readings")
     options = {"word_confidence": True} if doc.options.get("crnn", {}).get("word_confidence") else {}
     if getattr(reader, "convention_aware", False) is True:
         options["convention_evidence"] = [line.text for block, _ in work for line in block.lines]
@@ -1519,6 +1521,7 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
         for k, other in zip(joined, cells.read_many([image.crop(boxes[k]) for k in joined]) if cells is not reader else ()):
             if other is not None:
                 readings[k] = readings[k]._replace(text=numbers_apart(readings[k].text, other.text))
+        candidates = readings if keep_readings else None
         latin = [reading and _left_to_tesseract(line.text, reading) for line, reading in zip(block.lines, readings, strict=True)]
         readings = [entry if entry and entry.text != line.text else reading for entry, line, reading in zip(latin, block.lines, readings, strict=True)]
         latin = [entry and entry.text == line.text and entry for entry, line in zip(latin, block.lines, strict=True)]
@@ -1544,6 +1547,14 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
             block.flags.append("crnn_empty_line")
             readings = [None if nothing and _sureness(line) >= EMPTY_LINE_SURE else reading
                         for line, nothing, reading in zip(block.lines, empty, readings, strict=True)]
+        if candidates is not None:
+            from heocr.ocr.comparison import compare
+
+            for line, candidate, chosen in zip(block.lines, candidates, readings, strict=True):
+                other = chosen or candidate
+                if other and not line._inserted:
+                    line.ocr_readings = compare(line.text, other.text, chosen is not None, line._comparison_words)
+                line._comparison_words = ()
         if all(reading is None for reading in readings):
             if notes:
                 block.checks = {**(block.checks or {}), "number_readings": [*((block.checks or {}).get("number_readings") or ()), *notes]}
@@ -1690,6 +1701,7 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
     gray = image.convert("L")
     paper = int(median(gray.resize((32, 32)).tobytes()))
     first = {i: line for line, i in read}
+    keep_readings = (getattr(doc, "options", {}).get("ocr") or {}).get("keep_readings")
     options, pointed = {}, getattr(reader, "convention_aware", False) is True
     if pointed:
         options["convention_evidence"] = [first[i].text if i in first else "" for i in range(len(pieces))]
@@ -1722,6 +1734,9 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
             reading = ordered_as(reading, before, seen, restore_slashes=_settles_words(reader),
                                  english_above=partial(above, places[i]) if line is not None else None)
             reading = reading._replace(text=_settled_by(reader, reading, seen) if not _settles_words(reader) else maqaf_as_seen(reading.text, seen, reading.high))
+        if keep_readings and line is not None and reading is not None and not any(w.inserted for w in line.words):
+            # Keep the measured boxes, never the synthetic ones spread over a piece below.
+            line = replace(line, comparison=(before, reading.text, False, line.words))
         latin = _left_to_tesseract(before, reading) if line is not None and reading is not None else None
         if latin and latin.text != before:
             reading = latin
@@ -1748,6 +1763,8 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
                 right -= (len(text) + 1) * unit
         new = OcrLine(" ".join(texts), piece.bbox(), [sure] * len(words), (str(i), "0"), words,
                       word_order_restored=line is not None and line.word_order_restored)
+        if keep_readings and line is not None:
+            new.comparison = (before, new.text, True, line.words)
         if figures_differ(before, new.text) or any(reading.signs):
             entry = number_reading([(word.text, word.confidence) for word in line.words] if line is not None else [],
                                    before, reading, [v / scale for v in new.bbox])

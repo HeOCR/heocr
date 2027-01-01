@@ -168,6 +168,7 @@ def extract(
     nakdan_model: str | os.PathLike[str] | None = None,
     nakdan_sha256: str | None = None,
     crnn_word_confidence: bool = False,
+    ocr_keep_readings: bool = False,
     handwriting: HandwritingConfig | HandwritingPageConfig | None = None,
     vlm: VlmConfig | str | None = "auto",
     check_numbers: str | bool | None = None,
@@ -418,6 +419,8 @@ def extract(
     Tesseract supplies the ordered boxes and reads tables, form entries and image regions.
     This option needs Hebrew OCR and the ``crnn`` extra. Set ``crnn_word_confidence=True``
     to include word and letter confidence on the prose lines the CRNN reads.
+    Set ``ocr_keep_readings=True`` to keep both readings on prose lines where Tesseract
+    and the line reader disagree. This never starts another reader or changes the text.
     ``handwriting`` opts image-only pages into the experimental Kraken route. Provide a local,
     SHA-256-pinned recognition model. Auto mode requires a segmenter with handwriting line tags.
     Use force mode for input known to be handwritten. Tesseract remains the fallback.
@@ -715,6 +718,8 @@ def extract(
         raise ValueError("nakdan_model requires a local convention-aware crnn_model")
     if crnn_convention is not None and crnn_model is None:
         raise ValueError("crnn_convention requires a local convention-aware crnn_model")
+    if ocr_keep_readings and not ocr:
+        raise ValueError("ocr_keep_readings needs OCR")
     if crnn_word_confidence and crnn_model is None:
         raise ValueError("crnn_word_confidence needs a CRNN model")
     if crnn_model is not None and (not ocr or ocr_lang != DEFAULT_LANG):
@@ -812,6 +817,8 @@ def extract(
             else False,
         },
     )
+    if ocr_keep_readings:
+        doc.options["ocr"]["keep_readings"] = True
     if ocr and default_model and ocr_lang != DEFAULT_LANG:
         doc.options["ocr"]["model_route"] = {
             "mode": "fixed", "model": ocr_lang,
