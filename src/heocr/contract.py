@@ -433,9 +433,13 @@ class Document:
     # -- views -------------------------------------------------------------
     @property
     def text(self) -> str:
+        return self.to_text()
+
+    def to_text(self, *, skip_running_heads: bool = False) -> str:
+        """Plain text, optionally skipping lines marked as running heads in a multipage scan or PDF."""
         from heocr.render import to_text
 
-        return to_text(self)
+        return to_text(self, skip_running_heads=skip_running_heads)
 
     @property
     def markdown(self) -> str:
