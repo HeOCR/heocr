@@ -1,0 +1,1 @@
+- **Running lines and page turns.** PDF readers can opt into recurring headers and footers with `--running-lines` and sequential folios with `--page-folios`. In Word, `--join-page-sentences` continues a sentence across a page turn and bookmarks the start of the incoming page's text.

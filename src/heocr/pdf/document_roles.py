@@ -146,6 +146,10 @@ def apply(doc: Document) -> None:
 
     repeated = {key for key, found in seen.items() if repeats(found)}
     ordered = {i: _arrange(blocks, pages[i], doc._rtl, repeated) for i, blocks in groups.items()}
+    if doc.options.get("running_lines") or doc.options.get("page_folios"):
+        from heocr.pdf.volume_margins import mark
+
+        mark(ordered, pages, doc.options)
     emitted = set()
     result = []
     for block in doc.blocks:

@@ -155,6 +155,9 @@ def extract(
     ocr_photo_pieces: bool | None = None,
     ocr_line_reader: bool | None = None,
     document_roles: bool = True,
+    running_lines: bool = False,
+    page_folios: bool = False,
+    join_page_sentences: bool = False,
     footnote_zones: bool = True,
     pdf_wide_lists: bool = True,
     pdf_tagged_headings: bool = False,
@@ -375,6 +378,12 @@ def extract(
     Its first use can download the pinned reader unless offline or under a time limit.
     Without it the print reader reads pointed print and the document is flagged ``pointed_line_reader_unavailable``.
     ``ocr_line_reader=False`` leaves the reading to Tesseract.
+    For a PDF with document roles enabled, ``running_lines=True`` checks for recurring lines at
+    the edges of changing body text. ``page_folios=True`` checks isolated numbers against the
+    sequence of physical pages. Both keep the source lines and their page IDs.
+    With paragraph joining enabled, ``join_page_sentences=True`` lets Word continue a paragraph
+    across a confirmed turn. A bookmark identifies the incoming source page. Text, Markdown
+    and the page record keep their existing boundaries. All three options default to false.
     ``join_paragraphs`` (on by default) makes the text, Markdown and Word views join the printed lines of an OCR or PDF
     text-layer paragraph into one paragraph (``heocr.paragraphs``); ``False`` keeps every line as it was read. The record
     is the same either way.
@@ -1050,6 +1059,15 @@ def extract(
     doc._join_form_pages = whole_document
     doc._pdf_inline_brackets = pdf_inline_brackets and repairs and kind.format == "pdf"
     doc._join_paragraphs = join_paragraphs
+    if join_tables:
+        doc.options["join_tables"] = True
+    if kind.format == "pdf":
+        if document_roles and running_lines:
+            doc.options["running_lines"] = True
+        if document_roles and page_folios:
+            doc.options["page_folios"] = True
+        if join_paragraphs and join_page_sentences:
+            doc.options["join_page_sentences"] = True
     photo_options = photo_preprocess is not None or ocr_phone_geometry or ocr_phone_tables or ocr_phone_max_edge is not None
     if photo_options and kind.format in IMAGE_FORMATS:
         from heocr.ocr.routes import PHOTO_CAPTURES, classify_capture
@@ -1199,7 +1217,6 @@ def extract(
     if join_tables:
         from heocr.pdf.table_continuations import mark
 
-        doc.options["join_tables"] = True
         mark(doc, body if kind.format == "pdf" else None)
     if crnn_word_confidence:
         for block in doc.blocks:

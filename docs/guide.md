@@ -496,6 +496,24 @@ original reading; the role and order changes are in the structured record. The r
 uses isolated page bands and a numbered or marked line for footnotes.
 Declared phone captures stay on their usual route.
 
+Three PDF options are independent and off by default.
+
+- `--running-lines` checks for the same Hebrew line in the same position on at
+  least four nearby pages with changing text. A department name on its own
+  line can share a block with the first paragraph. The opening letterhead
+  stays in place.
+- `--page-folios` compares isolated numbers with the distances between their
+  source pages. A missing or unexpected number is never supplied or corrected.
+  These two options use page roles. With `--join-tables` they skip pages
+  carrying a table so that a joined grid cannot displace their margins.
+- `--join-page-sentences` lets Word continue a Hebrew sentence past a source
+  page boundary when both sides look like the same prose and the opening
+  paragraph is short and complete. The moved text gets a bookmark such as
+  `HeOCRPage_7` for the seventh source page. The following paragraph keeps
+  its own page and margins. Word can reflow the text. The page index in
+  the record remains the physical source index. This requires paragraph
+  joining and leaves the text and Markdown views alone.
+
 On PDF pages with a text layer, footnotes are also found below their separator,
 a drawn rule or a line of underscores, when the body cites the first note with a
 small raised number. Each note is its own block with role `footnote` and the flag
@@ -1092,6 +1110,9 @@ The options, all keyword-only:
 | `force_ocr` | `False` | Read every PDF page by OCR, its text layer ignored (`--force-ocr`); flags each page `ocr_forced`. Needs `ocr` |
 | `check_numbers` | `None` | The second reading of numbers (below) |
 | `repairs` | `True` | `False` turns every repair rule off: the text exactly as extracted |
+| `running_lines` | `False` | Use repeated wording and placement to identify margins across PDF pages. |
+| `page_folios` | `False` | Use a sequence of printed PDF page numbers to identify folios. |
+| `join_page_sentences` | `False` | Continue a sentence in Word with a bookmark at the source page turn. |
 | `join_paragraphs` | `True` | Join the lines of an OCR or PDF text-layer paragraph in the text, Markdown and Word views (above). `False` keeps every line as read. The record is the same either way. |
 | `convert`, `soffice`, `convert_timeout` | `True`, found, 180 s | LibreOffice for the older office formats |
 | `max_pages` | 2,000 | Pages or image frames read at most (below) |
