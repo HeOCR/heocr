@@ -1141,6 +1141,7 @@ def extract(
 
         doc.options["ocr"]["note_order"] = True
         order_notes(doc)
+    printed_notes = {}
     if document_roles and (kind.format == "pdf" or kind.format in IMAGE_FORMATS):
         from heocr.pdf.document_roles import apply
 
@@ -1161,10 +1162,10 @@ def extract(
                 from heocr.pdf.pdfium_lock import PDFIUM
 
                 with PDFIUM:
-                    mark_footnote_zone(doc, body)
+                    printed_notes = mark_footnote_zone(doc, body)
             from heocr.pdf.footnote_links import mark as mark_footnote_links
 
-            mark_footnote_links(doc, body, endnotes=document_roles)
+            note_links = mark_footnote_links(doc, body, endnotes=document_roles)
     if kind.format == "pdf":
         from heocr.pdf.list_items import mark as mark_list_items
 
@@ -1174,6 +1175,10 @@ def extract(
 
             doc.options["pdf_tagged_headings"] = True
             mark_tagged_headings(doc, body)
+    if printed_notes:
+        from heocr.pdf.printed_notes import attach
+
+        attach(doc, printed_notes, note_links)
     failed = call_failures(doc)
     if form_fields:
         from heocr.pdf.form_fields import mark

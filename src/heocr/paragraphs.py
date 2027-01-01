@@ -147,6 +147,7 @@ _SOURCES = ("ocr", "text_layer")
 def _eligible(block: "Block") -> bool:
     """OCR or PDF text-layer text with a box for each of its lines."""
     return (block.source in _SOURCES and block.kind == "text" and block.role in _INLINE_ROLES and not block.label
+            and not (block.note_refs and "pdf_raised_note" in block.flags)  # keep the printed reference offsets intact
             and bool(block.lines) and len(block.lines) == len(block.text.split("\n")))
 
 
