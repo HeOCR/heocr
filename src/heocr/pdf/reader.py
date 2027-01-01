@@ -1723,7 +1723,8 @@ def _rotated_blocks(doc: Document, index: int, rotated) -> tuple[list[Block], in
         for atom, angle in rotated:
             if min(abs(angle - target), 360 - abs(angle - target)) <= ROTATED_SNAP_DEG:
                 x0, y0, x1, y1 = _turn((atom.x0, atom.y0, atom.x1, atom.y1), target)
-                atoms.append(Atom(atom.text, x0, y0, x1, y1, atom.size, atom.index, run=atom.run))
+                atoms.append(Atom(atom.text, x0, y0, x1, y1, atom.size, atom.index, run=atom.run,
+                                  repaired=atom.repaired, layer_text=atom.layer_text))
         if not atoms:
             continue
         built = build_lines(atoms, rtl=doc._rtl)
@@ -1732,8 +1733,9 @@ def _rotated_blocks(doc: Document, index: int, rotated) -> tuple[list[Block], in
             bbox = [min(l.bbox[0] for l in lines), min(l.bbox[1] for l in lines), max(l.bbox[2] for l in lines), max(l.bbox[3] for l in lines)]
             text = "\n".join(line.text for line in lines)
             placed += sum(1 for line in group for a in line.atoms if not a.is_space)
+            legacy = Counter((a.layer_text, a.text) for line in group for a in line.atoms if a.repaired == repairs.LEGACY_HEBREW.rule_id)
             blocks.append(Block(kind="text", text=text, page=index, bbox=bbox, source="text_layer", tool=TOOL,
-                                direction=group[0].direction, lines=lines,
+                                direction=group[0].direction, lines=lines, repairs=repairs.record(repairs.LEGACY_HEBREW, legacy),
                                 flags=["rotated_text", f"rotated_{target}", "reading_order_rotated_appended"] + text_flags(text)))
     return blocks, placed
 
@@ -1759,7 +1761,7 @@ def _report_side_losses(doc: Document, index: int, text: PageText, flags: list[s
         )
 
 
-def _legacy_layer(doc, page, atoms):
+def _legacy_layer(doc, page, text):
     from pypdfium2 import PdfiumError
 
     from heocr.pdf.legacy import check
@@ -1786,7 +1788,8 @@ def _legacy_layer(doc, page, atoms):
         except (OcrUnavailable, PdfiumError):
             return None
 
-    return check(atoms, read_word)
+    sideways = (a for a, angle in text.rotated_atoms if min(abs(angle - 90), abs(angle - 270)) <= ROTATED_SNAP_DEG)
+    return check(text.atoms, read_word, visible=not text.invisible, rotated=sideways)
 
 
 def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | None = None, shifted: dict | None = None,
@@ -1795,7 +1798,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     text = page_text(page, eth_fonts, font_maps, shifted=shifted, digit_fonts=digit_fonts, repair=doc.options.get("repairs", True))
     legacy = {}
     if doc.options.get("repairs", True) and not doc.options.get("force_ocr"):
-        legacy = _legacy_layer(doc, page, text.atoms)
+        legacy = _legacy_layer(doc, page, text)
     settled = _settle_unsure_digits(doc, page, text, digit_fonts) if text.misdrawn_digits else {}
     width, height = page.get_size()  # after the frame: a page whose CropBox shows nothing has its MediaBox by now
     stats = object_stats(page)
@@ -1826,6 +1829,11 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         signals["cp1255_shifted_chars"] = shifted_chars
     page_class, flags = classify(signals)
     if legacy:
+        if boxes := legacy.pop("legacy_unread_boxes", ()):
+            flags.append("legacy_hebrew_font_unverified")
+            for box in boxes:
+                doc.unread.append(Unread(scope="block", page=index, bbox=box, reason="legacy_hebrew_font_unverified",
+                                         detail="Skipped possible Hebrew in an unverified font. Check this region against the page."))
         signals.update(legacy)
         if legacy.get("legacy_layer_unusable"):
             page_class = "T3"

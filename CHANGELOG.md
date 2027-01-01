@@ -6,7 +6,7 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
-- **Old Hebrew documents that copy as accented Latin.** For each suspect PDF font, the reader checks Hebrew words against the print before restoring letters. If the reading is uncertain, the page goes to OCR and the record explains why. For DOC, RTF and HTML, the reader warns about a suspect encoding and keeps the decoded text.
+- **Old Hebrew documents that copy as accented Latin.** For each suspect PDF font, the reader checks Hebrew words against the print before restoring letters. A small unverified label on an otherwise readable mixed page is marked unread so that page OCR does not replace reliable text. Unusable layers still go to OCR. For DOC, RTF and HTML, the reader warns about a suspect encoding and keeps the decoded text.
 
 ## 0.4.29
 

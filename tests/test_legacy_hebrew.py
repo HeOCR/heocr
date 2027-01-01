@@ -99,6 +99,62 @@ class LegacyHebrew(unittest.TestCase):
         self.assertEqual([a.text for a in first + second], original)
         self.assertEqual([r["agreed"] for r in result["legacy_fonts"]], [3, 0])
 
+    def test_unverified_label_does_not_replace_independent_text(self):
+        from heocr.pdf import reader
+
+        native = "קבוצת הגן"
+        body = make_pdf([PdfPage(lines_block([native, PROSE, PROSE]))])
+        page_text = reader.page_text
+
+        # The synthetic atoms run left to right across the paper, digits included.
+        printed = western(PROSE.replace("2025", "5202"))
+
+        def mixed(*args, **kwargs):
+            text = page_text(*args, **kwargs)
+            text.atoms = (atoms(native, y=30) + atoms(printed, font=2, y=60)
+                          + atoms(printed, font=2, y=90) + atoms(western("ס פ ר י ם"), font=3, y=120))
+            text.chars_total = sum(not a.is_space for a in text.atoms)
+            return text
+
+        with patch.object(reader, "page_text", mixed), patch.object(reader, "engine_for") as engine:
+            engine.return_value.recognize.side_effect = [OcrResult([OcrLine(w, [0, 0, 8, 12])]) for w in reversed(WORDS)]
+            doc = heocr.extract(body, ocr=False)
+        self.assertEqual(" ".join(doc.text.split()), " ".join((native, PROSE, PROSE)))
+        self.assertEqual(doc.pages[0].route, "text_layer")
+        self.assertEqual(doc.pages[0].coverage["status"], "partial")
+        self.assertIn("legacy_hebrew_font_unverified", doc.pages[0].flags)
+        misses = [u for u in doc.unread if u.reason == "legacy_hebrew_font_unverified"]
+        self.assertTrue(misses)
+        self.assertTrue(all(u.page == doc.pages[0].index and u.bbox[1] == 120 for u in misses))
+        self.assertFalse(heocr.validate(doc.to_dict()))
+
+    def test_isolated_labels_in_a_dense_index(self):
+        known = atoms("מפתח הרחובות")
+        index = atoms(western(PROSE * 8), font=2, y=30)
+        labels = atoms(western("מדרגות שבילים צמתים"), font=3, y=60)
+        digits = atoms("789", font=3, y=90)
+        group = known + index + labels + digits
+        sideways = atoms(western("דקל"), font=2, y=120)
+        other = atoms(western("גן"), font=3, y=150)
+        result = check(group, western_back, rotated=sideways + other)
+        self.assertTrue(result["legacy_unread_boxes"])
+        self.assertEqual("".join(a.text for a in reversed(sideways)), "דקל")
+        self.assertTrue(all(a.layer_text for a in sideways))
+        self.assertTrue(all(a.is_space for a in other))
+        self.assertTrue(all(a.is_space for a in labels))
+        self.assertEqual("".join(a.text for a in reversed(digits)), "789")
+        self.assertEqual("".join(a.text for a in reversed(known)), "מפתח הרחובות")
+        self.assertEqual([a for a in group if not a.is_space], [a for a in known + index + digits if not a.is_space])
+        self.assertEqual("".join(a.text for a in reversed(index)), PROSE * 8)
+
+    def test_uncertain_body_or_invisible_layer_still_needs_ocr(self):
+        for extra, visible in ((PROSE, True), ("מדרגות שבילים צמתים", True), ("ספרים", False)):
+            group = atoms("פרחי הגינה") + atoms(western(PROSE * 2), font=2, y=30) + atoms(western(extra), font=3, y=60)
+            before = [a.text for a in group]
+            result = check(group, lambda w: "" if w[0].run[1] == 3 else western_back(w), visible=visible)
+            self.assertTrue(result["legacy_layer_unusable"])
+            self.assertEqual([a.text for a in group], before)
+
     def test_unchanged_other_font_and_combining_mark(self):
         first = atoms(western(PROSE))
         first[-1].text += "\u05b8"
