@@ -816,7 +816,8 @@ _FINAL_BYTES = (0xEA, 0xED, 0xEF, 0xF3, 0xF5)  # ך ם ן ף ץ
 
 
 def shifted_fonts_of(pdf, limit: int | None = None) -> dict[str, str]:
-    """Private-use cp1255 fonts. Western alphabets need independent checks on each page."""
+    """Fonts that carry Hebrew as its cp1255 byte, as Latin-1 or at U+F000 + the byte
+    (``cp1255_shifted_font``). Decided per font over the whole document; see the rule's evidence."""
     import pypdfium2.raw as raw
 
     words: dict[tuple[str, str], list[list[int]]] = {}  # (font, kind) -> words of shifted codes
@@ -850,7 +851,7 @@ def shifted_fonts_of(pdf, limit: int | None = None) -> dict[str, str]:
             page.close()
     out: dict[str, str] = {}
     for (font, kind), found in words.items():
-        if kind != "pua" or font in hebrew or len(found) < SHIFTED_MIN_WORDS:
+        if font in hebrew or len(found) < SHIFTED_MIN_WORDS:
             continue
         if len(found) < SHIFTED_WORD_SHARE * (len(found) + other_words.get(font, 0)):
             continue
@@ -1940,7 +1941,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
             flags.append("legacy_hebrew_font_unverified")
             for box in boxes:
                 doc.unread.append(Unread(scope="block", page=index, bbox=box, reason="legacy_hebrew_font_unverified",
-                                         detail="Skipped possible Hebrew in an unverified font. Check this region against the page."))
+                                         detail="Kept the original codes of an unverified font. Check this region against the page."))
         signals.update(legacy)
         if legacy.get("legacy_layer_unusable"):
             page_class = "T3"

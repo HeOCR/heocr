@@ -452,14 +452,14 @@ REVERSED_DIGIT_GROUPS = Rule(
 CP1255_SHIFTED_FONT = Rule(
     rule_id="cp1255_shifted_font",
     reason=(
-        "Some fonts carry Hebrew as its cp1255 byte moved into the "
+        "Some fonts carry Hebrew as its cp1255 byte: read as Latin-1 (שלום as ùìåí), or moved into the "
         "private-use area at U+F000 + the byte, as symbol fonts do. No Hebrew letter is left on the page."
     ),
-    example=("\uf0f9\uf0ec\uf0e5\uf0ed", "שלום"),
+    example=("ùìåí", "שלום"),
     formats=("pdf",),
     evidence=(
         "decided per font, over the document: the font has no Hebrew letter; at least "
-        "SHIFTED_MIN_WORDS words consist only of codes in U+F0E0-U+F0FA, and they are "
+        "SHIFTED_MIN_WORDS words consist only of codes in U+00E0-U+00FA (or U+F0E0-U+F0FA), and they are "
         "at least SHIFTED_WORD_SHARE of the font's words; and the codes of the five final letters (ך ם ן ף ץ) "
         "stand at a word's edge at least SHIFTED_FINAL_EDGE of the time, consistently at one edge"
     ),

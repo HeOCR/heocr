@@ -54,7 +54,9 @@ class LegacyHebrew(unittest.TestCase):
     def test_short_title_never_borrows_the_body_map(self):
         for title in ("ספרים", "ס פ ר י ם"):
             group = atoms(western(PROSE)) + atoms(western(title), font=2, y=30)
-            self.assertTrue(check(group, western_back)["legacy_layer_unusable"])
+            before = [a.text for a in group if a.run[1] == 2]
+            self.assertIn("legacy_chars", check(group, western_back))
+            self.assertEqual([a.text for a in group if a.run[1] == 2], before)
 
     def test_dotted_leaders_are_not_a_latin_word(self):
         group = atoms(western(PROSE) + "Æ" * 80)
@@ -77,26 +79,32 @@ class LegacyHebrew(unittest.TestCase):
                     engine.return_value.recognize.side_effect = [OcrResult([OcrLine(w, [0, 0, 8, 12])]) for w in reversed(WORDS)]
                     doc = heocr.extract(pdf(order, source, target), ocr=False)
                     self.assertEqual(doc.text.strip(), PROSE)
-                    self.assertIn("legacy_hebrew_by_ocr", doc.pages[0].flags)
-                    self.assertTrue(any(r["rule"] == "legacy_hebrew_by_ocr" for b in doc.blocks for r in b.repairs))
+                    if source == "iso8859_8":
+                        self.assertIn("font_cp1255_shifted", doc.pages[0].flags)
+                        engine.return_value.recognize.assert_not_called()
+                        rule = "cp1255_shifted_font"
+                    else:
+                        rule = "legacy_hebrew_by_ocr"
+                        self.assertIn(rule, doc.pages[0].flags)
+                    self.assertTrue(any(r["rule"] == rule for b in doc.blocks for r in b.repairs))
 
     def test_no_witness_no_guess(self):
         body = pdf()
         doc = heocr.extract(body, ocr=False)
-        self.assertIn("legacy_hebrew_layer_unusable", doc.pages[0].flags)
-        self.assertTrue(any(u.reason == "legacy_hebrew_layer_unusable" for u in doc.unread))
-        self.assertFalse(doc.text.strip())
         raw = heocr.extract(body, repairs=False, ocr=False)
-        self.assertNotIn("legacy_hebrew_layer_unusable", raw.pages[0].flags)
+        self.assertEqual(doc.text, raw.text)
+        self.assertEqual(doc.pages[0].route, "text_layer")
+        self.assertNotIn("legacy_hebrew_layer_unusable", doc.pages[0].flags)
 
-    def test_unconfirmed_font_rejects_entire_layer(self):
+    def test_unconfirmed_font_leaves_independently_verified_words(self):
         first = atoms(western(PROSE))
         second = atoms(western(PROSE), font=2, y=30)
         original = [a.text for a in first + second]
         read = Mock(side_effect=lambda word: "" if word[0].run[1] == 2 else western_back(word))
         result = check(first + second, read)
-        self.assertTrue(result["legacy_layer_unusable"])
-        self.assertEqual([a.text for a in first + second], original)
+        self.assertNotIn("legacy_layer_unusable", result)
+        self.assertEqual("".join(a.text for a in reversed(first)), PROSE)
+        self.assertEqual([a.text for a in second], original[len(first):])
         self.assertEqual([r["agreed"] for r in result["legacy_fonts"]], [3, 0])
 
     def test_unverified_label_does_not_replace_independent_text(self):
@@ -119,9 +127,10 @@ class LegacyHebrew(unittest.TestCase):
         with patch.object(reader, "page_text", mixed), patch.object(reader, "engine_for") as engine:
             engine.return_value.recognize.side_effect = [OcrResult([OcrLine(w, [0, 0, 8, 12])]) for w in reversed(WORDS)]
             doc = heocr.extract(body, ocr=False)
-        self.assertEqual(" ".join(doc.text.split()), " ".join((native, PROSE, PROSE)))
+        self.assertIn(" ".join((native, PROSE, PROSE)), " ".join(doc.text.split()))
+        self.assertIn(western("ס"), doc.text)
         self.assertEqual(doc.pages[0].route, "text_layer")
-        self.assertEqual(doc.pages[0].coverage["status"], "partial")
+        self.assertEqual(doc.pages[0].coverage["status"], "read")  # the label is still in the text
         self.assertIn("legacy_hebrew_font_unverified", doc.pages[0].flags)
         misses = [u for u in doc.unread if u.reason == "legacy_hebrew_font_unverified"]
         self.assertTrue(misses)
@@ -140,20 +149,20 @@ class LegacyHebrew(unittest.TestCase):
         self.assertTrue(result["legacy_unread_boxes"])
         self.assertEqual("".join(a.text for a in reversed(sideways)), "דקל")
         self.assertTrue(all(a.layer_text for a in sideways))
-        self.assertTrue(all(a.is_space for a in other))
-        self.assertTrue(all(a.is_space for a in labels))
+        self.assertEqual("".join(a.text for a in reversed(other)), western("גן"))
+        self.assertEqual("".join(a.text for a in reversed(labels)), western("מדרגות שבילים צמתים"))
         self.assertEqual("".join(a.text for a in reversed(digits)), "789")
         self.assertEqual("".join(a.text for a in reversed(known)), "מפתח הרחובות")
-        self.assertEqual([a for a in group if not a.is_space], [a for a in known + index + digits if not a.is_space])
         self.assertEqual("".join(a.text for a in reversed(index)), PROSE * 8)
 
-    def test_uncertain_body_or_invisible_layer_still_needs_ocr(self):
+    def test_mixed_layer_keeps_native_and_unverified_text(self):
         for extra, visible in ((PROSE, True), ("מדרגות שבילים צמתים", True), ("ספרים", False)):
             group = atoms("פרחי הגינה") + atoms(western(PROSE * 2), font=2, y=30) + atoms(western(extra), font=3, y=60)
             before = [a.text for a in group]
             result = check(group, lambda w: "" if w[0].run[1] == 3 else western_back(w), visible=visible)
-            self.assertTrue(result["legacy_layer_unusable"])
-            self.assertEqual([a.text for a in group], before)
+            self.assertNotIn("legacy_layer_unusable", result)
+            self.assertEqual([a.text for i, a in enumerate(group) if a.run[1] != 2],
+                             [before[i] for i, a in enumerate(group) if a.run[1] != 2])
 
     def test_unchanged_other_font_and_combining_mark(self):
         first = atoms(western(PROSE))
@@ -167,8 +176,41 @@ class LegacyHebrew(unittest.TestCase):
     def test_language_or_word_edges_missing(self):
         for text in ("ילדים שמשות ילדים מחברות", "של את ילםדי צםרי עףרו קןרי"):
             read = Mock()
-            self.assertTrue(check(atoms(western(text)), read)["legacy_layer_unusable"])
+            self.assertEqual(check(atoms(western(text)), read), {})
             read.assert_not_called()
+
+    def test_document_evidence_covers_inventories_and_short_pages(self):
+        goods = ["מנורות מחברות עפרונות ארגזים פנסים", "ספלים בקבוקים ספינות מטוסים סוסים",
+                 "ספרים שולחנות כיסאות ספסלים קרשים"]
+        mapping = dict(zip(LETTERS, western(LETTERS, target="latin1")))
+        pages = [PdfPage(lines_block(lines), remap=mapping) for lines in (goods, ["אבנים"])]
+        for enabled in (False, True):
+            with self.subTest(ocr=enabled), patch("heocr.pdf.reader.engine_for") as engine:
+                doc = heocr.extract(make_pdf(pages), ocr=enabled)
+                self.assertEqual([p.route for p in doc.pages], ["text_layer", "text_layer"])
+                self.assertEqual(doc.text.split(), (" ".join(goods) + " אבנים").split())
+                self.assertTrue(all("font_cp1255_shifted" in p.flags for p in doc.pages))
+                engine.return_value.recognize.assert_not_called()
+
+    def test_second_font_cannot_discard_the_body(self):
+        for label in ("àáâãäåæçèéêë", "•†‡…‰Š‹ŒŽ–—‘’“”", "ëêéèçæåäãâáà", western(PROSE)):
+            with self.subTest(label=label):
+                group = atoms("מפת הכבישים") + atoms(label, font=2, y=30)
+                before = [a.text for a in group]
+                self.assertEqual(check(group, lambda crop: ""), {})
+                self.assertEqual([a.text for a in group], before)
+
+    def test_unmapped_private_code_cannot_split_verified_words(self):
+        mixed = western(PROSE * 3).replace(western("ל"), "\ue236")
+        group = atoms(mixed) + atoms("עץ התות", font=2)
+        before = [a.text for a in group]
+        self.assertEqual(check(group, self.fail), {})
+        self.assertEqual([a.text for a in group], before)
+
+    def test_rotated_title_and_numeric_body_are_also_independent(self):
+        body = atoms(western(PROSE))
+        self.assertEqual(check(body, lambda crop: "", rotated=atoms("שער", font=2)), {})
+        self.assertEqual(check(body + atoms("1234567890" * 15, font=2), lambda crop: ""), {})
 
     def test_ordinary_prose(self):
         for text in ("À Noël, le café près du théâtre était fermé.", "Příliš žluťoučký kůň úpěl.", "Bugün gökyüzü çok güzel.", "þjóðhátíð í ágúst"):
