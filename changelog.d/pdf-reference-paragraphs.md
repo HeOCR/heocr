@@ -1,0 +1,1 @@
+- **Bibliography entries keep their paragraphs.** When adjacent author–year references have matching hanging indents, copying text or exporting to Markdown or Word keeps each entry together and separate from its neighbour.
