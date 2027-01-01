@@ -4155,18 +4155,28 @@ def _ocr_page_as_found(doc: Document, index: int, page, width, height, page_clas
     late_rows = _ocr_page_ordinary(doc, index, page, width, height, page_class, signals, text, flags, rendered, turn=turn,
                                    select_line_reader=select_line_reader, **options)
     least, against = _pieces_gate(doc)
+    soft = False
     if pieces is not None and (sure >= least
                                and _letters_by_sureness(pieces[0]) * against >= _letters_by_sureness(doc.blocks[first_block:])
                                or _pointed_pieces_fuller(doc, pieces, doc.blocks[first_block:])
                                or _on_end(doc.blocks[first_block:]) >= ON_END > _on_end(pieces[0])):
         doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
+    elif (pieces is not None and turn is None and sure < least == PIECES_MIN_CONFIDENCE
+          and not doc._handwriting and not signals.get("hw_page_auto", {}).get("handwritten")
+          and (doc._ocr_settings or {}).get("model") == "heocr_modern_measured" and not time_up(doc)):
+        from heocr.ocr.softphoto import fuller
+
+        if fuller(pieces[0], doc.blocks[first_block:]):
+            doc.blocks[first_block:], doc.unread[first_unread:], doc.pages[first_page:] = pieces
+            late_rows = None
+            soft = True
     elif (pieces is not None and sure >= least and turn is None and not late_rows
           and len(doc.pages) == first_page + 1):
         from heocr.ocr.verse import recover
 
         recover(doc.blocks[first_block:], pieces[0], doc.pages[-1])
     if sure is not False:  # it was read as a photo first
-        _photo_unsure(doc, index, first_block, first_page)
+        _photo_unsure(doc, index, first_block, first_page, soft=soft)
     elif not by_camera and page_class in OCR_CLASSES and _read_stacked_table_as_sheet(
             doc, index, page, width, height, page_class, signals, text, flags, rendered, turn, (first_block, first_unread, first_page)):
         late_rows = None  # they were for the first reading
@@ -4213,7 +4223,7 @@ def _all_letters(blocks) -> int:
                for block in blocks)
 
 
-def _photo_unsure(doc: Document, index: int, first_block: int, first_page: int) -> None:
+def _photo_unsure(doc: Document, index: int, first_block: int, first_page: int, *, soft: bool = False) -> None:
     """Warn about a photo that stays hard to read, whichever way it was read in the end: the words that were read average too low a
     confidence, so text, and figures above all, may be wrong though they look right. A page already warned about is left."""
     if len(doc.pages) != first_page + 1 or "ocr_short_for_ink" in doc.pages[-1].flags:
@@ -4222,7 +4232,7 @@ def _photo_unsure(doc: Document, index: int, first_block: int, first_page: int) 
             for block in doc.blocks[first_block:] if (sure := _judged_by(block)) is not None]
     total = sum(count for count, _ in read)
     average = sum(count * sure for count, sure in read) / total if total else 100.0
-    if average < PHOTO_UNSURE:
+    if soft or average < PHOTO_UNSURE:
         doc.pages[-1].flags.append("ocr_short_for_ink")
         doc.pages[-1].coverage["status"] = "partial"
         doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=index,
