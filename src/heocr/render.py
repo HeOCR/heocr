@@ -144,6 +144,97 @@ def _md_block(block: "Block") -> str:
     return text.replace("\n", "  \n")
 
 
+# Only interchangeable bullet glyphs. Check marks, arrows, letters and
+# decorated or right-parenthesis numbers keep their printed meaning.
+_BULLETS = frozenset("•◦▪●○■‣∙◼-*+")
+_DECIMAL = re.compile(r"(?:0|[1-9][0-9]{0,8})\.")
+_BLOCK_START = re.compile(r"^ {0,3}(?:[-+*>#`~]|[0-9]{1,9}[.)]\s|<|\[.\]\s)")
+
+
+def _list_run(run: list["Block"], output: dict[int, str]) -> None:
+    """Validate siblings together, then indent by the parent's marker width.
+
+    CommonMark ignores the written numbers after the first, and HTML ordered
+    lists use a period. Changing even one label is worse than a literal run.
+    """
+    parents = []
+    siblings = {}
+    stack = []
+    for i, b in enumerate(run):
+        if b._pptx_list_intro and stack:
+            parents.append(stack[-1])
+            continue
+        depth = b.level or 0
+        if not 0 <= depth <= 8:
+            return
+        # A slide can skip a level for an unnumbered introduction.
+        # Its children belong under the nearest shallower item.
+        while stack and (run[stack[-1]].level or 0) >= depth:
+            stack.pop()
+        parent = stack[-1] if stack else None
+        parents.append(parent)
+        siblings.setdefault(parent, []).append(i)
+        stack.append(i)
+
+    markers = {}
+    for indices in siblings.values():
+        numbers = []
+        for i in indices:
+            b = run[i]
+            # A second marker or block opener in the content would change
+            # the parse. Keep such labels and unusual separators literal.
+            if ("label_suffix_nothing" in b.flags or not b.text.strip()
+                    or any(_BLOCK_START.match(line) or line.startswith(("    ", "\t"))
+                           for line in b.text.split("\n"))):
+                continue
+            if b.label in _BULLETS:
+                markers[i] = "-"
+            elif _DECIMAL.fullmatch(b.label or ""):
+                numbers.append(i)
+        if len(numbers) == len(indices) and len(numbers) >= 2:
+            start = int(run[numbers[0]].label[:-1])
+            if all(run[i].label == f"{start + j}." for j, i in enumerate(numbers)):
+                for i in numbers:
+                    markers[i] = run[i].label
+
+    indents = {}
+    for i, b in enumerate(run):
+        parent = parents[i]
+        if parent is not None and parent not in indents:
+            continue
+        indent = indents.get(parent, "")
+        if i in markers:
+            prefix = markers[i] + " "
+            indents[i] = indent + " " * len(prefix)
+            body = _md_with_refs(b.text, b.note_refs)
+            output[id(b)] = indent + prefix + body.replace("\n", "  \n" + indents[i])
+        elif indent:
+            output[id(b)] = indent + _md_block(b).replace("\n", "\n" + indent)
+
+
+def _office_lists(doc: "Document") -> dict[int, str]:
+    output = {}
+    if doc.format not in ("docx", "pptx") or doc._literal_labels:
+        return output
+    run = []
+    for b in doc.blocks:
+        if b.role not in _INLINE_ROLES or "off_slide" in b.flags:
+            continue
+        item = b.source == "office_xml" and (b.kind == "list_item" or b._pptx_list_intro)
+        same_page = run and (b.slide, b.page) == (run[-1].slide, run[-1].page)
+        if run and (not item or not same_page):
+            # After a list, indented text can become another paragraph or
+            # sublist of the last item, even across a blank line.
+            if not (same_page and b.kind == "text" and re.match(r"^(?: {2}| ?\t)", b.text)):
+                _list_run(run, output)
+            run = []
+        if item:
+            run.append(b)
+    if run:
+        _list_run(run, output)
+    return output
+
+
 def _md_indent(md: str) -> str:
     """The lines after the first set in by four spaces, as what goes on inside a Markdown footnote is."""
     return md.replace("\n", "\n    ")
@@ -154,6 +245,7 @@ def to_markdown(doc: "Document") -> str:
 
     parts: list[str] = []
     previous_page: int | None = None
+    lists = _office_lists(doc)
     joined = joined_tables(doc)
     for block, _ in view_blocks(doc, doc.blocks):
         if block.role not in _INLINE_ROLES:
@@ -168,7 +260,9 @@ def to_markdown(doc: "Document") -> str:
         if block is None:
             parts.append("<!-- heocr: the table above goes on here; its rows are in it -->")
             continue
-        md = _md_block(block)
+        if doc._literal_labels and "office_visual_title" in block.flags:
+            block = replace(block, kind="text")
+        md = lists.get(id(block)) or _md_block(block)
         if md:
             parts.append(md)
     for role, title in _SECTIONS:
