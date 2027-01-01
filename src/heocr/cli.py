@@ -63,6 +63,8 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="turn every repair rule off: output the extracted text byte for byte",
     )
+    common.add_argument("--tagged-pdf", action="store_true",
+                        help="add reading structure to a searchable PDF of a simple scan. Check OCR and pictures by hand")
     common.add_argument("--no-ocr", action="store_true", help="do not run OCR; pages that need it are reported unread")
     common.add_argument("--force-ocr", action="store_true", help="read every PDF page by OCR, ignoring its text layer (a workaround for a text layer heocr reads badly)")
     documents.add_argument("--docx-fields", action=argparse.BooleanOptionalAction, default=True,
@@ -454,6 +456,8 @@ def _main(argv: list[str] | None = None) -> int:
     if not args.format and len(args.file) == 1 and args.output:
         fmt = ("alto" if args.output.name.lower().endswith(".alto.xml")
                else _BY_SUFFIX.get(args.output.suffix.lower(), "text"))
+    if args.tagged_pdf and fmt != "pdf":
+        parser.error("--tagged-pdf needs PDF output (-o FILE.pdf or --format pdf)")
     if fmt == "pdf" and not args.output and sys.stdout.isatty():
         parser.error("give -o FILE.pdf or redirect the PDF output")
     if fmt in ("docx", "xlsx") and not args.output and sys.stdout.isatty():
@@ -647,10 +651,10 @@ def _main(argv: list[str] | None = None) -> int:
                 from heocr.pdf.searchable import searchable_pdf, write_searchable_pdf
 
                 if output:
-                    write_searchable_pdf(doc, source, output)
+                    write_searchable_pdf(doc, source, output, tagged=args.tagged_pdf)
                     layout = None
                 else:
-                    layout = searchable_pdf(doc, source)
+                    layout = searchable_pdf(doc, source, tagged=args.tagged_pdf)
             elif fmt == "hocr":
                 layout = doc.to_hocr(source)
             elif fmt == "alto":

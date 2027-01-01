@@ -162,10 +162,10 @@ def _matrix(page, record, box, advance):
     }[rotate], h
 
 
-def _put(pdf, page, record, lines, font, codes):
+def _put(pdf, page, record, lines, font, codes, *, tagged=False):
     import pypdfium2.raw as raw
 
-    for text, box, group, rtl, logical, role, cell, rows in lines:
+    for mcid, (text, box, group, rtl, logical, role, cell, rows) in enumerate(lines):
         advance = sum(search_font.WIDTHS[gid] for _, gid in text) / 1000
         matrix, height = _matrix(page, record, box, advance)
         obj = raw.FPDFPageObj_CreateTextObj(pdf, font, height)
@@ -184,6 +184,8 @@ def _put(pdf, page, record, lines, font, codes):
                     pdf, obj, mark, b"Alt", search_font._buffer(alt), len(alt))
                     or not raw.FPDFPageObjMark_SetStringParam(pdf, obj, mark, b"HeOCRLine", props)):
                 raise ValueError("Cannot record PDF reading order")
+            if tagged and not raw.FPDFPageObjMark_SetIntParam(pdf, obj, mark, b"MCID", mcid):
+                raise ValueError("Cannot link searchable PDF text to the structure tree")
             a, b, c, d, x, y = matrix
             raw.FPDFPageObj_Transform(obj, a / height, b / height, c, d, x, y)
             if not raw.FPDFPage_InsertObject(page, obj):
@@ -255,7 +257,7 @@ def _check(pdf):
         raise ValueError("Cannot change a signed PDF")
 
 
-def _build(doc, data):
+def _build(doc, data, *, tagged=False):
     import pypdfium2 as pdfium
     from PIL import Image
 
@@ -281,7 +283,14 @@ def _build(doc, data):
         if not count or [p.index for p in doc.pages] != list(range(count)):
             raise ValueError("Searchable PDF needs a complete record for every source page")
         blocks = {p.index: [] for p in doc.pages if p.route == "ocr" or image is not None}
-        for block in doc._plain_blocks if doc._plain_blocks is not None else doc.blocks:
+        if tagged:
+            from heocr.pdf import search_tags
+
+            if len(blocks) != count:
+                raise ValueError("Tagged output needs OCR on every page. Use ordinary searchable PDF for mixed files")
+            title = search_tags.prepare(pdf) if image is None else ""
+            pictures = {}
+        for block in doc._plain_blocks if not tagged and doc._plain_blocks is not None else doc.blocks:
             if block.page in blocks:
                 blocks[block.page].append(block)
         layout = {idx: list(_lines(items)) for idx, items in blocks.items()}
@@ -290,15 +299,26 @@ def _build(doc, data):
         changed = False
         for record in doc.pages:
             lines = layout.get(record.index)
+            if tagged and not lines:
+                raise ValueError("Tagged output needs readable text on every page. Check the OCR record")
             if image is None and not lines:
                 continue
             with closing(pdf[record.index] if image is None else _picture(pdf, record, image, data)) as page:
                 if image is None and not _clear_layer(page):
+                    if tagged:
+                        raise ValueError("Tagged output cannot replace visible PDF lettering")
                     continue
+                if tagged:
+                    pictures[record.index] = search_tags.mark_scan(pdf, page, blocks[record.index], lines)
                 if lines and font is None:
                     font = search_font.load(pdf, codes)
-                _put(pdf, page, record, lines, font, codes)
+                _put(pdf, page, record, lines, font, codes, tagged=tagged)
                 changed = True
+        if tagged:
+            result = search_tags.save(doc, pdf, blocks, layout, pictures, title)
+            if image is None:
+                search_tags.check_picture(data, result)
+            return result
         if not changed:
             return data
         buffer = BytesIO()
@@ -313,7 +333,7 @@ def _build(doc, data):
             image.close()
 
 
-def searchable_pdf(doc, source):
+def searchable_pdf(doc, source, *, tagged=False):
     import pypdfium2 as pdfium
 
     from heocr.api import _source_bytes
@@ -323,12 +343,12 @@ def searchable_pdf(doc, source):
         raise ValueError("The PDF source must match the extracted document")
     try:
         with PDFIUM:
-            return _build(doc, data)
+            return _build(doc, data, tagged=tagged)
     except pdfium.PdfiumError as exc:
         raise ValueError(f"Cannot save searchable PDF: {exc}") from exc
 
 
-def write_searchable_pdf(doc, source, path):
+def write_searchable_pdf(doc, source, path, *, tagged=False):
     """Write a searchable copy to a separate file, preserving the input even on failure."""
     target = Path(path)
     if target.is_file():
@@ -338,7 +358,7 @@ def write_searchable_pdf(doc, source, path):
             same = target.stat().st_size == doc.size and hashlib.sha256(target.read_bytes()).hexdigest() == doc.sha256
         if same:
             raise ValueError("The output must not overwrite the source")
-    data = searchable_pdf(doc, source)
+    data = searchable_pdf(doc, source, tagged=tagged)
     with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
         temp = Path(out.name)
         try:

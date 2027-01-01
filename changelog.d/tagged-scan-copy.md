@@ -1,0 +1,1 @@
+- **Optional reading order for searchable scans.** Use `--tagged-pdf` or `tagged=True` to include the paragraphs, headings, lists and table cells HeOCR found. Check the reading order and doubtful words against the scan and add picture descriptions before sharing.
