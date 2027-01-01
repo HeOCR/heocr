@@ -4920,7 +4920,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     """The pieces' lines as blocks in reading order, tables in rows. Returns the characters, whether there are unruled tables and
     whether the row at the page's foot was moved to the end.
     ``image``, the page the pieces were found on, gives the rules between columns of verse, which are no table."""
-    from heocr.ocr import pieces as found
+    from heocr.ocr import pieces as found, qr_piece
     from heocr.ocr.signatories import order_signatories
 
     level = found.Level(pieces)
@@ -5041,6 +5041,8 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
         else:
             count = 0
             for in_rows, group in _row_runs(part):
+                if not in_rows:
+                    group = [(qr_piece.text_pieces(row, image), n) for row, n in group]
                 joined = [_one_line(row, group[0][1] if in_rows else number) for row, number in group]
                 signers = order_signatories(joined, width, captions_only=True) if in_rows and doc._rtl else None
                 flags = ["ocr_photo_pieces", *(["ocr_rows"] if in_rows else []), *(["reading_order_ocr_items"] if with_notes else [])]

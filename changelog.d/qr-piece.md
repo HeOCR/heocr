@@ -1,0 +1,1 @@
+- **QR codes beside text.** A separate QR code that can be verified in full no longer adds a stray character to a distant line on a page read in pieces.
