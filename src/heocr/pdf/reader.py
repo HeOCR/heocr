@@ -1260,18 +1260,26 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
         lines: list[Line] = []
         bullets: Counter = Counter()
         inline_brackets: Counter = Counter()
-        eths = sum(1 for line in group for atom in line.atoms if atom.repaired == repairs.LATIN1_ETH_NUN.rule_id)
-        shifted = Counter(
-            (_shifted_code(doc, atom), atom.text) for line in group for atom in line.atoms if atom.repaired == repairs.CP1255_SHIFTED_FONT.rule_id
-        )
-        # The learned code belongs to the base letter. _attach_marks appended any points later.
-        by_ocr = Counter(
-            (f"U+{ord(doc._font_codes[(atom.font, atom.text[0])]):04X}", atom.text[0])
-            for line in group
-            for atom in line.atoms
-            if atom.repaired == repairs.FONT_PRIVATE_USE_BY_OCR.rule_id
-        )
+        eths = 0
+        shifted, by_ocr, digits, symbols = Counter(), Counter(), Counter(), Counter()
         for line in group:
+            # Collect all font repairs in one traversal, preserving the record order below.
+            for atom in line.atoms:
+                rule = atom.repaired
+                if not rule:
+                    continue
+                if rule == repairs.LATIN1_ETH_NUN.rule_id:
+                    eths += 1
+                elif rule == repairs.CP1255_SHIFTED_FONT.rule_id:
+                    shifted[_shifted_code(doc, atom), atom.text] += 1
+                elif rule == repairs.FONT_PRIVATE_USE_BY_OCR.rule_id:
+                    # _attach_marks appended any points after learning the base letter.
+                    code = doc._font_codes[(atom.font, atom.text[0])]
+                    by_ocr[f"U+{ord(code):04X}", atom.text[0]] += 1
+                elif rule == repairs.PDF_SYMBOL_SHAPE.rule_id:
+                    symbols["U+FFFD", atom.text] += 1
+                elif rule in (repairs.FONT_DIGIT_GLYPHS.rule_id, repairs.FONT_DIGITS_BY_OCR.rule_id, repairs.LEGACY_HEBREW.rule_id):
+                    digits[rule, atom.layer_text, atom.text] += 1
             text = line.text
             if doc.options.get("repairs", True):
                 text, changes = repairs.symbol_font_bullet(text)
@@ -1306,14 +1314,9 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
             lines.append(Line(text, line.bbox, line.direction, punctuation, brackets,
                               _brackets_settled=line.settled_seen))
         flags = sorted({flag for line in group for flag in line.flags})
-        digits = Counter(
-            (atom.repaired, atom.layer_text, atom.text) for line in group for atom in line.atoms
-            if atom.repaired in (repairs.FONT_DIGIT_GLYPHS.rule_id, repairs.FONT_DIGITS_BY_OCR.rule_id, repairs.LEGACY_HEBREW.rule_id)
-        )
         block_repairs = _logged(bullets, eths, by_ocr, shifted, digits)
-        symbols = Counter(("U+FFFD", a.text) for line in group for a in line.atoms
-                          if a.repaired == repairs.PDF_SYMBOL_SHAPE.rule_id)
-        block_repairs += repairs.record(repairs.PDF_SYMBOL_SHAPE, symbols)
+        if symbols:
+            block_repairs += repairs.record(repairs.PDF_SYMBOL_SHAPE, symbols)
         block_repairs += repairs.record(repairs.PDF_INLINE_BRACKETS, inline_brackets)
         bbox = [
             min(line.bbox[0] for line in group),
@@ -2011,7 +2014,13 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     if legacy:
         if boxes := legacy.pop("legacy_unread_boxes", ()):
             flags.append("legacy_hebrew_font_unverified")
+            # Overprinted runs can describe one label. Compare at JSON box precision.
+            seen = set()
             for box in boxes:
+                key = tuple(round(v, 2) for v in box)
+                if key in seen:
+                    continue
+                seen.add(key)
                 doc.unread.append(Unread(scope="block", page=index, bbox=box, reason="legacy_hebrew_font_unverified",
                                          detail="Skipped possible Hebrew in an unverified font. Check this region against the page."))
         signals.update(legacy)
@@ -2021,8 +2030,6 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
             doc.unread.append(Unread(scope="page", page=index, reason="legacy_hebrew_layer_unusable",
                                      detail="Possible Hebrew in a Western character map. The layer could not be verified. "
                                             "Reading the page image requires OCR."))
-        else:
-            flags.append("legacy_hebrew_by_ocr")
     if text.collapsed_mapping:
         signals["text_layer_collapsed_glyphs"] = text.collapsed_mapping
     if text.misdrawn_digits:
@@ -2134,6 +2141,8 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         )
         doc.unread.append(Unread(scope="page", reason=f"class_{page_class}_no_route", page=index, detail=_NO_ROUTE[page_class]))
         return
+    if legacy.get("legacy_chars"):
+        flags.append("legacy_hebrew_by_ocr")
     # Keep the original evidence for routing. A recovered symbol must never
     # cause a damaged layer to be kept instead of reading the printed page.
     if text.unmapped_symbols and not text.invisible and not time_up(doc):
@@ -3517,6 +3526,8 @@ def _order_ocr_gaps(blocks, first, index, engine, scale, records, *, places=None
 
 
 def _move_number_boxes(record: Line | Cell, move) -> None:
+    if isinstance(record, Line) and record._symbol_words:
+        record._symbol_words = tuple((word, move(box)) for word, box in record._symbol_words)
     if record._scan_digits:
         record._scan_digits = tuple((text, confidence, move(box)) for text, confidence, box in record._scan_digits)
     if record.number_boxes:
@@ -3961,6 +3972,11 @@ def _ocr_over_layer(doc: Document, index: int, page, width, height, page_class, 
         record.page_class = page_class
         if ignored and record.route == "ocr" and ignored not in record.flags:
             record.flags.append(ignored)
+        if (record.route == "ocr" and text.unmapped_symbols and not text.invisible
+                and not doc.options.get("force_ocr") and not time_up(doc)):
+            from heocr.pdf.symbols import retain
+
+            retain(doc, record, doc.blocks[starts[0]:], page, frame_of(page), text)
 
 
 def _ocr_page(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags,
@@ -6389,7 +6405,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         print_dot_leaders = cover_title is not None
     locate_layer = (page_class == "T3" and "text_layer_whitespace_draws_ink" in flags and doc.options.get("repairs", True)
                     and not (text.invisible or text.misdrawn_digits or _number_flags_enabled(doc)))
-    line_records = (_OcrLineRecords() if locate_layer or record_lines or gated or scan_marks or form_grid or form_before_table
+    locate_symbols = text.unmapped_symbols and not (text.invisible or doc.options.get("force_ocr"))
+    line_records = (_OcrLineRecords() if locate_layer or locate_symbols or record_lines or gated or scan_marks or form_grid or form_before_table
                     or review_punctuation or review_admin_marks or check_scan_segments or rtl_number_commas or print_dot_leaders
                     or merged_rows else None)
     running = [line for line in result.lines if id(line) not in taken]
@@ -6802,12 +6819,15 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         # The copy for reading prose has the ruled tables painted out.
         amount_marks.check(doc, doc.blocks[first:], image, scale, flags, signals)
-    if locate_layer:
+    if locate_layer or locate_symbols:
         # Project word boxes after the line reader, before undoing any page turns.
         for block in doc.blocks[first:]:
             for line in block.lines or ():
                 if reading := line_records.by_line.get(id(line)):
-                    line.number_boxes = numberflags.number_locations(line.text, reading.words, lambda box: [v / scale for v in box])
+                    if locate_layer:
+                        line.number_boxes = numberflags.number_locations(line.text, reading.words, lambda box: [v / scale for v in box])
+                    if locate_symbols:
+                        line._symbol_words = tuple((w.text, [v / scale for v in w.bbox]) for w in reading.words)
     small_lists = [(table, given) for table in small_lists if (given := cells_from_text(doc.blocks, first, table, scale))]
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)
