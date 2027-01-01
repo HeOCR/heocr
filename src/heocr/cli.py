@@ -52,6 +52,8 @@ def _parser() -> argparse.ArgumentParser:
     photos = parser.add_argument_group("Photos and scans")
     hybrid = parser.add_argument_group("Hybrid OCR and costs")
 
+    common.add_argument("--workers", type=int, choices=(1, 2), default=1,
+                        help="read independent image files concurrently, writing in input order (default: 1)")
     common.add_argument("-o", "--output", type=Path, help="write here instead of standard output; with several input files, a folder")
     common.add_argument(
         "-f",
@@ -367,10 +369,12 @@ def _terminate(signum, frame) -> None:
 def main(argv: list[str] | None = None) -> int:
     """The command line. SIGTERM ends it with status 143 after the usual clean-up; library use installs no handler."""
     from heocr import _updates
+    from heocr._image_batch import command
 
     worker = _updates.check()
     try:
-        return _run_with_signals(argv)
+        with command():
+            return _run_with_signals(argv)
     finally:
         if worker is not None:
             worker.join(timeout=0.5)
@@ -474,6 +478,11 @@ def _command(argv, checkpoints) -> int:
         parser.error("give -o FILE.pdf or redirect the PDF output")
     if fmt in ("docx", "xlsx") and not args.output and sys.stdout.isatty():
         parser.error(f"a {'Word' if fmt == 'docx' else 'workbook'} file is not shown on a terminal: give -o FILE.{fmt}, or redirect the output")
+    if args.workers > 1:
+        if len(args.file) < 2 or fmt not in ("text", "markdown", "json"):
+            parser.error("--workers 2 requires multiple image files and text, Markdown or JSON output")
+        if args.ocr_hybrid or args.vlm_base is not None or args.tables is not None:
+            parser.error("--workers 2 is for local image reading without optional table or VLM models")
     try:
         vlm = None if args.no_vlm else "auto"
         if any(value is not None for value in (args.vlm_base, args.vlm_adapter, args.vlm_mode, args.vlm_arm, args.vlm_device,
@@ -547,6 +556,11 @@ def _command(argv, checkpoints) -> int:
     for _, output in outputs:
         if output is not None and any(_same_file(output, path) for path in inputs):
             parser.error(f"the output {output} is one of the input files; write it elsewhere")
+    read = extract
+    if args.workers > 1:
+        from heocr._image_batch import ordered_reader
+
+        read = ordered_reader(outputs)
     status, pointed_hint_shown, table_hint_shown, tesseract_hint_shown = 0, False, False, False
     csv_written: dict[str, str] = {}  # table file (one file on a case-blind disk) -> the input it came from
     for name, output in outputs:
@@ -556,7 +570,7 @@ def _command(argv, checkpoints) -> int:
             if fmt in ("hocr", "alto", "pdf"):
                 # Use exactly the same bytes for recognition and ink fitting.
                 source = _source_bytes(source)
-            doc = extract(
+            doc = read(
                 source,
                 repairs=not args.no_repairs,
                 ocr=not args.no_ocr,

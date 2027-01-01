@@ -143,6 +143,10 @@ Runner = Callable[[list[str], float], subprocess.CompletedProcess[bytes]]
 
 
 def _default_runner(cmd: list[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+    from heocr._image_batch import current
+
+    if (batch := current.get()) is not None:
+        return batch.run(cmd, timeout, _env())
     return subprocess.run(cmd, capture_output=True, timeout=timeout, check=False, env=_env())
 
 

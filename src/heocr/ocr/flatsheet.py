@@ -113,7 +113,11 @@ class Flattener:
         options.intra_op_num_threads = min(threads, os.cpu_count() or 1)
         options.add_session_config_entry("session.intra_op.allow_spinning", "0")
         options.log_severity_level = 3
-        self._session = onnxruntime.InferenceSession(data, options, providers=["CPUExecutionProvider"])
+        from heocr._image_batch import photo_session
+
+        self._session = photo_session(
+            lambda: onnxruntime.InferenceSession(data, options, providers=["CPUExecutionProvider"])
+        )
 
     def grid(self, image):
         """Where the points of the flat sheet lie on the photo: rows, columns, (x, y)."""

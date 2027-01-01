@@ -1023,6 +1023,21 @@ print(doc.text)
 
 `heocr.validate(record)` checks a record (a dict) against the contract and returns a list of errors, which is empty when it is valid.
 
+For a folder of photos, the command line can read two image files at once.
+
+```sh
+heocr photos/*.jpg --workers 2 -o text/
+```
+
+The default is one file at a time. With two workers, use standalone images and text, Markdown or JSON output.
+Files are written in argument order. A bad input is reported on standard error and the other files continue.
+The command returns a failure status if any file failed. A time limit applies to each input separately.
+Press Ctrl-C to stop both workers.
+
+For a folder of photos on a computer with at least 8 GB of RAM, try `--workers 2` if you have memory to spare.
+Two large photos can use substantial memory at the same time. Keep the default of one worker if you have less
+than 8 GB of RAM or other applications are already using most of it.
+
 Use up to eight workers for batches of independent image files. The iterator yields a
 complete document record for each input, in input order, using the same options
 as `extract`. Process each record as it arrives to keep memory bounded.
