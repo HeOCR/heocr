@@ -91,6 +91,7 @@
 | **D2e35b** | Use installed Dicta scores on pointed v1.1 lines, with a confidence vote for ambiguous liturgical marks. | D2e35a |
 | **D2e36** | Use a verified installed specialist for modern table cells while keeping the page reader for surrounding prose. | D2e35 |
 | **D2e36a** | Check a possible clipped final nun against its neighbouring vav at the bottom of a ruled cell. | D2e36 |
+| **D2e36b** | Group identical picture notices with their locations and spare empty drawings and clear table labels from review. | D2e36 |
 | **D2e37** | Use positioned page words to recover contact field order and email separators on modern Hebrew scans. | D2e36 |
 | **D2e38** | Provide Hebrew recognition in OCR-D workspaces with PAGE-XML line and word polygons, logical RTL text and pinned model resources. | D2e, D2f |
 | **D2e39** | Export logical Hebrew reading order and pixel boxes as native hOCR and ALTO XML from the CLI and Python. | D2e38 |

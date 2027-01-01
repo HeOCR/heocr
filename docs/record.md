@@ -431,6 +431,17 @@ Each entry has:
 - a human `detail`;
 - for `number_possibly_missed`, `readings`: each model's reading at the flagged word (`model`, `text`, `confidence`).
 
+The review list groups identical embedded pictures in Word, PowerPoint and HTML
+when their bytes, visible crop, reason and detail match. An unknown or invalid
+crop keeps its own notice. The detail lists each picture in
+reading order, numbered from one across the file (including pictures read
+successfully), and gives slide numbers where available. Linked or missing
+pictures without bytes are separate. A proven empty placeholder needs no review.
+In scanned tables, repeated subheadings below merged headings and consecutive
+Hebrew index letters beside merged descriptions can explain a nonnumeric cell.
+These decisions come after recognition. Figure and cell flags and the original
+Markdown comments still describe each occurrence.
+
 Reasons are an open list. Those in use:
 
 | Reason | When |

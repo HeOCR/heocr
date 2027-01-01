@@ -348,6 +348,10 @@ class Unread:
     bbox: list[float] | None = None  # the unread region, in the page's coordinates
     readings: list[dict[str, Any]] | None = None  # number_possibly_missed: each model's reading of the region
 
+    _picture: tuple[bytes, tuple[float, ...], str] | None = field(
+        default=None, repr=False, compare=False, kw_only=True)
+    _empty_picture: bool = field(default=False, repr=False, compare=False, kw_only=True)
+
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"scope": self.scope, "reason": self.reason}
         if self.page is not None:
@@ -378,6 +382,8 @@ class Document:
     # blocks for the plain text view, without adding an extra payload.
     _plain_blocks: tuple[Block, ...] | None = field(default=None, repr=False, compare=False, kw_only=True)
     _literal_labels: bool = field(default=False, repr=False, compare=False, kw_only=True)
+    _markdown_unread: tuple[Unread, ...] | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _picture_count: int = field(default=0, repr=False, compare=False, kw_only=True)
     _pptx_text_boxes: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _pptx_hidden_slides: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _xlsx_merge_spans: bool = field(default=False, repr=False, compare=False, kw_only=True)
