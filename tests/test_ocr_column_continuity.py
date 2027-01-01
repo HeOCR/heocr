@@ -100,6 +100,60 @@ class IntactHeadingTest(unittest.TestCase):
                 self.assertEqual([id(row) for row in result], [id(rows[i]) for i in order])
 
 
+class InterruptedColumnsTest(unittest.TestCase):
+    @staticmethod
+    def columns():
+        return [prose(x, 30 * i) for x in (920, 480) for i in range(12)]
+
+    def predict(self, rows, order):
+        scores = np.full((len(rows), len(rows)), 4.0)
+        with (patch.object(ordernet, "scores", return_value=(scores, scores)),
+              patch.object(ordernet, "best_order", return_value=order.copy())):
+            result = ordernet.in_order(rows, "unused")
+        indices = {id(row): i for i, row in enumerate(rows)}
+        return [indices[id(row)] for row in result]
+
+    def test_complete_the_right_column_before_starting_the_left(self):
+        # A notice in two parts, with its last lines scattered among left-column items.
+        order = [*range(6), *range(12, 16), 6, 7, 9, *range(16, 20), 8, 10, 11, *range(20, 24)]
+        self.assertEqual(self.predict(self.columns(), order), list(range(24)))
+
+    def test_put_a_detached_middle_run_back_without_undoing_other_swaps(self):
+        order = [1, 0, 2, *range(6, 24), 3, 4, 5]
+        self.assertEqual(self.predict(self.columns(), order), [1, 0, *range(2, 24)])
+
+    def test_do_not_move_an_interval_starting_halfway_through_a_line(self):
+        rows = self.columns()
+        pieces, height = ordernet.cut(rows)
+        pieces[3:4] = [ordernet._Piece(rows[3], 3, words) for words in (rows[3].words[:2], rows[3].words[2:])]
+        order = [*range(4), *range(7, len(pieces)), 4, 5, 6]
+        original = order.copy()
+        ordernet._finish_right_column(rows, pieces, order, height)
+        self.assertEqual(order, original)
+
+    def test_keep_uncertain_or_unrelated_jumps(self):
+        for case in ("footer", "disjoint", "title", "offset", "figures", "upward", "neighbours"):
+            with self.subTest(case=case):
+                rows = self.columns()
+                late = [3, 4, 5]
+                if case == "footer":
+                    late = [9, 10, 11]
+                elif case == "disjoint":
+                    late = [3, 5, 6]
+                elif case == "title":
+                    rows[1] = line(("כותרת", 365, 645), y=30)
+                elif case == "offset":
+                    rows[12] = prose(480, -90)
+                elif case == "figures":
+                    rows[12:] = [line(("123", 350, 480), y=30 * i) for i in range(12)]
+                elif case == "upward":
+                    rows[3], rows[4] = rows[4], rows[3]
+                order = [i for i in range(24) if i not in late] + late
+                if case == "neighbours":
+                    order[1], order[2] = order[2], order[1]
+                self.assertEqual(self.predict(rows, order), order)
+
+
 class ProseTest(unittest.TestCase):
     def test_tight_leading_does_not_turn_two_columns_into_a_table(self):
         # The running head forms a short first row. Twelve close-set lines
