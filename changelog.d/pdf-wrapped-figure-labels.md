@@ -1,0 +1,1 @@
+- **Keep wrapped row names with their figures in PDF tables.** When the heading fixes the columns and the amounts line up, heocr can recover rows that used to run together.
