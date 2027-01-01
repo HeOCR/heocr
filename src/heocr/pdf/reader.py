@@ -3557,7 +3557,7 @@ PLAIN_REREAD_PIECE = 4  # words: a line this short may be a table cell
 PLAIN_REREAD_PIECES = 0.25  # of the lines outside tables: more of them side by side, and the reading is a scrambled table
 PLAIN_REREAD_SETTINGS = {"cmd", "lang", "psm", "model", "fallback_to_stock", "recover_lines", "photo_gray_otsu",
                          "rtl_number_commas", "numeric_alternatives", "wrapped_rule_tables", "print_dot_leaders",
-                         "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces",
+                         "photo_dpi_retry", "number_batch", "retry_empty", "try_turns", "photo_pieces", "phone_table_turns",
                          "tick_boxes", "digit_boxes", "under_stamps", "line_reader", "boundary_punctuation",
                          "official_order", "verified_gutters", "gutter_reread", "ink_gap_split",
                          "flag_numbers", "scan_tables", "auto_numeric", "numeric_headers"}  # annotations only; scan tables: found on the ordinary layout
@@ -4532,9 +4532,18 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
     progress.stage(doc, "ocr")
     try:
         if turn is None and (doc._ocr_settings or {}).get("try_turns"):
-            degrees, image, pieces = found.stand(
-                engine, image, pieces, detector.find, lambda cuts: wayup.vote(cuts, components=doc.components)
-            )
+            def vote(cuts):
+                return wayup.vote(cuts, components=doc.components)
+
+            table_turn = None
+            if (doc._photo and doc._ocr_settings.get("phone_table_turns") and "dpi_assumed" in flags
+                    and "dpi_from_paper_size" not in flags and not time_up(doc)):
+                table_turn = found.sideways_table(image, pieces, detector.find, vote)
+            if table_turn:
+                degrees, image, pieces = table_turn
+                flags.append("ocr_phone_table_turn")
+            else:
+                degrees, image, pieces = found.stand(engine, image, pieces, detector.find, vote)
             if degrees:
                 turn = degrees, image, None
                 flags = flags + ["ocr_page_turned"]

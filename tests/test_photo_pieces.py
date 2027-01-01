@@ -977,6 +977,42 @@ class ReaderTest(unittest.TestCase):
                 self.assertEqual(engine.batches, 0)
         self.assertEqual(self.extract(self.LINES, Reader([]), ocr_photo_pieces=False).options["ocr"]["photo_pieces"], False)
 
+    def test_dense_entries_seen_only_on_the_side_need_an_upright_vote(self):
+        photo = Image.new("L", (1600, 1200), 245)
+        bands = [Piece((800, 100 + 55 * i), 350, 25, 0) for i in range(16)]
+        cells = [Piece((100 + 110 * col, 90 + 95 * row), 72, 24, 0) for row in range(15) for col in range(10)]
+        find = mock.Mock(return_value=cells)
+        for answer in (0, -1):
+            self.assertIsNone(pieces.sideways_table(photo, bands, find, lambda cuts: answer))
+        for few in (cells[:-1], bands * 12):
+            self.assertIsNone(pieces.sideways_table(photo, bands, lambda image: few, lambda cuts: 1))
+        self.assertIsNone(pieces.sideways_table(photo, bands * 4, find, lambda cuts: 1))
+        find.reset_mock()
+        for initial in ([], bands[:9], cells):
+            self.assertIsNone(pieces.sideways_table(photo, initial, find, lambda cuts: 1))
+        find.assert_not_called()
+
+    def test_phone_table_turn_is_optional_and_only_for_photos_with_turns(self):
+        photo = Image.new("L", (1600, 1200), 245)
+        ImageDraw.Draw(photo).rectangle((300, 400, 700, 460), fill=0)
+        cells = [Piece((x, 50 + 30 * row), 95, 18, 0) for row in range(50) for x in (1000, 600, 200)]
+        bands = [Piece((800, 100 + 55 * i), 350, 25, 0) for i in range(16)]
+
+        def find(image):
+            return bands if image.width == 1600 else cells
+
+        with mock.patch.object(wayup, "vote", return_value=1):
+            engine = Reader([word for row in self.ROWS * 10 for word in row])
+            doc = self.extract(find, engine, image=photo, kind="JPEG", ocr_phone_table_turns=True, **self.TURNS)
+            self.assertIn("ocr_phone_table_turn", doc.pages[0].flags)
+            self.assertEqual(doc.pages[0].signals["ocr_page_turn_degrees"], 90)
+            self.assertTrue(any(b.kind == "table" for b in doc.blocks))
+            with mock.patch.object(pieces, "sideways_table") as retry:
+                for kind, opts in (("JPEG", self.TURNS), ("JPEG", {"ocr_phone_table_turns": True}),
+                                   ("PNG", {"ocr_phone_table_turns": True, **self.TURNS})):
+                    self.extract(find, Reader(["משפט שלם כאן"] * 100), image=photo, kind=kind, **opts)
+                retry.assert_not_called()
+
     def test_a_jpeg_without_a_resolution_is_a_photo_even_when_its_paper_is_clean(self):
         clean = Image.new("L", (1200, 1600), 255)
         ImageDraw.Draw(clean).rectangle((200, 200, 900, 230), fill=0)

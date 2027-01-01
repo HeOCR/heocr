@@ -309,6 +309,8 @@ def _parser() -> argparse.ArgumentParser:
                              "--no-ocr-scan-tables turns it off (default: on with OCR)")
     forms.add_argument("--ocr-phone-tables", action="store_true",
                         help="recover ruled table and form grids on angled phone images")
+    forms.add_argument("--ocr-phone-table-turns", action="store_true",
+                        help="check for a sideways table of short entries on a JPEG photo")
     photos.add_argument("--ocr-phone-max-edge", type=int, metavar="PX",
                         help="limit the OCR raster's long edge for standalone phone images")
     photos.add_argument("--photo-preprocess", choices=PHOTO_PREPROCESS_MODES,
@@ -573,6 +575,7 @@ def _main(argv: list[str] | None = None) -> int:
                 photo_preprocess=args.photo_preprocess,
                 ocr_phone_geometry=args.ocr_phone_geometry,
                 ocr_phone_tables=args.ocr_phone_tables,
+                ocr_phone_table_turns=args.ocr_phone_table_turns,
                 ocr_scan_tables=args.ocr_scan_tables,
                 ocr_table_turns=args.ocr_table_turns,
                 ocr_numeric_grid=args.ocr_numeric_grid,
