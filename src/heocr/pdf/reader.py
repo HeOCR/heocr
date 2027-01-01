@@ -2118,6 +2118,8 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     ocr_wanted = stats.image_coverage >= FIGURE_IMAGE
     regions = _ocr_regions(doc, index, page, width, height, stats.image_boxes, text.drawn_boxes, ocr_wanted,
                            layer_is_ocr="text_layer_is_ocr" in flags, digests=stats.image_digests)
+    if regions["chars_ocr"] or regions.get("chars_repeated_image"):
+        _one_region_copy(doc.blocks, index, regions)
     if regions.pop("layer_scan_short_for_ink", 0):
         flags = flags + ["ocr_short_for_ink"]
     if regions.get("redaction_boxes"):
@@ -7937,6 +7939,43 @@ def _merge_layer_scan_blocks(doc: Document, index: int, first: int, rows: int) -
         merged.append(block)
     merged += layer[taken:]
     doc.blocks[start:] = merged
+
+
+def _one_region_copy(blocks: list[Block], index: int, counts: dict) -> None:
+    """Overlapping crops can read the very same ink. Keep native text first,
+    then the first regional reading. Never collapse two native passages.
+    """
+    seen = defaultdict(list)
+    drop = set()
+    start = len(blocks)
+    while start and blocks[start - 1].page == index:
+        start -= 1
+    page = blocks[start:]
+    for block in sorted(page, key=lambda b: b.source != "text_layer"):
+        if block.kind != "text" or not block.bbox or not block.text.strip():
+            continue
+        if block.source != "text_layer" and "from_image_region" not in block.flags:
+            continue
+        key = " ".join(block.text.split())
+        if block.source == "ocr" and any(_same_ink(block.bbox, box) for box in seen[key]):
+            drop.add(id(block))
+            counter = "chars_repeated_image" if "repeated_image_text" in block.flags else "chars_ocr"
+            counts[counter] -= sum(not ch.isspace() for ch in block.text)
+        else:
+            seen[key].append(block.bbox)
+    if drop:
+        blocks[start:] = [block for block in page if id(block) not in drop]
+        counts["image_region_duplicates"] = len(drop)
+
+
+def _same_ink(a, b):
+    # Require almost all of BOTH boxes. A small caption inside a larger
+    # paragraph, or the same words on the next line, is a different place.
+    for i in (0, 1):
+        span = max(a[i + 2] - a[i], b[i + 2] - b[i])
+        if span <= 0 or min(a[i + 2], b[i + 2]) - max(a[i], b[i]) < 0.95 * span:
+            return False
+    return True
 
 
 def _ocr_regions(
