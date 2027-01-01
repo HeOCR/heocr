@@ -102,6 +102,25 @@ def to_csv(block: "Block") -> str:
     return out.getvalue()
 
 
+def _print_layout(widths: list[int], heights: list[int]) -> tuple[str, str]:
+    """Keep nearby columns on the same printed page without squeezing a large table."""
+    # With Calibri 11 on Mac, A4 less the default side margins gives about
+    # 82 width units (six points each). Allow only modest print scaling.
+    width = sum(widths)
+    # A page setup can change the application's default paper size. Require
+    # the rows to fit even on Letter in portrait or A4 in landscape.
+    height = sum(heights)
+    if 82 < width <= 96 and height <= 612:
+        orientation = "portrait"
+    elif 96 < width <= 136 and height <= 432:
+        orientation = "landscape"
+    else:
+        return "", ""
+    # Keep the height automatic if the user adds rows.
+    return ('<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>',
+            f'<pageSetup orientation="{orientation}" fitToWidth="1" fitToHeight="0"/>')
+
+
 def _column(index: int) -> str:
     name = ""
     index += 1
@@ -120,6 +139,7 @@ def _sheet(block: "Block", default_rtl: bool, styles, name, heading, outside) ->
     grid, merges = _expand(layouts)
     rtl = _is_rtl(" ".join(" ".join(row) for row in grid), block.direction, default_rtl)
     widths, heights = dimensions(grid, merges)
+    properties, setup = _print_layout(widths, heights)
     contexts = [column_context(col) for col in zip(*grid)]
     cols = "".join(f'<col min="{j}" max="{j}" width="{width}" customWidth="1"/>'
                    for j, width in enumerate(widths, 1))
@@ -157,7 +177,7 @@ def _sheet(block: "Block", default_rtl: bool, styles, name, heading, outside) ->
         merged = f'<mergeCells count="{len(merges)}">{refs}</mergeCells>'
     return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
             '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-            f"<sheetViews>{view}</sheetViews>{cols}<sheetData>{''.join(rows)}</sheetData>{merged}{prompt}</worksheet>")
+            f"{properties}<sheetViews>{view}</sheetViews>{cols}<sheetData>{''.join(rows)}</sheetData>{merged}{prompt}{setup}</worksheet>")
 
 
 def _sheet_name(block: "Block", number: int) -> str:

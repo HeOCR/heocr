@@ -88,6 +88,44 @@ class XlsxTest(unittest.TestCase):
         self.assertEqual([[c.text for c in row] for row in tables[1].cells], [["Code", "Date"], ["TR-905", "12.3.1980"]])
         self.assertNotEqual(tables[1].direction, "rtl")
 
+    def test_print_width_keeps_columns_together_without_changing_the_grid(self) -> None:
+        doc = _doc()
+        doc.blocks[1].cells = [
+            [Cell("כותרת", colspan=7)],
+            [Cell("007"), Cell("1,250"), Cell("-8%"), Cell("12.3.1980"),
+             Cell("א"), Cell("ב"), Cell("ד", flags=["number_disagreement"])],
+        ]
+        doc.blocks[2].cells = [[Cell("Code") for _ in range(11)]]
+        with zipfile.ZipFile(io.BytesIO(doc.to_xlsx())) as package:
+            for i, orientation in enumerate(("portrait", "landscape"), 1):
+                sheet = ElementTree.fromstring(package.read(f"xl/worksheets/sheet{i}.xml"))
+                self.assertEqual(sheet[0].tag, f"{S}sheetPr")
+                self.assertEqual(sheet.find(f"{S}sheetPr/{S}pageSetUpPr").get("fitToPage"), "1")
+                self.assertEqual(sheet.find(f"{S}pageSetup").attrib,
+                                 {"orientation": orientation, "fitToWidth": "1", "fitToHeight": "0"})
+            self.assertNotIn(b"Print_Area", package.read("xl/workbook.xml"))
+            sheet = ElementTree.fromstring(package.read("xl/worksheets/sheet1.xml"))
+        self.assertEqual(sheet.find(f".//{S}sheetView").get("rightToLeft"), "1")
+        self.assertEqual(sheet.find(f".//{S}mergeCell").get("ref"), "A1:G1")
+        self.assertEqual([c.get("r") for c in sheet.iter(f"{S}c")], ["A1"] + [c + "2" for c in "ABCDEFG"])
+        cells = {c.get("r"): c for c in sheet.iter(f"{S}c")}
+        self.assertEqual(cells["A2"].get("t"), "inlineStr")
+        self.assertEqual(cells["B2"].get("t"), "n")
+        self.assertEqual(cells["B2"].find(f"{S}v").text, "1250")
+        self.assertEqual(cells["D2"].get("t"), "inlineStr")
+        self.assertEqual(cells["G2"].get("s"), "2")
+
+    def test_printing_leaves_narrow_oversize_and_tall_sheets_alone(self) -> None:
+        doc = _doc()
+        for columns, rows in ((3, 2), (6, 2), (18, 3), (7, 40), (11, 28)):
+            with self.subTest(columns=columns, rows=rows):
+                doc.blocks[1].cells = [[Cell("A") for _ in range(columns)] for _ in range(rows)]
+                with zipfile.ZipFile(io.BytesIO(doc.to_xlsx())) as package:
+                    for idx in (1, 2):
+                        xml = package.read(f"xl/worksheets/sheet{idx}.xml")
+                        self.assertNotIn(b"pageSetup", xml)
+                        self.assertNotIn(b"sheetPr", xml)
+
     def test_sheets_are_named_by_table_and_page(self) -> None:
         with zipfile.ZipFile(io.BytesIO(_doc().to_xlsx())) as package:
             workbook = ElementTree.fromstring(package.read("xl/workbook.xml"))
