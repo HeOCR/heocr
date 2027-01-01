@@ -3778,8 +3778,18 @@ def _ocr_page(doc: Document, index: int, page, width, height, page_class, signal
               rendered=None, **options) -> None:
     """Read a page by OCR (``_ocr_page_routed``). What was read of it before its route was chosen is kept no longer than that."""
     doc._hw_kept = doc._first_reading = None
+    first, pages = len(doc.blocks), len(doc.pages)
     try:
         _ocr_page_routed(doc, index, page, width, height, page_class, signals, text, flags, rendered, **options)
+        if (doc._rtl and doc._order and _ordinary_reading(doc) and not options.get("camera_jpeg")
+                and (not doc._photo or _scanned(signals, flags, width, height))
+                and len(doc.pages) == pages + 1 and doc.pages[-1].route == "ocr"
+                and not doc.pages[-1].signals.get("ocr_page_turn_degrees") and not time_up(doc)):
+            from heocr.pdf import scan_bands
+
+            if (any("ocr_column_bands" in b.flags for b in doc.blocks[first:])
+                    or scan_bands.order(doc.blocks, first, width)):
+                doc.pages[-1].flags.append("ocr_column_bands")
     finally:
         doc._hw_kept = doc._first_reading = None
 
@@ -4703,7 +4713,11 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         _raised_numbers(doc, gray, result.lines, digits, engine)
     first_block, first_unread = len(doc.blocks), len(doc.unread)
     progress.stage(doc, "order")  # minutes, on a newspaper page
-    characters, has_tables, foot_moved = _pieces_to_blocks(doc, index, engine, read, pieces, scale, image.width, ruled, image=image)
+    # Unevenly lit scans can reach the photo layout even with scanner metadata.
+    scan = not doc._photo or _scanned(signals, flags, width, height)
+    characters, has_tables, foot_moved = _pieces_to_blocks(
+        doc, index, engine, read, pieces, scale, image.width, ruled, image=image,
+        bands=scan and doc._rtl and bool(doc._order) and _ordinary_reading(doc) and turn is None)
     if _line_model_reads(doc):
         crnn.mark_blocks(doc, doc.blocks[first_block:])
     if photo_reader is not None:
@@ -4916,7 +4930,7 @@ def _banded_tables(lines, lean: float, rtl: bool) -> list[TableRows]:
 
 
 def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: float, width: int, ruled=None, *,
-                      image=None) -> tuple[int, bool, bool]:
+                      image=None, bands=False) -> tuple[int, bool, bool]:
     """The pieces' lines as blocks in reading order, tables in rows. Returns the characters, whether there are unruled tables and
     whether the row at the page's foot was moved to the end.
     ``image``, the page the pieces were found on, gives the rules between columns of verse, which are no table."""
@@ -5031,6 +5045,15 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
     for line in (line for part in ordered if not isinstance(part, TableRows) for row, _ in part for line in row):
         if id(line) not in on_page:  # put together anew beside its item: where its words are
             line.bbox = [f(word.bbox[k] for word in line.words) for k, f in ((0, min), (1, min), (2, max), (3, max))]
+    # A subheading can be in the same paragraph as the first lines below
+    # it. Use all text parts together before computing paragraph confidence.
+    # Paragraph numbers above are unique across parts. Never join table rows.
+    bands = bands and not foot and not with_notes and not any(isinstance(p, TableRows) for p in ordered)
+    if bands:
+        rows = [pair for part in ordered for pair in part]
+        bands = not any(in_rows for in_rows, _ in _row_runs(rows))
+        if bands:
+            ordered = [rows]
     characters = 0
     for part in ordered:
         if isinstance(part, TableRows):
@@ -5048,6 +5071,12 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
                     joined = signers
                     flags.append("reading_order_ocr_signatories")
                 first = len(doc.blocks)
+                if bands:
+                    from heocr.pdf import scan_bands
+
+                    if (ordered_lines := scan_bands.order_lines(joined, width)) is not None:
+                        joined = ordered_lines
+                        flags.append("ocr_column_bands")
                 count += _ocr_blocks(doc, index, engine, OcrResult(joined), scale, flags=flags)
                 if in_rows:
                     rows = iter(joined)
