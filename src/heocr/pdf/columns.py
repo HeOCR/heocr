@@ -9,6 +9,7 @@ and every character ends up in a line or a cell:
   ruled table can stop at such a row and resume below it. Side-by-side rows at the table's edge
   whose pieces each fit one of the table's columns become rows of that table, and two ruled
   tables with the same columns that these rows bridge become one table (``table_rows_unruled``).
+  A marked note followed by a repeat of the marked header can separate the tables instead.
 - **Column bands.** The bands of a run are found from its **gutters**: vertical strips free of
   ink in every row of the run. A run is extended over a following row only while **all** its
   gutters survive: a row that removes one (a long piece across the run's columns), or that has
@@ -27,7 +28,7 @@ and every character ends up in a line or a cell:
 - **An unruled table:** any other stable run of at least ``MIN_TABLE_ROWS`` rows. Its cells are
   the bands of each row, in the document's direction. A line alone in one band, closer to the
   row above than rows are to each other, continues that row's cell. The block is flagged
-  ``unruled_table``.
+  ``unruled_table``. Contact or issue lines flanking an emblem above a ruled grid stay text.
 - **A list with its labels in the margin** (hanging indent: ``2.16.`` at the right, the
   paragraph indented beside it): when the band read first holds only list labels, the run is
   read row by row, so each label stays in front of its text. Read as a table, its paragraphs
@@ -129,6 +130,7 @@ def arrange(
     ruled: list[tuple[Block, list[float]]],
     repairs_on: bool = True,
     page_height: float | None = None,
+    images=(),
 ) -> tuple[list[Segment], list[Block], int]:
     """Split a page's body characters into segments in reading order.
 
@@ -145,7 +147,7 @@ def arrange(
     median_height = statistics.median(heights) if heights else 0.0
     gap_limit = max(COLUMN_GAP_MIN, median_height * COLUMN_GAP_HEIGHTS)
     consumed: set[int] = set()
-    tables, moved = _extend_ruled(rows, ruled, median_height, consumed, page_index, page_height)
+    tables, moved, notes = _extend_ruled(rows, ruled, median_height, consumed, page_index, page_height)
     runs = _runs(rows, consumed, gap_limit)
     decided = set(consumed)
     for run in runs:
@@ -161,6 +163,9 @@ def arrange(
     i = 0
     while i < len(rows):
         if i in consumed:
+            if i in notes:
+                # As before, these rows separate runs. Emit them in place as ordinary lines.
+                pending.extend(rows[i].atoms)
             i += 1
             continue
         if i in flows:
@@ -179,6 +184,10 @@ def arrange(
         segment = _decide(rows, run, consumed, median_height, gap_limit, rtl, page_index, repairs_on)
         if flows and segment.kind in ("table", "flow") and not decided.issuperset(run):
             segment = Segment("lines", segment.atoms)  # what is left of rows beside the columns: no table was found there before
+        if i == 0 and segment.kind == "table" and _letterhead(segment.block, rows[0], tables, images, page_height):
+            # Keep the cells' order even in a row written wholly in the other direction.
+            bands = [line.atoms for j in run for line in (reversed(rows[j].lines) if rtl else rows[j].lines)]
+            segment = Segment("rows", segment.atoms, bands=bands)
         if segment.kind == "lines":
             pending.extend(segment.atoms)
         else:
@@ -275,7 +284,48 @@ def _fits(row: _Row, xs: list[float]) -> list[tuple[int, int]] | None:
     return out
 
 
-def _extend_ruled(rows, ruled, median_height, consumed, page_index, page_height=None) -> tuple[list[Block], int]:
+def _letterhead(block: Block, first: _Row, tables, images, page_height) -> bool:
+    """Short contact or issue lines flanking an emblem above a separate ruled table."""
+    if not images or not tables or not page_height or not 3 <= len(block.cells) <= 5:
+        return False
+    left, top, right, bottom = block.bbox
+    if bottom > page_height * 0.15 or any(t.bbox[1] <= bottom + EDGE or "ruled_table" not in t.flags for t in tables):
+        return False
+    if len(first.lines) != 2 or len(block.cells[0]) > 3 or any(len(c.text.splitlines()) > 1 for row in block.cells for c in row):
+        return False
+    # An image in the gap on the first row, spanning at least half the height of the heading.
+    mid = (left + right) / 2
+    a, b = sorted(line.bbox for line in first.lines)
+    if not any(a[2] <= x < mid < x1 <= b[0] and y <= (first.top + first.bottom) / 2 and y1 >= (top + bottom) / 2
+               for x, y, x1, y1 in images):
+        return False
+    lines = [c.text.strip() for row in block.cells for c in row if c.text.strip()]
+    numbers = [s for s in lines if any(ch.isdigit() for ch in s)]
+    if not numbers:
+        return sum(s.count("@") for s in lines) == 1 and any(re.fullmatch(r"[^ @]+@[^ @.]+\.[^ @]+", s) for s in lines)
+    return (len(numbers) == 2 and re.fullmatch(r".*בתאריך\s+\d{1,2}[./]\d{1,2}[./]\d{4}", numbers[0]) is not None
+            and re.fullmatch(r"בשעה\s+\d{1,2}:\d{2}", numbers[1]) is not None)
+
+
+def _notes_between(upper, lower, rows, taken) -> bool:
+    """A labelled note outside the rules, then a repeat of the same marked header."""
+    if not taken or any(rows[i].multi for i in taken):
+        return False
+    if any("ruled_table" not in b.flags or not b.cells for b in (upper, lower)):
+        return False
+    if rows[taken[0]].top < upper.bbox[3] or rows[taken[-1]].bottom > lower.bbox[1]:
+        return False
+    header = [c.text for c in upper.cells[0]]
+    if sum(bool(s.strip()) for s in header) < 3 or header != [c.text for c in lower.cells[0]]:
+        return False
+    lines = [rows[i].lines[0].text.strip() for i in taken]
+    if any(not any(ch.isalpha() for ch in line) for line in lines):
+        return False
+    marker = re.match(r"^\*+", lines[0])
+    return bool(marker and marker.group() in re.findall(r"\*+", " ".join(header)))
+
+
+def _extend_ruled(rows, ruled, median_height, consumed, page_index, page_height=None) -> tuple[list[Block], int, set[int]]:
     near = NEAR * median_height + 2.0
     # The page's bottom margin band (as furniture.BAND): a row there below a table is a footer, not a table row,
     # unless a ruled table resumes after it.
@@ -285,8 +335,10 @@ def _extend_ruled(rows, ruled, median_height, consumed, page_index, page_height=
     grids = [ruled[k][1] for k in order]
     moved = 0
     merged_into: dict[int, int] = {}
+    separated: set[int] = set()
+    notes: set[int] = set()
     for t, (block, xs) in enumerate(zip(blocks, grids)):
-        if t in merged_into or len(xs) < 3 or "table_page_edge_fragment" in block.flags:
+        if t in merged_into or t in separated or len(xs) < 3 or "table_page_edge_fragment" in block.flags:
             continue
         bottom = block.bbox[3]
         taken: list[int] = []
@@ -303,7 +355,7 @@ def _extend_ruled(rows, ruled, median_height, consumed, page_index, page_height=
             (
                 u
                 for u in range(t + 1, len(blocks))
-                if u not in merged_into
+                if u not in merged_into and u not in separated
                 and "table_page_edge_fragment" not in blocks[u].flags
                 and len(grids[u]) == len(xs)
                 and all(abs(a - b) <= EDGE for a, b in zip(grids[u], xs))
@@ -311,6 +363,13 @@ def _extend_ruled(rows, ruled, median_height, consumed, page_index, page_height=
             ),
             None,
         )
+        if follower is not None and _notes_between(block, blocks[follower], rows, taken):
+            # The second grid used to be consumed here. Keep its lower edge fixed:
+            # extending it a second time could absorb the next section of the page.
+            separated.add(follower)
+            consumed.update(taken)
+            notes.update(taken)
+            continue
         if follower is None and footer_top is not None:
             while taken and rows[taken[-1]].top >= footer_top:
                 taken.pop()  # a running footer under the table: furniture decides it, not this table
@@ -345,7 +404,7 @@ def _extend_ruled(rows, ruled, median_height, consumed, page_index, page_height=
             merged_into[follower] = t
         if "table_rows_unruled" not in block.flags:
             block.flags.append("table_rows_unruled")
-    return [b for u, b in enumerate(blocks) if u not in merged_into], moved
+    return [b for u, b in enumerate(blocks) if u not in merged_into], moved, notes
 
 
 _NUMBER_WORD = re.compile(r"^[(+−-]?\d[\d,.:/]*%?\)?$|^[-–−.]{1,3}$")

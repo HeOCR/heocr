@@ -1,0 +1,1 @@
+- **Keep letterheads and table notes in the text of a PDF.** A recognised letterhead above a ruled table no longer gets its own sheet in Excel. A starred note between matching grids can stay in the text before the repeated header.
