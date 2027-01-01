@@ -94,7 +94,8 @@ PDF_BIDI_PUNCTUATION = Rule(
     formats=("pdf",),
     evidence="Visible RTL line punctuation uniquely matches one of two glyphs in the same embedded font. "
              "Round and square brackets require a line without Latin or numeric direction runs, or one in which the "
-             "witnessed brackets leave fewer without a partner. Comparison signs, "
+             "witnessed brackets leave fewer without a partner. A single pair of parentheses may span adjacent "
+             "Hebrew lines when both printed shapes are known. Comparison signs, "
              "angle quotes and set signs are read by the side their glyph points to: turned round in a right-to-left "
              "run, as shown in a left-to-right one.",
 )

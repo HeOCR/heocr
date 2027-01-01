@@ -1713,6 +1713,38 @@ def _repair_rtl_brackets(doc: Document) -> None:
             block.flags = [f for f in block.flags if f != "rtl_brackets_unverified"] + ["brackets_mirrored"]
 
 
+def _wrapped_parentheses(block: Block) -> Counter:
+    """One parenthesis on each of two lines cannot improve either line's balance on its own."""
+    if (block.source != "text_layer" or block.kind != "text" or block.direction != "rtl"
+            or not block.lines or len(block.lines) < 2 or not any(line._pdf_brackets for line in block.lines)):
+        return Counter()
+    marks = [(i, j, ch) for i, line in enumerate(block.lines) for j, ch in enumerate(line.text) if ch in "()[]{}"]
+    if len(marks) != 2:
+        return Counter()
+    (i, start, a), (j, end, b) = marks
+    if j != i + 1 or a + b not in (")(", "))", "(("):
+        return Counter()
+    first, last = block.lines[i], block.lines[j]
+    # A Hebrew aside continues on the next line of the same paragraph. Exclude list labels,
+    # Latin runs and the start of a separate column. Both shapes must be known independently.
+    if (first.direction != "rtl" or last.direction != "rtl" or re.search("[A-Za-z]", first.text + last.text)
+            or not re.search("[א-ת]{2}", first.text[start + 1:]) or not re.search("[א-ת]{2}", last.text[:end])):
+        return Counter()
+    x, y = first.bbox, last.bbox
+    height = min(x[3] - x[1], y[3] - y[1])
+    # A list marker can extend the first line. Require overlap across most of the shorter line.
+    overlap = min(x[2], y[2]) - max(x[0], y[0])
+    if (height <= 0 or not -height / 4 <= y[1] - x[3] <= height / 2
+            or overlap <= min(x[2] - x[0], y[2] - y[0]) / 2):
+        return Counter()
+    if (first._pdf_brackets.get(start, first._pdf_punctuation.get(start)) != "("
+            or last._pdf_brackets.get(end, last._pdf_punctuation.get(end)) != ")"):
+        return Counter()
+    first.text, opened = repairs.pdf_bidi_punctuation(first.text, {start: "("})
+    last.text, closed = repairs.pdf_bidi_punctuation(last.text, {end: ")"})
+    return opened + closed
+
+
 def _repair_witnessed_punctuation(doc: Document) -> None:
     """Apply exact glyph observations after the legacy text-layer passes."""
     for block in doc.blocks:
@@ -1724,6 +1756,7 @@ def _repair_witnessed_punctuation(doc: Document) -> None:
             if line._pdf_brackets:
                 line.text, changed = repairs.pdf_bidi_brackets(line.text, line._pdf_brackets)
                 changes.update(changed)
+        changes.update(_wrapped_parentheses(block))
         if changes:
             block.text = "\n".join(line.text for line in block.lines)
             block.repairs += repairs.record(repairs.PDF_BIDI_PUNCTUATION, changes)
