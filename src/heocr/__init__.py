@@ -22,11 +22,15 @@ def write_docx(doc: Document, path) -> None:
     Path(path).write_bytes(doc.to_docx())
 
 
-def write_searchable_pdf(doc: Document, source, path) -> None:
-    """Save a separate PDF with invisible OCR text. Source must match the bytes read by extract."""
+def write_searchable_pdf(doc: Document, source, path, *, tagged: bool = False) -> None:
+    """Save a separate PDF with invisible OCR text. Source must match the bytes read by extract.
+
+    Set tagged=True for a simple scan to include structure for assistive readers.
+    Check the text, reading order and picture descriptions before publishing.
+    """
     from heocr.pdf.searchable import write_searchable_pdf as write
 
-    write(doc, source, path)
+    write(doc, source, path, tagged=tagged)
 
 
 def write_xlsx(doc: Document, path) -> None:
