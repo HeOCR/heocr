@@ -325,7 +325,7 @@ def other_files() -> dict[str, ReleasedModel]:
                                                  HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX)}
 
 
-# Readers that are downloads of their own, by the document flag that says one was needed and is not here.
+# Readers that are downloads of their own, by the document flag that says one was needed but unavailable.
 _READERS_BY_FLAG = {
     "table_line_reader_unavailable": (TABLE_LINE_READER, TABLE_LINE_READER.public_id),
     "fullypointed_line_reader_unavailable": (FULLYPOINTED_LINE_READER, "fullypointed"),
@@ -335,7 +335,7 @@ _READERS_BY_FLAG = {
 
 
 def missing_readers(flags) -> list[dict[str, str]]:
-    """The readers a document needed and did not find, by its flags: each one's name and the command that installs it."""
+    """List unavailable readers and their model download commands from the document flags."""
     found = {reader.public_id: f"heocr --download-model {name}" for flag, (reader, name) in _READERS_BY_FLAG.items() if flag in flags}
     return [{"name": name, "install": command} for name, command in found.items()]
 

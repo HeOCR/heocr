@@ -145,6 +145,7 @@ class TableTest(unittest.TestCase):
         doc = extract(Deck(slides=[Slide([table(rows)])]))
         (t,) = [b for b in doc.blocks if b.kind == "table"]
         self.assertEqual(t.slide, 1)
+        self.assertIn("כותרת |  | סכום", doc.text)
         self.assertEqual(t.direction, "rtl")
         self.assertEqual([[(c.text, c.colspan, c.rowspan, c.flags) for c in r] for r in t.cells], [
             [("כותרת", 2, 1, []), ("סכום", 1, 1, [])],

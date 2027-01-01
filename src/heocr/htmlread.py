@@ -290,6 +290,7 @@ class _Ctx:
     dir: str | None = None  # an explicit dir="rtl" / "ltr" (or CSS direction), inherited
     lang_rtl: bool | None = None
     pre: bool = False
+    list_depth: int = 0
     sectioned: bool = False  # inside article, section, main, aside or nav: header and footer are not the site's
 
 
@@ -341,6 +342,8 @@ class _Reader:
         self.noscript_letters = 0
         self.empty_headings = 0
         self.external_images = 0
+        self.image_labels: dict[int, bool] = {}  # id(link or button) -> needs a fallback label
+        self.used_alt = False
         self.embedded = 0
         self.form_controls = 0
 
@@ -416,7 +419,10 @@ class _Walker:
             kind = "text"
         if kind == "list_item" and not pending.label:
             kind = "text"
-        block = self.r.block(kind, text, pending.ctx, level=pending.level if kind == "heading" else None, label=pending.label, flags=pending.flags)
+        level = pending.level if kind == "heading" else None
+        if kind == "list_item" and pending.ctx.list_depth > 1:
+            level = pending.ctx.list_depth - 1
+        block = self.r.block(kind, text, pending.ctx, level=level, label=pending.label, flags=pending.flags)
         if kind == "heading" and pending.ctx.role == "body":
             self.r.last_heading = pending.level or self.r.last_heading
         self.blocks.append(block)
@@ -466,7 +472,7 @@ class _Walker:
         if tag in LISTS:
             self.flush()
             self.number_items(element)
-            self.children(element, ctx)
+            self.children(element, replace(ctx, list_depth=ctx.list_depth + 1))
             self.flush()
             return
         heading_level = int(tag[1]) if tag in HEADINGS else None
@@ -532,6 +538,21 @@ class _Walker:
         src = element.attrs.get("src", "").strip()
         if not src.lower().startswith("data:"):
             self.r.external_images += 1
+            # In a saved page the image may be the entire link or button.
+            # Use its label only when the control has no other readable text.
+            alt = _SPACES.sub(" ", element.attrs.get("alt", "")).strip()
+            if alt:
+                parent = element.parent
+                while parent is not None and parent.tag not in ("a", "button"):
+                    parent = parent.parent
+                if parent is not None:
+                    key = id(parent)
+                    if key not in self.r.image_labels:
+                        self.r.image_labels[key] = not _raw_text(parent)
+                    if self.r.image_labels[key]:
+                        self.pieces.append(alt)
+                        self.r.used_alt = True
+                        self.r.image_labels[key] = False
             return
         self.flush()
         size = _data_uri_size(src)
@@ -878,6 +899,8 @@ def read_html(body: bytes, doc: Document) -> None:
     blocks = _Walker(reader, _Ctx()).run(builder.root, _Ctx())
     doc.blocks.extend(blocks)
 
+    if reader.used_alt:
+        doc.flags.append("html_image_label")
     if reader.hidden_letters:
         doc.flags.append("hidden_text_dropped")
     if reader.noscript_letters:

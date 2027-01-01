@@ -1,1 +1,0 @@
-- **Scans are read again on a Mac when `TMPDIR` is `/tmp` or not set,** as in a scheduled job or a program that starts heocr with few settings. `/tmp` is a link on a Mac, and some Tesseract builds could not open files through it, so the page came back without text.

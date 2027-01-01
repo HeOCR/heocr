@@ -1,0 +1,1 @@
+- **hOCR includes the scan resolution when known.** A page with a recorded scan density now carries `scan_res` in pixels per inch. Assumed resolutions and resampled scans are left unmarked.
