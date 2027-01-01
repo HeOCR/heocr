@@ -5006,7 +5006,7 @@ def _pieces_to_blocks(doc: Document, index: int, engine, read, pieces, scale: fl
             continue
         out = []
         groups = ([[[line] for line in column] for column in part.columns] if isinstance(part, TextPanels)
-                  else net_groups(part) or found.in_order(part, doc._rtl, level.lean))
+                  else net_groups(part) or found.in_order(part, doc._rtl, level.lean, prose=True))
         for block in groups:
             block, noted = _notes_beside(block, doc) if not (doc._order and not doc._photo) else (block, False)
             with_notes |= noted
