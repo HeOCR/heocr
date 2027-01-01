@@ -1,0 +1,1 @@
+- **Keep table columns together in Excel printouts.** Short, moderately wide tables now fit across the printed page. Cell contents and formats stay the same.
