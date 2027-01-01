@@ -42,6 +42,7 @@ from heocr.docx.numformat import hebrew_letter, hebrew_numeral, latin_letter, ro
 from heocr.docx.reader import DocxError, _Package, image_blocks
 from heocr.office_chart import read_chart
 from heocr.office_text import OfficeText
+from heocr.office_titles import mark as mark_titles
 
 TOOL = "heocr.pptx"
 P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
@@ -444,6 +445,7 @@ class _Para:
     body: OfficeText
     level: int
     rtl: bool | None
+    sizes: tuple[float, ...]
     bullet: tuple | None  # ("char", "•", a letter of a symbol font) / ("auto", scheme, start) / None
 
 
@@ -482,12 +484,17 @@ def _paragraphs(body, inherited_styles=(), slide_number: int | None = None):
                          if (prop := style.find(A + tag)) is not None)
         rtl = next((prop.get("rtl").lower() in ("1", "true") for prop in props if "rtl" in prop.attrib), None)
         default_rtl = next((el for prop in props if (el := prop.find(A + "defRPr/" + A + "rtl")) is not None), None)
+        default_size = next((r.get("sz") for prop in props if (r := prop.find(A + "defRPr")) is not None and r.get("sz")), None)
+        sizes = []
         text = OfficeText()
         for child in p:
             if child.tag in (A + "r", A + "fld"):
                 value = child.findtext(A + "t") or ""
                 if value == _NUMBER_UNSET and slide_number is not None and child.tag == A + "fld" and child.get("type") == "slidenum":
                     value = str(slide_number)  # as every slide shows it
+                if value.strip():
+                    run = child.find(A + "rPr")
+                    sizes.append(_num(run.get("sz", default_size) if run is not None else default_size))
                 run_rtl = child.find(A + "rPr/" + A + "rtl")
                 run_rtl = default_rtl if run_rtl is None else run_rtl
                 if run_rtl is not None and value:
@@ -496,7 +503,7 @@ def _paragraphs(body, inherited_styles=(), slide_number: int | None = None):
                 text.append(value)
             elif child.tag == A + "br":
                 text.append("\n")
-        yield _Para(text, level, rtl, _bullet(props))
+        yield _Para(text, level, rtl, tuple(sizes), _bullet(props))
 
 
 class _SlideReader:
@@ -506,6 +513,8 @@ class _SlideReader:
         self.number = number
         self.part = part
         self.rtl = rtl
+        self.shapes: list[tuple[_Item, Block, tuple[float, ...]]] = []
+        self.fonts: dict[int, tuple[float, ...]] = {}
         self.hidden = False
         self.missing = False
         self.part_rels = {rid: target for rid, _, target in deck.pkg.rels(part)}
@@ -559,7 +568,7 @@ class _SlideReader:
                     role=role,
                     source="office_xml",
                     tool=TOOL,
-                    level=1 if heading else None,
+                    level=1 if heading else (para.level if label and para.level else None),
                     label=None if heading else label,
                     direction=self.direction(text, para.rtl),
                     bidi_runs=para.body.bidi_runs or None,
@@ -568,7 +577,45 @@ class _SlideReader:
                     flags=extra,
                 )
             )
+            if role == "body":
+                self.fonts[id(out[-1])] = para.sizes
+        # A short, unbulleted introduction can sit between a numbered
+        # parent and its bullets. Only link neighbours in the same shape.
+        for parent, intro, child in zip(out, out[1:], out[2:]):
+            if (parent.kind == child.kind == "list_item" and intro.kind == "text"
+                    and (child.level or 0) > (parent.level or 0)
+                    and intro.text.rstrip().endswith(":") and len(intro.text.split()) <= 5):
+                intro._pptx_list_intro = True
         return out
+
+    def title(self) -> Block | None:
+        """A single, larger text box above all other text. Compare sizes in
+        hundredths of a point, positions in slide coordinates (EMU)."""
+        if self.hidden or len(self.shapes) < 2:
+            return None
+        item, title, sizes = self.shapes[0]
+        if (not _positive_box(item) or item.placeholder is not None or title.kind != "text"
+                or any("hidden_shape" in b.flags or b.role != "body" for _, b, _ in self.shapes)):
+            return None
+        x, y, right, bottom = item.box
+        w, h = self.deck.size
+        if not (0 <= x < right <= w * 12700 and 0 <= y < h * 12700 * .25 and bottom < h * 12700 * .42):
+            return None
+        transform = item.element.find(P + "spPr/" + A + "xfrm")
+        props = item.element.find(P + "txBody/" + A + "bodyPr")
+        if (transform is None or transform.get("rot", "0") != "0"
+                or (props is not None and (props.get("vert", "horz") != "horz" or props.get("rot", "0") != "0"))):
+            return None
+        size = min(sizes, default=0)
+        if not math.isfinite(size) or size <= 0:
+            return None
+        words = 0
+        for other, body, fonts in self.shapes[1:]:
+            if (not _positive_box(other) or other.box[1] < bottom + .25 * size * 127 or not fonts
+                    or not all(0 < font <= size / 1.17 for font in fonts)):
+                return None
+            words += len(body.text.split())
+        return title if words >= 4 else None
 
     def read(self) -> list[Block]:
         root = self.deck.xml(self.part)
@@ -625,6 +672,8 @@ class _SlideReader:
             else:
                 self.doc.unread.append(Unread(scope="block", reason="embedded_content_not_read", detail=f"slide {self.number}: an embedded object (OLE or media)"))
             for block in out[before:]:
+                if item.kind == "sp" and block.role != "footer":
+                    self.shapes.append((item, block, self.fonts.pop(id(block), ())))
                 if hidden:
                     block.flags.append("hidden_shape")
                 if item.flattened:
@@ -791,15 +840,19 @@ def read_pptx(body: bytes, doc: Document) -> None:
         doc.page_count = len(deck.slides)
         blocks: list[Block] = []
         pages: list[Page] = []
+        titles = []
         for number, part in enumerate(deck.slides[:count], 1):
             reader = _SlideReader(deck, number, part, rtl)
             slide_blocks = reader.read()
+            if (title := reader.title()) is not None:
+                titles.append(title)
             blocks += slide_blocks
             pages.append(_slide_page(deck, number - 1, reader, slide_blocks))
     except (zipfile.BadZipFile, DocxError, PptxError, ElementTree.ParseError, defusedxml.DefusedXmlException) as exc:
         doc.unread.append(Unread(scope="document", reason="pptx_unreadable", detail=f"{type(exc).__name__}: {exc}"[:300]))
         doc.flags.append("not_read")
         return
+    mark_titles(blocks, titles)
     doc.pages.extend(pages)
     doc.blocks.extend(blocks)
     doc.flags.append("deck_rtl" if rtl else "deck_ltr")

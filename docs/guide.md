@@ -483,6 +483,24 @@ small raised number. Each note is its own block with role `footnote` and the fla
 `footnote_zone`. This step is on by default with the page roles;
 `--no-footnote-zones` (Python `footnote_zones=False`) turns only it off.
 
+### Word and PowerPoint in Markdown
+
+A short Hebrew title can be a heading even when the author used a regular
+paragraph or a text box. In Word, look for a centred bold line with larger
+letters or extra space above the following text. On a slide, look for one
+larger box of text above the rest. The record marks inferred headings with
+`office_visual_title`. Explicit headings keep their original levels.
+
+Markdown uses standard bullets and indents children under their parent.
+It uses automatic numbering only for consecutive decimal labels ending
+in a period. Hebrew letters, gaps and special markers stay literal.
+Plain text and the record keep the source labels.
+
+For the previous Markdown view, use `--literal-labels` or
+`heocr.extract(path, literal_labels=True).markdown`. This keeps literal
+labels and limits Markdown headings to the ones the author marked.
+It leaves the record and plain text unchanged.
+
 ### Lists in a PDF
 
 A PDF does not say what is a list. On pages with a text layer, lines that start with
