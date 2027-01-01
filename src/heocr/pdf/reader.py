@@ -2014,12 +2014,14 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
 
         doc.form_fields.extend(boxed_fields(index, text.atoms, field_boxes))
     table_flags = sorted({f for t in tables if not t.rows for f in t.flags if f == "table_grid_unresolved"})
+    layer_scan = None
     if not tables and "text_layer_is_ocr" in flags and not layer.sideways and not page.get_rotation():
         # Someone's OCR over a scan: the rulings are in the image (an outside retest's light-ruled forms).
         from heocr.pdf.ocrlayertables import image_tables, mark_ink, text_grids
         from heocr.pdf.table_edges import faint_forms, recover
 
         image, scale = _render(page)
+        layer_scan = (image, scale)
         tables, image_flags = image_tables(page, lambda _: (image, scale))
         if not tables and (extra := faint_forms(image, scale, doc, index, width, height)):
             tables, image_flags = mark_ink(image.convert("L"), scale, extra)
@@ -2092,6 +2094,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
                 found_flags.append("table_rejected_crosses_text")
         return in_tables, in_lines, line_ink, body_flags, selection_safe, unruled, all_tables, found_flags
 
+    layer_start = len(doc.blocks)
     in_tables, in_lines, line_ink, body_flags, selection_safe, unruled, all_tables, found_flags = read_parts()
     # A page with a text layer keeps the rules' order: the order network joined two columns line by line on such
     # pages. It orders pages read by OCR only.
@@ -2122,6 +2125,24 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         flags = flags + ["ocr_short_for_ink"]
     if regions.get("redaction_boxes"):
         flags = flags + ["redaction_box"]
+    # Some scanners paint the opaque page (sometimes in strips) after all its text.
+    # Wait for the region pass too, so a page that already has a table stays untouched.
+    if (stats.image_coverage >= PAGE_IMAGE and not (tables or unruled or t_blocks or halves or rotated_blocks)
+            and not (layer.sideways or page.get_rotation() or stats.paths or regions.get("redaction_boxes"))
+            and ("text_layer_is_ocr" in flags or not stats.text_over_image)
+            and "coverage_mismatch" not in flags and not regions.get("layer_scan_rest_read")
+            and not any(b.kind == "table" for b in doc.blocks[layer_start:])
+            and compact_table_hint(built.lines) and not time_up(doc)):
+        from heocr.pdf.layer_numbers import recover as number_rows
+
+        segments = number_rows(lambda: layer_scan or _render(page), text.atoms, index, doc._rtl, repairs_on)
+        if segments and not time_up(doc):
+            moved = _replace_number_rows(doc, index, layer_start, segments, in_lines)
+            if moved:
+                in_tables += moved
+                in_lines -= moved
+                selection_safe = False
+                unruled = True
     headings = outlined_headings(page, layer, built.lines) if stats.paths and not time_up(doc) else []
     if headings:
         flags.append("pdf_outlined_heading_unread")
@@ -2206,6 +2227,41 @@ def _ocr_table_proposals(doc: Document, index: int, image, scale: float, grids, 
     merged = merge_proposals(grids, proposals, spans=lambda box: image_spans(gray, scale, box, INK_LEVEL))
     learned = merged[len(grids):]
     return learned, (["tableformer_tables"] if learned else [])
+
+
+def _replace_number_rows(doc, index, start, segments, in_lines):
+    """Retain the complete layer. Decline even a punctuation change from regrouping the lines."""
+    trial = copy.copy(doc)
+    trial.blocks = []
+    moved = 0
+    for segment in segments:
+        if segment.kind == "table":
+            _log_cell_repairs(trial, segment.block)
+            trial.blocks.append(segment.block)
+            moved += segment.chars
+        else:
+            read_t1(trial, index, build_lines(segment.atoms, default_rtl=doc._rtl))
+
+    def characters(blocks):
+        counts = Counter()
+        for block in blocks:
+            parts = [cell.text for row in block.cells for cell in row] if block.cells else [block.text]
+            counts.update(ch for part in parts for ch in part if not ch.isspace())
+        return counts
+
+    # Region OCR may already have inserted blocks between the original paragraphs.
+    # Preserve those readings and use the same placement rule among the new blocks.
+    before = doc.blocks[start:]
+    layer = [b for b in before if "from_image_region" not in b.flags]
+    if not 0 < moved <= in_lines or characters(trial.blocks) != characters(layer):
+        return 0
+    for block in before:
+        if "from_image_region" in block.flags:
+            trial.blocks.append(block)
+            if "reading_order_region_placed" in block.flags and block.bbox:
+                _place_region(trial, index, len(trial.blocks) - 1, block.bbox)
+    doc.blocks[start:] = trial.blocks
+    return moved
 
 
 def _read_region(doc: Document, index: int, atoms: list[Atom], tables, built: PageLines | None, repairs_on: bool,
