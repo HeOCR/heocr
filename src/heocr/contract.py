@@ -149,6 +149,7 @@ class Line:
     _form_mark_reading: tuple[str, str] | None = field(default=None, repr=False, compare=False)
     _form_grid_words: tuple[tuple[str, list[float]], ...] = field(default=(), repr=False, compare=False)
     _words: tuple[tuple[str, float], ...] = field(default=(), repr=False, compare=False)  # Tesseract's, with confidences, for a line model
+    _symbol_words: tuple = field(default=(), repr=False, compare=False, kw_only=True)  # OCR words until PDF boxes are back in page coordinates
     _scan_digits: tuple = field(default=(), repr=False, compare=False, kw_only=True)
     _inserted: bool = field(default=False, repr=False, compare=False)  # one of them was put in by another step (``OcrWord.inserted``)
     _scan_folio: bool = field(default=False, repr=False, compare=False, kw_only=True)  # line with a possible Hebrew folio

@@ -1,0 +1,1 @@
+- When a damaged PDF text layer is replaced by OCR, heocr keeps a clearly identified square or diamond at its matching position and flags uncertain matches for review.
