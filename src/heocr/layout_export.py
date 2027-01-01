@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from xml.etree.ElementTree import Element, SubElement, tostring
 
@@ -42,14 +43,27 @@ def to_hocr(doc, source):
     SubElement(head, "title").text = "HeOCR"
     SubElement(head, "meta", charset="utf-8")
     SubElement(head, "meta", name="ocr-system", content=f"HeOCR {__version__}")
-    SubElement(head, "meta", name="ocr-capabilities", content=_CAPABILITIES)
+    capabilities = SubElement(head, "meta", name="ocr-capabilities", content=_CAPABILITIES)
     SubElement(head, "meta", name="ocr-langs", content=" ".join(lang for lang, _ in languages) or "unknown")
     SubElement(head, "meta", name="ocr-scripts", content=" ".join(script for _, script in languages) or "unknown")
     SubElement(head, "meta", name="ocr-number-of-pages", content=str(len(doc.pages)))
     body = SubElement(root, "body")
-    for index, width, height, regions in pages(doc, source):
+    for record, (index, width, height, regions) in zip(doc.pages, pages(doc, source), strict=True):
         page = _element(body, "div", "ocr_page", f"page_{index + 1}", (0, 0, width, height))
-        page.set("title", f"{page.get('title')}; ppageno {index}")
+        title = f"{page.get('title')}; ppageno {index}"
+        # Only advertise a measured scan resolution for the original pixel grid.
+        dpi = record.signals.get("dpi")
+        if (
+            isinstance(dpi, (int, float))
+            and math.isfinite(dpi)
+            and round(dpi) > 0
+            and "dpi_assumed" not in record.flags
+            and "image_downscaled" not in record.flags
+            and record.signals.get("pixels") == [width, height]
+        ):
+            title += f"; scan_res {round(dpi)} {round(dpi)}"
+            capabilities.set("content", _CAPABILITIES + " ocrp_scan_res")
+        page.set("title", title)
         for bi, lines in enumerate(regions, 1):
             key = f"{index + 1}_{bi}"
             box = union(line.box for line in lines)

@@ -119,7 +119,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | Flag | Meaning and consumer action |
 |---|---|
 | `merged_above`, `merged_cell_has_text`, `span_capped` | Cell continues a vertical merge, has text under a merge, or a span was capped; inspect source and spans before rebuilding the table. |
-| `hidden_row`, `hidden_column` | Cell was in a hidden spreadsheet row/column; decide whether to include it. |
+| `hidden_row`, `hidden_column` | Cell was in a hidden spreadsheet row or column. Text and Markdown include it with a table notice by default. Use `xlsx_visible_only=True` to omit hidden Excel content from those two views. JSON retains it. |
 | `formula_not_cached`, `formula_error`, `shared_string_missing` | Cached formula result is missing or an error, or shared text is missing; inspect the workbook. |
 | `number_not_numeric`, `number_format_unknown` | Numeric value or format could not be interpreted; verify the original. |
 | `nested_table`, `image_not_read`, `hidden_text_dropped`, `white_text_dropped` | Nested or hidden content was flattened or omitted; inspect the source. |
@@ -140,7 +140,7 @@ heocr --download-model heocr-reader-table-v1.2   # cells of scanned tables (16.9
 heocr --download-model pointed                   # print with vowel marks (18.3 MB)
 ```
 
-When a document needed one and it is missing, `producer.missing_readers` in the record names it and gives its command. Install it and read the document again before you judge the result.
+When a document needs a reader that HeOCR cannot use, `producer.missing_readers` names it and gives its download command. If the file is missing or damaged, run that command. If the model is already installed, check that ONNX Runtime and NumPy are available. Then read the document again.
 
 TXT (`doc.text`, `-f text`, `.txt`), Markdown (`doc.markdown`, `-f markdown`, `.md`), DOCX (`heocr.write_docx`, `-f docx`, `.docx`), and the tables alone as XLSX (`heocr.write_xlsx`, `-f xlsx`, `.xlsx`) or CSV (`doc.tables_csv()`, `-f csv`, `.csv`) work with the GitHub install. DOCX creates an editable Word view. Keep JSON for the full record.
 

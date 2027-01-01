@@ -1,0 +1,1 @@
+- **ALTO and hOCR place words along turned lines.** On scans read sideways or upside down, HeOCR fits words in reading orientation and returns the boxes in the original image coordinates. A narrow sideways line can now hold all its words.

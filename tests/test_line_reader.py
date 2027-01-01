@@ -56,6 +56,19 @@ class WhereTest(unittest.TestCase):
             with self.subTest(case):
                 self.assertEqual(self.reads(**case), (None, None))
 
+    def test_pointed_lines_stay_only_for_the_modern_reader_on_a_scan_with_hidden_text(self):
+        behind = {"image_coverage": 1.0, "invisible_share": 1.0}
+        for lang, signals, stay in (("heocr_modern_measured", behind, True), ("heocr_modern_measured", {}, False),
+                                    ("heocr_literature", behind, False), ("heocr_pointed", behind, False)):
+            doc = SimpleNamespace(_ocr_settings=SCAN, _crnn=None, _photo=False, _rtl=True, _hybrid=None, _handwriting=None,
+                                  _table_proposer=None, _keep_points=False, options={})
+            with self.subTest(lang=lang, signals=signals), \
+                    mock.patch.object(reader, "engine_for", return_value=SimpleNamespace(lang=lang, psm=3)), \
+                    mock.patch("heocr.ocr.crnn.line_reader_for", return_value="ours"):
+                with reader._own_line_reader(doc, "T5", signals):
+                    self.assertIs(doc._keep_points, stay)
+                self.assertIs(doc._keep_points, False)
+
     def test_the_callers_own_line_model_stays(self):
         self.assertEqual(self.reads(given="theirs"), ("theirs", "theirs"))
         self.assertEqual(self.reads(given="theirs", photo=True), ("theirs", "theirs"))
