@@ -57,6 +57,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     unrotate_box,
 )
 from heocr.pdf import numberflags, ocrfound, ocrmerged, ocrretryfigures, ocrspots, regiontext
+from heocr.pdf import search_copy
 from heocr.pdf.across_columns import tables_without_columns
 from heocr.pdf.column_lists import cells_from_text, lists_in_columns, put_list
 from heocr.pdf.pdfium_lock import PDFIUM
@@ -157,6 +158,8 @@ class PageText:
     collapsed_mapping: int = 0
     misdrawn_digits: int = 0  # digits drawn by a font whose text map contradicts the font's own cmap (fontdigits)
     invisible: int = 0
+    search_runs: set[int] = field(default_factory=set)
+    unknown_runs: set[int] = field(default_factory=set)
     lone_surrogates: int = 0
     rotated: int = 0  # characters drawn at an angle (vertical or rotated text) and not built into lines
     rotated_atoms: list = field(default_factory=list)  # (Atom, angle in degrees in the page frame), for _rotated_blocks
@@ -323,6 +326,12 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
             place = ctypes.cast(obj, ctypes.c_void_p).value
             if place not in clipped_off:
                 clipped_off[place] = hidden(raw, obj)
+                if repair and not clipped_off[place]:
+                    ink = search_copy.ink(raw, obj, mode)
+                    if ink is False:
+                        out.search_runs.add(place)
+                    elif ink is None:
+                        out.unknown_runs.add(place)
             if clipped_off[place]:
                 if unmapped or not ch.isspace():
                     out.clipped += 1
@@ -2005,6 +2014,17 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         )
         doc.unread.append(Unread(scope="page", reason=f"class_{page_class}_no_route", page=index, detail=_NO_ROUTE[page_class]))
         return
+    # Decide between OCR and native text on the original layer. Only a native
+    # reading can interleave a search copy with the letters it describes.
+    if text.search_runs and not stats.images and doc.options.get("repairs", True):
+        omitted, conflicts = search_copy.remove_copies(text)
+        if omitted:
+            built = build_lines(text.atoms, ltr_document=not doc._rtl)
+            text.chars_total -= omitted
+            signals["pdf_search_copy_chars"] = omitted
+            if conflicts:
+                flags.append("pdf_search_copy_disagrees")
+                signals["pdf_search_copy_conflicts"] = conflicts
     # Ruled tables first: their characters go to cells, the rest to lines (D3b).
     rules = rulings(page, text.atoms) if stats.paths else ([], [])
     field_boxes = [] if not text.invisible and "text_layer_is_ocr" not in flags else None

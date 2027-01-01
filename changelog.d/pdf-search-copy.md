@@ -1,0 +1,1 @@
+- **Searchable PDFs.** HeOCR can keep a printed heading, label or amount once when hidden search text repeats it. The page record notes disagreements.
