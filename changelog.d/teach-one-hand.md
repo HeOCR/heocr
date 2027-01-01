@@ -1,0 +1,1 @@
+- **Try a personal handwriting reader.** Teach it from corrected lines and compare it with the standard reader before choosing it. Keep the corrected lines saved beside it on your computer. A new reader needs a short teaching session with those lines.
