@@ -1039,8 +1039,9 @@ The options, all keyword-only:
 
 On an OCR document with enough regular lines, Word uses an editable **ScanBody**
 paragraph style. HeOCR estimates the type size from the scan and does not
-recognise the original font. The writer
-rounds to half a point, between 8 and 16 pt. It uses minimum line spacing so
+recognise the original font. The writer rounds to half a point, between
+8 and 16 pt. When a scan reports a very small sheet, Word uses the usual
+12 pt body size if the recorded lines have room on A4 and there is no table. It uses minimum line spacing so
 vowel marks have room. A sustained change in print size and spacing can give
 a page a separate style. Headings, tables and the direction of each paragraph
 keep their own formatting.

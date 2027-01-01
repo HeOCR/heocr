@@ -69,12 +69,33 @@ def _continued(first, second):
                     for t in (a, b)))
 
 
+def _fit(style, height, lines, has_table):
+    ratio = A4_HEIGHT_TWIPS / (20 * height)
+    if ratio < 1:
+        return Measure(max(16, round(style.size * ratio)),
+                       10 * max(16, round(style.leading / 10 * ratio)))
+    # Some image-only PDFs describe a sheet much smaller than the paper
+    # used for editing. Enlarge only when the recorded lines fit on A4
+    # at ordinary body size with an inch at each end. A table needs its
+    # own space, which the line count cannot predict.
+    if ratio >= 1.5 and style.size < 24 and not has_table:
+        leading = max(style.leading, 300)  # at least 15 pt for the usual 12 pt body
+        if lines * leading <= A4_HEIGHT_TWIPS - 2 * 1440:
+            return Measure(24, leading)
+    return style
+
+
 def measure(doc) -> Layout | None:
     """Choose one style unless ample, consistent measurements show a size change."""
     if not doc.pages or any(page.route != "ocr" for page in doc.pages):
         return None
     blocks = defaultdict(list)
+    line_counts = defaultdict(int)
+    tables = set()
     for block in doc.blocks:
+        line_counts[block.page] += max(1, len(block.lines or ()))
+        if block.kind == "table":
+            tables.add(block.page)
         if block.kind == "text" and block.role == "body" and block.source == "ocr":
             blocks[block.page].append(block)
 
@@ -85,6 +106,9 @@ def measure(doc) -> Layout | None:
     for page in doc.pages:
         w, h = page.width, page.height
         if not (180 <= w < h) or {"ocr_page_turned", "hw_page_turned"} & set(page.flags):
+            continue
+        # A few fragments between stamps cannot establish the body style.
+        if "ocr_short_for_ink" in page.flags and (page.coverage.get("ink_outside_ocr_share") or 0) >= .5:
             continue
         usable.append(page.index)
         boxes, advances, pitches = [], [], []
@@ -130,12 +154,10 @@ def measure(doc) -> Layout | None:
     # Scale the chosen style, including an inherited one on a sparse page.
     # Ordinary A4 scans rounded to whole points keep the same half-points.
     for page in doc.pages:
-        if page.index not in names or page.height * 20 <= A4_HEIGHT_TWIPS:
+        if page.index not in names:
             continue
         style = styles[names[page.index]]
-        ratio = A4_HEIGHT_TWIPS / (20 * page.height)
-        fit = Measure(max(16, round(style.size * ratio)),
-                      10 * max(16, round(style.leading / 10 * ratio)))
+        fit = _fit(style, page.height, line_counts[page.index], page.index in tables)
         if fit != style:
             name = f"ScanBody{fit.size}L{fit.leading}"
             styles[name] = fit

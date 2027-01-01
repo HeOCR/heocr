@@ -70,6 +70,42 @@ class PrintSizeTest(unittest.TestCase):
         layout = measure(doc)
         self.assertEqual(layout.styles[layout.pages[1]].size, 16)
 
+    def test_small_scan_on_a4_has_room_for_readable_type(self):
+        doc = scan((3, 6, 8), count=40)
+        doc.pages[0].width, doc.pages[0].height = 260, 400
+        for line in doc.blocks[0].lines:
+            line.bbox[0] -= 320
+            line.bbox[2] -= 320
+        before = doc.to_json(), doc.markdown, doc.text
+        layout = measure(doc)
+        style = layout.styles[layout.pages[0]]
+        self.assertEqual((style.size, style.leading), (24, 300))
+        self.assertEqual(xml(doc).find(f".//{W}pgSz").get(W + "h"), "16838")
+        self.assertEqual(before, (doc.to_json(), doc.markdown, doc.text))
+
+        # A table can occupy the rest of the sheet.
+        doc.blocks.append(Block("table", cells=[[Cell("42")]], page=0))
+        layout = measure(doc)
+        self.assertEqual(layout.styles[layout.pages[0]].size, 16)
+
+    def test_dense_small_scan_keeps_its_measured_size(self):
+        doc = scan((3, 6, 7), count=68)
+        doc.pages[0].width, doc.pages[0].height = 330, 540
+        for line in doc.blocks[0].lines:
+            line.bbox[0] -= 260
+            line.bbox[2] -= 260
+        layout = measure(doc)
+        self.assertEqual(layout.styles[layout.pages[0]].size, 16)
+
+    def test_most_ink_outside_the_reading(self):
+        doc = scan((4.75, 9, 11))
+        doc.pages[0].flags.append("ocr_short_for_ink")
+        doc.pages[0].coverage["ink_outside_ocr_share"] = .6
+        self.assertIsNone(measure(doc))
+        self.assertNotIn("ScanBody", parts(doc)["word/styles.xml"])
+        doc.pages[0].coverage["ink_outside_ocr_share"] = .2
+        self.assertIsNotNone(measure(doc))
+
     def test_outliers_and_vowels(self):
         doc = scan((5, 10, 14))
         before = measure(doc).styles
