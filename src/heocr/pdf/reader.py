@@ -56,7 +56,7 @@ from heocr.ocr.regions import (  # noqa: F401  (re-exported for callers of the P
     text_rows,
     unrotate_box,
 )
-from heocr.pdf import numberflags, ocrfound, ocrmerged, ocrretryfigures, ocrspots, regiontext
+from heocr.pdf import line_numbers, numberflags, ocrfound, ocrmerged, ocrretryfigures, ocrspots, regiontext
 from heocr.pdf.across_columns import tables_without_columns
 from heocr.pdf.column_lists import cells_from_text, lists_in_columns, put_list
 from heocr.pdf.pdfium_lock import PDFIUM
@@ -1981,7 +1981,16 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     # T3 reaches here only with codes no rule recovered: whole-page OCR, as the plan says.
     needs_ocr = forced or page_class in OCR_CLASSES or page_class == "T3" or (page_class == "T2" and "reversed_after_line_building" in flags)
     if needs_ocr:
+        first = len(doc.blocks)
         _ocr_over_layer(doc, index, page, width, height, page_class, signals, text, flags)
+        # A broken letter map can still provide independent positions for
+        # printed digits. Require OCR to agree on both text and location.
+        if (_MARGIN_NUMBERS and doc._rtl and page_class == "T3" and not forced and not text.invisible
+                and stats.image_coverage < FIGURE_IMAGE and not page.get_rotation() and not frame_of(page).sideways
+                and doc.pages and doc.pages[-1].index == index and doc.pages[-1].route == "ocr"):
+            counters = line_numbers.counters(built.lines, width)
+            if counters and not (stats.paths and rulings(page, text.atoms)[1]):
+                doc.blocks[first:] = line_numbers.ocr_body(doc.blocks[first:], doc.pages[-1], counters)
         return
     # From here the page is read from its text layer, in the frame its positions are in (the page
     # as displayed, or the user frame when the layer is sideways on screen): the page's size is
@@ -2055,8 +2064,14 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     else:
         parts = [(None, text.atoms, tables)]
 
+    # Never treat a form field, a ruled cell or a spread's inner edge as a page margin.
+    counters = (line_numbers.counters(built.lines, width)
+                if doc._rtl and not (halves or tables or field_boxes or text.invisible or layer.sideways) else [])
+    margin_chars = 0
+
     def read_parts():
         """The page's parts read in order by the rules."""
+        nonlocal margin_chars
         in_tables = in_lines = line_ink = 0
         body_flags: list[str] = []
         selection_safe = True
@@ -2073,7 +2088,11 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
             pieces += [(half, part, None) for part in cut] if cut else [(half, Part(atoms, region_tables), built if half is None else None)]
         for half, part, lines_built in pieces:
             first = len(doc.blocks)
-            region = _read_region(doc, index, part.atoms, part.tables, lines_built, repairs_on, height)
+            region = _read_region(doc, index, part.atoms, part.tables, lines_built, repairs_on, height,
+                                  counters=counters if lines_built is built else ())
+            if region["margin"]:
+                signals["margin_line_numbers"] = [line_numbers.record(group) for group in region["margin"]]
+                margin_chars = sum(map(len, region["margin"]))
             if part.column:
                 region["selection_safe"] = False
                 if COLUMN_MAJOR not in body_flags:
@@ -2101,15 +2120,15 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     if short_tables:
         table_flags.append("table_short_number_rows")
         signals["table_short_number_rows"] = short_tables
-    read = in_lines + in_tables
+    read = in_lines + in_tables + margin_chars
     if rotated_blocks:
         # Rotated text (a vertical margin note) follows the page's body, read in its own frame.
         doc.blocks.extend(rotated_blocks)
         read += rotated_read
         flags = flags + ["rotated_text_read"]
-    # Silent loss check: every layer character ends up in a cell or in a line, never in neither.
+    # Account for each layer character once, in a cell, a line or the recorded margin.
     ink = sum(1 for a in text.atoms if not a.is_space)
-    placed_ink = in_tables + line_ink
+    placed_ink = in_tables + line_ink + margin_chars
     if placed_ink != ink:
         flags = flags + ["coverage_mismatch"]
     # Image regions are accounted on every class read through the text layer (T1, T2, T6). When
@@ -2152,6 +2171,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
                 "chars_read": read,
                 "chars_in_tables": in_tables,
                 "chars_in_lines": in_lines,
+                **({"chars_in_margin": margin_chars} if margin_chars else {}),
                 **regions,
                 "status": status,
                 "selection_safe": bool(selection_safe and not incomplete and not (
@@ -2208,8 +2228,12 @@ def _ocr_table_proposals(doc: Document, index: int, image, scale: float, grids, 
     return learned, (["tableformer_tables"] if learned else [])
 
 
+_MARGIN_NUMBERS = True
+_PROSE_TABLES = True
+
+
 def _read_region(doc: Document, index: int, atoms: list[Atom], tables, built: PageLines | None, repairs_on: bool,
-                 page_height: float | None = None) -> dict:
+                 page_height: float | None = None, *, counters=()) -> dict:
     """Read one region of a text-layer page (the page, or one half of a spread): ruled tables,
     side-by-side rows, then lines. Blocks are appended in reading order, tables by their top edge."""
     t_blocks, body_atoms, in_tables, rejected, grids = table_blocks(index, atoms, tables, doc._rtl, repairs_on)
@@ -2222,6 +2246,19 @@ def _read_region(doc: Document, index: int, atoms: list[Atom], tables, built: Pa
         in_tables += moved
     else:
         segments = [Segment("lines", body_atoms)]
+    margin = []
+    if counters:
+        digits = {id(a) for group in counters for a in group}
+        if _PROSE_TABLES:
+            segments = [Segment("lines", s.atoms) if s.kind == "table" and line_numbers.prose_table(s, digits)
+                        else s for s in segments]
+        if _MARGIN_NUMBERS and all(s.kind in ("lines", "rows") for s in segments):
+            # Rebuild from the source. A counter sometimes shared its line
+            # with the body, sometimes split it into several short rows.
+            margin = counters
+            prose = [a for a in body_atoms if id(a) not in digits]
+            built = build_lines(prose, default_rtl=doc._rtl)
+            segments = [Segment("lines", prose)]
     first = len(doc.blocks)
     in_lines = 0
     line_ink = 0
@@ -2255,6 +2292,7 @@ def _read_region(doc: Document, index: int, atoms: list[Atom], tables, built: Pa
         desnake(table)  # D3g: side-by-side blocks become one logical table, ruled or not
     _place_tables(doc, first, t_blocks)
     return {
+        "margin": margin,
         "in_tables": in_tables,
         "in_lines": in_lines,
         "line_ink": line_ink,
