@@ -946,19 +946,32 @@ def _stage(blocks, edits):
     return proposed, delta
 
 
+def _same_margin(line, other):
+    return not line.bbox or not other.bbox or abs(other.bbox[2] - line.bbox[2]) <= line.bbox[3] - line.bbox[1]
+
+
+def _near_label(line, other):
+    return (line.bbox and other.bbox and _same_margin(line, other)
+            and abs(other.bbox[1] - line.bbox[1]) <= 3 * (line.bbox[3] - line.bbox[1]))
+
+
 def _doubtful_openings(blocks, edits, openings, height):
     """Check a proposed opening against its own neighbours. A list elsewhere is not evidence against it."""
     labels = []
     doubtful = set()
+    confirmed = set()
+    marked_lines = set(openings)
     for block in blocks:
         for line in block.lines or ():
             added = id(line) in openings
             marked = block.role == "footnote" or any(m.opening for m in line._raised)
+            if marked:
+                marked_lines.add(id(line))
             if not added and not marked and (
                     block.role in {"header", "footer"} or not line.bbox or line.bbox[1] < height / 2):
                 continue
             text = edits.get(id(line), line.text).replace("\u200e", "").replace("\u200f", "")
-            first = re.match(r"^\s*[(\[]?([1-9]\d{0,2})(?:[.)\]](?!\d)|(?=\s|$))", text)
+            first = re.match(r"^\s*[(\[]?([1-9]\d{0,2})(?:[.:)\]](?!\d)|(?=\s|$))", text)
             if added and (not first or first[1] != openings[id(line)]):
                 doubtful.add(id(line))
             if not first:
@@ -968,22 +981,35 @@ def _doubtful_openings(blocks, edits, openings, height):
             rest = re.sub(r"\((?!\d{1,3}\))[^()]*\)", " ", text[first.end():])
             numbers = [first[1], *re.findall(r"(?<!\S)[(\[]?([1-9]\d{0,2})[)\]](?=\s|$)", rest)]
             labels.extend((line, int(number)) for number in numbers)
+            if not added and any(m.opening and m.sure and _numbers(m.text) == first[1] for m in line._raised):
+                confirmed.add(id(line))
 
     for i, (line, number) in enumerate(labels):
         if id(line) not in openings:
             continue
-        # An already printed copy is evidence even across columns. For order,
-        # compare only the closest opening at the same margin in each direction.
-        if any(j != i and other == number for j, (_, other) in enumerate(labels)):
-            doubtful.add(id(line))
+        # A neighbouring raised label that both readings saw establishes
+        # a local run. Distant list items and folios can reuse its numbers.
+        anchored = False
         for step in (-1, 1):
+            if 0 <= i + step < len(labels):
+                other, value = labels[i + step]
+                if id(other) in confirmed and value == number + step and _near_label(line, other):
+                    anchored = True
+
+        for step in (-1, 1):
+            nearest = True
             for j in range(i + step, len(labels) if step > 0 else -1, step):
                 near, value = labels[j]
-                if line.bbox and near.bbox and abs(near.bbox[2] - line.bbox[2]) > line.bbox[3] - line.bbox[1]:
+                aligned = _same_margin(line, near)
+                if anchored and aligned and id(near) not in marked_lines and not _near_label(line, near):
                     continue
-                if (value - number) * step <= 0:
+                # A duplicate matters even across columns. For order use the
+                # nearest opening at the same margin in each direction.
+                if value == number or (nearest and aligned and (value - number) * step <= 0):
                     doubtful.add(id(line))
-                break
+                    break
+                if aligned:
+                    nearest = False
     return doubtful
 
 

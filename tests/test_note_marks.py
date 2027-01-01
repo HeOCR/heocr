@@ -665,6 +665,22 @@ class PageOrderTest(unittest.TestCase):
             note_marks.apply(doc)
             self.assert_only_body_call(doc, before)
 
+    def test_a_confirmed_preceding_label_separates_notes_from_distant_lists(self):
+        for suffix in ("", ":", ")"):
+            doc = self.book()
+            for index, text, top in ((1, "2. סעיף", 620), (2, "1 ראו בספר", 870),
+                                     (3, suffix + " על עצי הגן", 890), (4, "2 המדור", 980)):
+                block = doc.blocks[index]
+                line = block.lines[0]
+                block.text = line.text = text
+                line.bbox = [80, top, 450, top + 15]
+            doc.blocks[2].lines[0]._raised = (note_marks.Raised("", "ראובספר", "1", opening=True),)
+            doc.blocks[3].lines[0]._raised = (note_marks.Raised("", "עלעציהגן", "2", opening=True),)
+            note_marks.apply(doc)
+            self.assertEqual(doc.blocks[3].text, "2" + suffix + " על עצי הגן")
+            self.assertEqual(doc.blocks[1].text, "2. סעיף")
+            self.assertEqual(doc.blocks[4].text, "2 המדור")
+
     def test_conflicting_openings_do_not_erase_a_body_call(self):
         for number in ("7", "6", "8"):
             with self.subTest(number=number):
