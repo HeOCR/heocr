@@ -1,5 +1,7 @@
 # heocr
 
+**🌐 Website: [heocr.org](https://heocr.org)**
+
 **An open pipeline for getting Hebrew text out of documents.**
 
 `heocr` looks at a document and works out what it is: its format, and for a PDF the state of each page's text layer. It then sends each part to the right tool:
@@ -115,6 +117,12 @@ own v2.0 line reader (18.3 MB) from Hugging Face and checks its SHA-256.
 Offline or under a time limit,
 HeOCR uses local files only: v2.0 if it is there, otherwise the bundled print reader. The older v1.0 and v1.1 files are no longer used. Use `--no-ocr-pointed` or `ocr_pointed=False`
 to keep the default model and skip both.
+
+Use `heocr --download-model fullypointed` once, then `heocr book.pdf --ocr-pointed fullypointed`
+or `heocr.extract("book.pdf", ocr_pointed="fullypointed")`. For scans of pages that are pointed throughout. On partly pointed pages it can leave marks out. For those, and for phone photos, keep the default reader.
+This selects [heocr-reader-fullypointed v1.0](https://huggingface.co/HeOCR/heocr-reader-fullypointed)
+only where HeOCR already reads pointed print. Detection stays the same. If the file is unavailable,
+HeOCR flags it and follows the usual pointed route.
 
 The sample misses most phone photos and pages that point only some words. So when it
 finds no sustained marks and the pointed line reader is installed
@@ -249,7 +257,7 @@ Every entry has a scope (`document`, `page` or `block`), a reason, and where pos
 | `ocr_route_unavailable`, `ocr_failed`, `ocr_found_no_text`, `ocr_short_for_ink` | Tesseract missing or failing, or a page whose ink, or on a photo whose text, OCR did not read |
 | `image_region_*`, `image_*` | Image regions and embedded images: not read, too small, or low confidence. A region whose text is already in the layer, or that is blank, is no loss: it is counted in the page's coverage (`image_regions_text_in_layer`, `image_regions_blank`), not here |
 | `table_row_ink_unread` | A table row with ink in its cells that OCR read none of |
-| `table_cell_unconfirmed` | A scanned table cell whose two readings (`heb` and the number model) differ, neither confident, or whose figure the readings disagree on (`table_cell_figures_differ`); the readings are kept in the cell |
+| `table_cell_unconfirmed` | A scanned table cell whose two readings (`heb` and the number model) differ, neither confident, or whose figure the readings disagree on (`table_cell_figures_differ`); the readings are kept in the cell. Also a broad mark read as a short label that the line reader does not confirm, or a thin letter or bar read from a straight line across the cell. Either can be a pen mark |
 | `table_cell_sign_unconfirmed` | A scanned table cell of one figure whose readings disagree on its plus or minus, and whose mark on the page doesn't tell; the readings are named |
 | `rotated_text_not_read` | Characters drawn at an angle other than vertical. Vertical text (90 or 270 degrees: a margin note, a stamp's caption) is read as its own lines after the page's body, flagged `rotated_text` |
 | `text_outside_page` | Characters drawn outside the page's visible box |
@@ -257,6 +265,21 @@ Every entry has a scope (`document`, `page` or `block`), a reason, and where pos
 | `page_limit`, `time_limit`, `sheet_truncated`, `html_truncated`, `merges_not_applied`, `image_too_large` | A limit was reached (below) |
 | `docx_unreadable`, `xlsx_unreadable`, `pptx_unreadable`, `html_unreadable`, `image_unreadable` | A file that does not parse |
 | `chart_not_read`, `smartart_not_read`, `xlsx_drawing_not_read`, `embedded_content_not_read` | Charts, drawings, frames and embedded objects |
+
+## Resuming a long PDF
+
+The CLI saves each finished page when you request at least ten pages of a PDF.
+After an interruption or a time limit, run the same command again. The message
+on standard error tells you which pages are safe and where they are stored.
+A changed file, engine version, model or option starts a new read. HeOCR runs
+the document-wide checks again, so the output covers the whole request.
+Give the reader enough time to finish at least one more page on each run.
+
+These files contain private text and layout evidence. They stay in the local
+user cache under `heocr/pdf-resume` and are removed after successful output.
+The next CLI read clears abandoned files after seven days of inactivity.
+Use `--no-resume` to skip saving and reusing pages. Short reads and Python
+library calls do not save pages.
 
 ## Limits
 

@@ -25,6 +25,7 @@ from heocr.docx.numbering import W, Numbering
 from heocr.ocr import OcrUnavailable, block_ocr, engine_for, unavailable_reason
 from heocr.ocr.regions import MAX_RENDER_PIXELS, MIN_REGION_PX, REGION_MIN_CONFIDENCE, RENDER_DPI, has_ink, short_for_ink, text_marks
 from heocr.docx.styles import Styles, toggle
+from heocr.docx.titles import mark_titles
 from heocr.docx.fields import cached_fields
 from heocr.office_text import OfficeText
 
@@ -60,8 +61,11 @@ def _open_image(data: bytes):
     try:
         image = Image.open(io.BytesIO(data))
         image.load()
-    except (UnidentifiedImageError, OSError, ValueError) as exc:
-        return None, 0, f"{type(exc).__name__}: not a raster format Pillow reads (EMF and WMF are not)"
+    except (UnidentifiedImageError, OSError, ValueError):
+        return None, 0, (
+            "HeOCR could not open this embedded image. "
+            "If you can see it in the document, save the image as a PNG and try that file."
+        )
     dpi = image.info.get("dpi", (RENDER_DPI, RENDER_DPI))[0] or RENDER_DPI
     dpi = round(min(max(float(dpi), 70.0), 600.0))  # PNG stores pixels per metre: 200 dpi reads as 199.9
     if image.mode in ("RGBA", "LA", "P"):
@@ -207,6 +211,7 @@ class _Reader:
         # calculated, so this counts only the breaks the markup itself states.
         self.page = 0
         self.page_breaks = False
+        self.title_paragraphs = {}
 
     def _part(self, rel_type: str) -> bytes | None:
         for _, typ, target in self.rels:
@@ -553,6 +558,9 @@ class _Reader:
                         )
                     )
                 start = end + 1
+            if (paged and len(segments) == 1 and len(out) == 1 and not self.styles.is_toc(pstyle)
+                    and p.find(W + "hyperlink") is None):
+                self.title_paragraphs[id(out[0])] = (p, pstyle)
             if paged and len(segments) > 1:
                 self.page += len(segments) - 1
                 self.page_breaks = True
@@ -678,6 +686,7 @@ class _Reader:
         root = ElementTree.fromstring(xml)
         body = root.find(W + "body")
         blocks = self.blocks(body, "body", paged=True) if body is not None else []
+        mark_titles(blocks, self.title_paragraphs, self.styles)
         if not self.page_breaks:
             # No explicit break anywhere: where Word's own flow puts the pages is not
             # known, so the blocks carry no page, as before.

@@ -279,6 +279,20 @@ class PageTest(unittest.TestCase):
         blocks = self.read(fitted=True, paragraph=paragraph)
         self.assertEqual([block.text for block in blocks if block.kind == "text"], [TITLE, TITLE, *paragraph])
 
+    def test_amount_check_sees_both_tables_after_the_edge_paragraph_is_released(self):
+        from heocr.ocr import amount_marks
+
+        paragraph = [ProseAtEdgeTest.first, ProseAtEdgeTest.second]
+        with patch.object(amount_marks, "check", wraps=amount_marks.check) as check:
+            blocks = self.read(fitted=True, paragraph=paragraph)
+        check.assert_called_once()
+        checked = check.call_args.args[1]
+        self.assertEqual([block.text for block in checked if block.kind == "text"], [TITLE, TITLE, *paragraph])
+        tables = [block for block in checked if block.kind == "table"]
+        self.assertEqual(tables, [block for block in blocks if block.kind == "table"])
+        self.assertEqual([[cell.text for row in table.cells for cell in row] for table in tables],
+                         [[value for row in [HEAD, *years(first, 8)] for value in row] for first in (1980, 1990)])
+
     def test_the_page_has_the_title_between_its_tables(self):
         blocks = self.read(fitted=True)
         self.assertEqual([block.kind for block in blocks], ["text", "table"] * 2)

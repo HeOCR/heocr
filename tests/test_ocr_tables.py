@@ -18,7 +18,7 @@ from unittest import mock
 
 import heocr
 from tests.synth.ink import word
-from tests.synth.pdf import PdfPage, make_pdf
+from tests.synth.pdf import PdfPage, TextLine, make_pdf
 from tests.test_plain_reread import without_plain_reread
 
 FAKE = [sys.executable, str(Path(__file__).parent / "synth" / "fake_tesseract.py")]
@@ -88,6 +88,28 @@ class OcrTableTest(unittest.TestCase):
     def calls(self, psm: str) -> int:
         lines = self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
         return sum(1 for line in lines if "--psm" in (a := json.loads(line)) and a[a.index("--psm") + 1] in psm.split("|"))
+
+    def test_hidden_latin_table_keeps_every_cell_in_left_to_right_order(self):
+        for copies, rows in (
+            (1, [["Product type", "Winter total sales", "Spring total sales"],
+                 ["White oak timber", "North branch 124", "East branch 275"],
+                 ["Red maple timber", "South branch 309", "West branch 486"]]),
+            (2, [["WAREN GRUPPE", "WINTER UMSATZ EURO", "FRUEHLING UMSATZ EURO"],
+                 ["WEISSER FEINER SAND", "LAGER NORD 125", "LAGER OST 310"],
+                 ["GRAUER GROBER KIES", "LAGER WEST 240", "LAGER SUED 875"]]),
+        ):
+            with self.subTest(header=rows[0]):
+                cells = {str(LEVELS[r][c]): value for r, row in enumerate(rows) for c, value in enumerate(row)}
+                (Path(self.tmp.name) / "cells.json").write_text(json.dumps(cells), encoding="utf-8")
+                lines = [TextLine(value, XS[c] + 10, 842 - YS[r] - 24, size=9, rtl=False)
+                         for r, row in enumerate(rows) for c, value in enumerate(row)]
+                page = PdfPage(lines=lines, invisible=True, rasters=[(0, 0, 595, 842, scan(LEVELS))])
+                doc = heocr.extract(make_pdf([page] * copies), tesseract=FAKE)
+                tables = [b for b in doc.blocks if b.kind == "table"]
+                self.assertEqual(len(tables), copies)
+                for table in tables:
+                    self.assertEqual(table.direction, "ltr")
+                    self.assertEqual([[cell.text for cell in row] for row in table.cells], rows)
 
     def test_table_in_a_scan_is_read_cell_by_cell(self) -> None:
         doc = heocr.extract(scanned_pdf(scan(LEVELS)), tesseract=FAKE)
@@ -443,6 +465,60 @@ class OcrTableTest(unittest.TestCase):
         self.assertEqual(len(rows), 1)  # only the middle row lost everything
         for got, want in zip(rows[0].bbox, [XS[0], YS[1], XS[-1], YS[2]]):
             self.assertAlmostEqual(got, want, delta=1.5)  # pixel rounding
+
+    def test_a_line_drawn_across_a_cell_is_ink_and_no_letters(self) -> None:
+        # A pen that strikes the cell out, or a printed divider the grid does not have. OCR reads letters in it, a 1 or a dash.
+        from PIL import ImageDraw
+
+        levels = [list(row) for row in LEVELS]
+        levels[1][1] = None
+        left, top, right, bottom = XS[1], YS[1], XS[2], YS[2]
+        middle = (left + right) / 2, (top + bottom) / 2
+        lines = {"side to side": (left + 5, middle[1], right - 5, middle[1]),
+                 "top to bottom": (middle[0], top + 4, middle[0] + 1, bottom - 4)}
+        for name, (x0, y0, x1, y1) in lines.items():
+            for text, kept, doubt in (("₪", False, False), ("| ה", False, False), ("1", True, False), ("—", True, False), ("ו", True, True)):
+                with self.subTest(name, text=text):
+                    Path(os.environ["FAKE_CELLS"]).write_text(json.dumps({**{str(k): v for k, v in TEXTS.items()}, "80": text}), encoding="utf-8")
+                    image = scan(levels)
+                    ImageDraw.Draw(image).line((px(x0), px(y0), px(x1), px(y1)), fill=80, width=2)
+                    doc = heocr.extract(scanned_pdf(image), tesseract=FAKE)
+                    (table,) = [b for b in doc.blocks if b.kind == "table"]
+                    cell = table.cells[1][1]
+                    self.assertEqual(cell.text, text if kept else "")
+                    self.assertEqual("ocr_empty_with_ink" in cell.flags, not kept)
+                    self.assertEqual("table_cell_unconfirmed" in cell.flags, doubt)
+                    self.assertEqual([u.reason for u in doc.unread], ["table_cell_unconfirmed"] * doubt)
+                    self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_a_stroke_from_rule_to_rule_is_never_silent(self) -> None:
+        # It is taken for a column line and splits its cell. It leans, so part of it stays in a half: ink, unlike a printed rule's edge.
+        from PIL import ImageDraw
+
+        from heocr.pdf.ocrtables import cells_with_a_line_of_their_own
+        from heocr.pdf.tables import Table
+
+        def table(xs, extra=None):
+            rows = []
+            for r in range(3):
+                here = sorted([*xs, *([extra] if extra and r == 1 else [])])
+                rows.append([{"box": [a, 40 * r, b, 40 * r + 40], "placeholder": False} for a, b in zip(here, here[1:])])
+            return Table([xs[0], 0, xs[-1], 120], rows)
+
+        self.assertEqual(cells_with_a_line_of_their_own(table([0, 100, 200])), set())
+        split = table([0, 100, 200], extra=150)
+        self.assertEqual(cells_with_a_line_of_their_own(split), {id(split.rows[1][1]), id(split.rows[1][2])})
+        self.assertEqual(cells_with_a_line_of_their_own(Table([0, 0, 1, 1], [])), set())
+
+        levels = [list(row) for row in LEVELS]
+        levels[1][1] = None
+        image = scan(levels)
+        middle = (XS[1] + XS[2]) / 2
+        ImageDraw.Draw(image).line((px(middle), px(YS[1]), px(middle + 2.5), px(YS[2])), fill=80, width=3)
+        doc = heocr.extract(scanned_pdf(image), tesseract=FAKE)
+        (found,) = [b for b in doc.blocks if b.kind == "table"]
+        here = [c for row in found.cells for c in row if c.bbox and c.bbox[0] < middle + 2 and c.bbox[2] > middle and abs(c.bbox[1] - YS[1]) < 3]
+        self.assertTrue(any(c.text or c.flags for c in here), [(c.text, c.flags) for c in here])
 
     def test_a_skewed_scan_is_deskewed_and_its_table_found(self) -> None:
         # set C office_scan_heavy: at a degree or more of skew a ruling leaves its pixel row before it

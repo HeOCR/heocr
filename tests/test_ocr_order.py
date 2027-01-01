@@ -171,6 +171,8 @@ class ParagraphOrderTest(unittest.TestCase):
 
 class ScannedParagraphOrderTest(unittest.TestCase):
     def test_scan_pdf_reorders_and_keeps_box_and_pass_provenance(self):
+        from tests.test_scan_behind_layer import garbage, rows as hidden_rows
+
         rows = ["level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"]
         # The last engine paragraph contains one line in each track.
         paragraphs = (
@@ -199,6 +201,13 @@ class ScannedParagraphOrderTest(unittest.TestCase):
                 options = {"ocr_model": "heb", "tesseract": FAKE, "check_numbers": False}
                 doc = heocr.extract(pdf, **options)
                 raster = heocr.extract(png.getvalue(), **options)
+                layered = make_pdf([PdfPage(lines=hidden_rows(garbage()), invisible=True, rasters=[(0, 0, 595, 842, image)])])
+                with patch("heocr.ocr.inkgaps.split_boxes") as split:
+                    scan = heocr.extract(layered, ocr_ink_gap_split=True, **options)
+                split.assert_not_called()
+        self.assertEqual(scan.pages[0].page_class, "T4")
+        self.assertEqual([b.text for b in scan.blocks], [b.text for b in raster.blocks])
+        self.assertNotIn("reading_order_ocr_disjoint_gaps_unverified", scan.pages[0].flags)
         self.assertEqual([b.text for b in doc.blocks], [
             "מבוא קצר\nהדלת נסגרת", "והשביל פנוי", "שלט מקומי\nנקודת מפגש", "עלייה במדרגות",
         ])

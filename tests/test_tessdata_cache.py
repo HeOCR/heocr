@@ -130,7 +130,7 @@ class CacheTest(unittest.TestCase):
         with _temporary_models():
             engine = _find(self.tessdata, self.model)
             self.assertTrue(engine.tessdata.name.startswith("heocr-tessdata-"))
-            self.assertEqual(engine.tessdata.parent, self.temp)
+            self.assertTrue(engine.tessdata.parent.samefile(self.temp))
             self.assertEqual((engine.tessdata / "made_up.traineddata").read_bytes(), BODY)
         self.assertEqual(self.temporary(), [])
         doc = heocr.extract(SCAN, tesseract=FAKE, ocr_model=str(self.model))
