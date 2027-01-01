@@ -19,7 +19,7 @@ def atoms(text, raised, *, height=15, lift=10):
     return out
 
 
-def scan(text="915%", raised=(0,), *, small_height=15, prefix=""):
+def scan(text="915%", raised=(0,), *, small_height=15, rise=3, prefix=""):
     image = Image.new("L", (720, 900), 255)
     draw = ImageDraw.Draw(image)
     rows = []
@@ -31,14 +31,18 @@ def scan(text="915%", raised=(0,), *, small_height=15, prefix=""):
             left = right - 18 * len(token)
             for i, ch in enumerate(token):
                 x = left + 18 * i
-                h = small_height if token == text and i in raised else 25
+                small = token == text and i in raised
+                h = small_height if small else 25
+                y = top - rise if small else top
                 if ch == "-":
                     draw.rectangle((x, top + 11, x + 11, top + 14), fill=0)
                 elif ch in ".,":
                     draw.rectangle((x, top + 21, x + 3, top + 24), fill=0)
                 else:
-                    draw.rectangle((x, top, x + 11, top + h - 1), fill=0)
-            words.append(OcrWord(token, [left, top, right, top + 25], 95))
+                    draw.rectangle((x, y, x + 11, y + h - 1), fill=0)
+            word_top = top - rise if token == text and raised else top
+            words.append(OcrWord(token, [left, word_top, right, top + 25], 95))
             right = left - 16
-        rows.append(OcrLine(sentence, [left, top, 640, top + 25], [95] * len(words), words=words))
+        box = [left, min(w.bbox[1] for w in words), 640, top + 25]
+        rows.append(OcrLine(sentence, box, [95] * len(words), words=words))
     return image, rows

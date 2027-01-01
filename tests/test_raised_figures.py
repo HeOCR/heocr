@@ -84,6 +84,33 @@ class RaisedFigures(unittest.TestCase):
         image, rows = scan("1984)-920%", (0, 1, 2, 3, 6), small_height=18)
         self.assertEqual(_review_word(image, rows[1].words[-1], "1984-920%"), UNCERTAIN)
 
+    def test_old_figures_with_a_shared_top_stay_whole(self):
+        for text, short in (("1876", (0,)), ("2358", (0, 1)), ("47.6", (0,)),
+                            ("19741", (4,)), ("315%", (0,))):
+            with self.subTest(text=text):
+                self.assert_scan(scan(text, short, rise=0), text)
+
+    def test_speck_below_a_digit_does_not_split_a_number(self):
+        image, rows = scan("46", ())
+        word = rows[1].words[-1]
+        x, _, _, bottom = word.bbox
+        image.putpixel((x + 24, bottom + 12), 0)
+        word.bbox[3] = bottom + 13
+        rows[1].bbox[3] = bottom + 13
+        self.assert_scan((image, rows), "46")
+
+    def test_note_must_clear_the_nearer_baseline_too(self):
+        # One tall digit makes the first look high against the lowest foot.
+        # The middle digit ends too close to the suspected note.
+        image, rows = scan("347", (0,), small_height=16, rise=1)
+        x, _, _, bottom = rows[1].words[-1].bbox
+        image.paste(255, (x + 18, bottom - 3, x + 30, bottom))
+        self.assert_scan((image, rows), "347")
+
+    def test_raised_note_on_either_side_of_a_year(self):
+        self.assert_scan(scan("81876", (0,)), "1876 8", changed=True)
+        self.assert_scan(scan("18768", (4,)), "8 1876", changed=True)
+
     def test_scan_record(self):
         for enabled, height, expected in ((True, 15, "15% 9"), (False, 15, "915%"), (True, 21, "915%")):
             self.assert_scan(scan(small_height=height), expected, enabled=enabled,
