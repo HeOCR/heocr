@@ -125,10 +125,22 @@ Only `body` (and `textbox`) make up `doc.text`'s main flow. The other roles foll
 |---|---|
 | `text_layer` | A PDF's own text layer |
 | `office_xml` | A native DOCX, XLSX or PPTX. `tool` names the reader. |
+| `textutil` | Text only, from DOC or RTF on macOS without LibreOffice. The record carries `textutil_text_only` and identifies the system utility in `options.convert` and `producer.components`. |
 | `converted_docx`, `converted_xlsx`, `converted_pptx` | A DOC, RTF, ODT, ODS, XLS, ODP or PPT, converted by LibreOffice first |
-| `html` | A web page |
+| `html` | A web page or the HTML body of a message |
+| `email` | Saved message headers, plain text, attachment notices and included attachment text |
 | `ocr` | OCR (`tool` names the engine; `ocr` gives its settings and confidence) |
 | `none` | Nothing was read (with an unread entry) |
+
+**Saved mail.** For `eml` and `msg`, `options.email_attachments` records the choice.
+The `email_headers` block comes before the body. Plain body and quoted blocks
+carry `email_body` and `email_quote`. HTML keeps its own block kinds. Each
+`email_attachment` block identifies a file. With reading disabled the document
+flags `email_attachments_not_read`. With reading enabled, structured documents
+contribute their text in `email_attachment_body` blocks. Nested messages use
+the same header and body flags. Check `email_header_damaged`, `encoding_assumed`
+and `undecodable_bytes_replaced` for uncertain input. Legacy Hebrew may flag
+`email_visual_order` or `email_explicit_direction`.
 
 **Headings across a page break.** With `join_tables` (`--join-tables`), a heading left at the very bottom of a page
 is linked to the paragraph that opens the next page, which it introduces. The heading is a `heading` block, or one
@@ -143,6 +155,12 @@ number, from 1) and `part` (0 for the heading, 1 for the paragraph). It is not a
 With document roles enabled, a PDF margin footnote can also link through
 reciprocal on-page number annotations. The structured record holds the marker
 as a `note_refs` entry. The plain reading keeps the original printed text.
+
+### EPUB
+
+EPUB text uses the HTML source. A block or table cell can carry `links`, each with a zero-based `start`, exclusive `end` and `href`. Local destinations use generated fragment identifiers listed in a block's `anchors`. Explicit notes also use `note_refs`. The identifiers apply within this record only. There are no synthetic page numbers.
+
+`epub_encrypted`, `epub_too_large` and `epub_unreadable` identify refused books. For incomplete books, check `epub_missing_part`, `epub_unreadable_part`, `epub_unsupported_part` and `epub_link_unresolved` as well as the ordinary HTML and image diagnostics.
 
 ### Adapting emitted Office reader output
 
@@ -199,7 +217,12 @@ such as `(A7)`.
 - A Word `note_refs` entry has a `kind`, the linked note's `id` and an
   `offset` in the block or cell text. The offset can equal the text length
   for a reference at the end. The note body has the same `note_id` and
-  its own note role.
+  its own note role. Plain text inserts the recorded key in brackets at
+  that offset, before flattening a table cell or adding a list label.
+  A footnote uses `[1]`, an endnote `[e1]`. The same key introduces the
+  note once, even across several paragraphs. These are the identifiers
+  used by Markdown. Word can display a different sequence or a custom mark.
+  The block and cell text in the record do not gain any digits.
 
 ### PowerPoint text boxes
 
@@ -228,6 +251,12 @@ tables used by other exports.
 With `--xlsx-split-tables` or `heocr.extract(..., xlsx_split_tables=True)`, each block of rows between empty rows of a sheet is a table block of its own (flag `split_at_empty_rows`), with the columns that block uses. A merged range that covers rows on both sides of a gap keeps them together. By default a sheet is one table block with its empty rows left out.
 
 ### Excel merged ranges
+
+Plain text and Markdown leave blank positions inside merged ranges so
+values after a heading stay in their columns. The record keeps its compact
+grid by default. Hidden rows, columns or sheets, truncated sheets, overlapping
+merges and ranges that would more than double either dimension keep the
+compact copy. Empty gaps outside a merge stay compact.
 
 With `--xlsx-merge-spans` or `heocr.extract(..., xlsx_merge_spans=True)`, the
 native XLSX reader keeps otherwise empty rows and columns inside declared
@@ -417,6 +446,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
 - **Office and web:**
   - `hidden_text_dropped`, `white_text_dropped`, `hidden_rows_read`, `hidden_columns_read`, `hidden_sheets_read`, `hidden_slides_read`, `hidden_slides_not_read`;
   - `converted_by_libreoffice`;
+  - `html_archive_root` (the first HTML part of a saved browser archive was read locally, with no other parts fetched or opened),
   - `html_nesting_flattened`, `group_depth_flattened`;
   - `site_menu`, `site_footer_menu`, `browser_print`.
 - **Furniture and structure:** `page_furniture`, `columns_were_page_furniture`, `section_number_joined`.
@@ -435,8 +465,11 @@ Reasons are an open list. Those in use:
 
 | Reason | When |
 |---|---|
-| `format_not_supported` | A format with no route (EPUB, email, archives). For recognised email (`eml`, `msg`), the detail suggests printing to PDF and opening attachments separately. |
+| `format_not_supported` | A format with no route, such as a generic ZIP archive |
+| `email_too_large`, `email_unreadable`, `email_body_not_read` | The message exceeds the limit, is damaged, or lacks a supported body |
+| `email_attachment_limit`, `email_attachment_not_read`, `email_embedded_object`, `email_image_limit` | A limit, unsupported object or incomplete attachment reading |
 | `pdf_encrypted`, `pdf_unreadable`, `docx_unreadable`, `xlsx_unreadable`, `pptx_unreadable`, `html_unreadable`, `image_unreadable` | A file that does not open or parse |
+| `office_text_only` | The Mac text reader cannot preserve tables, notes or fields. When it detects embedded pictures, the same warning uses `image_not_read` and explains both losses. |
 | `converter_unavailable`, `conversion_failed`, `conversion_timeout` | LibreOffice missing, refusing the file, or stopped at its time limit |
 | `ocr_route_unavailable`, `ocr_failed`, `ocr_found_no_text`, `ocr_short_for_ink` | Tesseract missing or failing, or a page whose ink OCR did not read. A photo whose words average a confidence under 70 has it too. On a photo read piece by piece (`ocr_photo_pieces`), `ocr_short_for_ink` is about the text that was found, not the ink: at least a tenth of it, by length, gave no words or only doubtful ones |
 | `ocr_skipped_no_ink` | OCR is enabled, and a standalone image or frame has next to no ink and no marks shaped like letters or digits. A page with a few of them, such as a page number, is read (page signal `few_text_marks`: how many) |
@@ -470,6 +503,7 @@ Reasons are an open list. Those in use:
 | `html_rendered_by_script`, `html_too_large`, `html_truncated` | A web page filled in by JavaScript, or over a limit |
 | `page_limit`, `sheet_truncated`, `merges_not_applied`, `sheet_missing`, `sheet_not_read`, `slide_missing` | A limit reached, or a part missing |
 | `hidden_slide_not_read` | A PowerPoint slide hidden in the presentation, left out as PowerPoint leaves it out of a print or export; `pptx_hidden_slides` reads it |
+| `off_slide_title` | A single-paragraph PowerPoint title inherits a box entirely above the slide, with at least its own height of clearance. Its text is left out. |
 | `time_limit` | The document's time limit (`time_limit`) was reached: the pages, frames or embedded images not yet read |
 | `chart_not_read`, `smartart_not_read`, `xlsx_drawing_not_read`, `embedded_content_not_read`, `docx_altchunk_not_read` | Charts, drawings and embedded objects |
 

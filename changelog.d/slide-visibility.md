@@ -1,0 +1,1 @@
+- **PowerPoint follows the visible slide more closely.** A narrow label above a wider paragraph in a single column stays with its text. Picture readings leave out lines wholly outside a crop. A title parked above the slide by its layout is reported separately.

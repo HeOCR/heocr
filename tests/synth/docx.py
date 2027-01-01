@@ -197,6 +197,9 @@ class Docx:
     extra_parts: dict[str, bytes] = field(default_factory=dict)
     images: list[bytes] = field(default_factory=list)  # embedded as word/media/image<n>, relationship rIdImg<n>
 
+    final_section: str | None = None
+    settings: str = ""
+
     def build(self) -> bytes:
         rels = []
         content_types = [
@@ -244,6 +247,10 @@ class Docx:
                 tag = "hdr" if kind == "header" else "ftr"
                 rid = add(f"{kind}{i}.xml", kind, f'<?xml version="1.0" encoding="UTF-8"?><w:{tag} {NS}>{para(text)}</w:{tag}>')
                 sect += f'<w:{kind}Reference w:type="default" r:id="{rid}"/>'
+        if self.settings:
+            add("settings.xml", "settings", f"<w:settings {NS}>{self.settings}</w:settings>")
+        if self.final_section is not None:
+            sect = self.final_section
         document = (
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {NS}><w:body>'
             + "".join(self.body)

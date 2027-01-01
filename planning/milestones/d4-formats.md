@@ -77,7 +77,10 @@ On the dev split, measured by me (counts only):
 
 - **The VLM route** (D2g) waits for eval's registration of the bake-off.
 - **Tables in image regions on text-layer pages,** and the 376 pages still flagged `reading_order_unresolved_columns`, are D3 follow-ups. They are planned after D4, each with its own guard.
-- **EPUB, email (EML, MSG) and archives:** identified, not read. Each would come with its own plan.
+- **D4p — Saved email (EML and MSG).** Read a local message, select one body,
+  preserve quoted replies and resolve inline pictures locally. List attachments
+  by default and bound opt-in reading across nested messages. Archives and
+  mailbox access remain outside this route.
 - **The first PyPI release** is D5, after the D-bench gate.
 
 ## Status (2026-11-17, main `a66eebd`)
@@ -129,6 +132,10 @@ rendered cell reading and the existing offset and grid conventions.
 
 Record the count of consecutive leading rows Word repeats across pages.
 Preserve the table's cell text, spans and order.
+
+## D4o — EPUB through the HTML reader
+
+Read unencrypted reflowable EPUB chapters in spine order. Preserve headings, links and explicitly linked notes. Keep pictures on the local HTML image route, record missing content and apply the Office ZIP bounds.
 
 ## D4m — Keep Word headings with their text across page breaks
 

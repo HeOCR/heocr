@@ -1,0 +1,1 @@
+- **Word text follows the visible document.** HeOCR skips unused running headers and footers, reads the visible part of cropped DOCX pictures and puts bracketed footnote and endnote calls in plain text.

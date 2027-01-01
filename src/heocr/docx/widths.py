@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from heocr import office_switches
+
 import math
 import re
+import unicodedata
+import warnings
 from dataclasses import dataclass
 from statistics import median
 
@@ -57,10 +61,19 @@ def _distribute(weights: list[float], minimum: list[int], available: int) -> lis
     return widths
 
 
-def layout(rows, *, allow_landscape: bool = True) -> Layout:
+def _words(text: str):
+    # Ignore non-spacing points. A hyphen, slash or underscore already offers
+    # a place to wrap. Size the longest word, not the whole phrase or URL.
+    plain = "".join(c for c in text if unicodedata.category(c) != "Mn")
+    for word in re.finditer(r"[^\W\d_]+", plain):
+        yield sum(.35 if c in "ויזןilIjt" else 1. if c in "MWmwש" else .7 for c in word[0])
+
+
+def layout(rows, *, allow_landscape: bool = True, spreadsheet: bool = False) -> Layout:
     columns = max(sum(span for _, _, span in row) for row in rows)
     samples = [[] for _ in range(columns)]
     numbers = {}
+    words = {}
     for row in rows:
         col = 0
         for kind, cell, span in row:
@@ -69,8 +82,12 @@ def layout(rows, *, allow_landscape: bool = True) -> Layout:
                     width = cell.bbox[2] - cell.bbox[0]
                     if math.isfinite(width) and 0 < width < 1e7:
                         samples[col].append(width)
+                key = col, span
+                if spreadsheet and office_switches.SHEET_WIDTHS:
+                    longest = max(_words(cell.text), default=0.)
+                    if longest:
+                        words[key] = max(words.get(key, 0.), longest)
                 for match in _NUMBER.finditer(cell.text):
-                    key = col, span
                     numbers[key] = max(numbers.get(key, 0.), _length(match[0]))
             col += span
 
@@ -79,11 +96,15 @@ def layout(rows, *, allow_landscape: bool = True) -> Layout:
     default = median(known) if known else 1.
     weights = [w or default for w in measured]
 
-    def minimum(points):
+    def minimum(points, *, prose=True):
         # Space for a few letters even in a column with no numbers. A merged
         # value needs room across its span, not in every column it covers.
         widths = [points * 32 + 2 * _MARGIN] * columns
-        for (start, span), length in sorted(numbers.items(), key=lambda item: item[0][1]):
+        lengths = numbers.copy()
+        if prose:
+            for key, length in words.items():
+                lengths[key] = max(lengths.get(key, 0.), length)
+        for (start, span), length in sorted(lengths.items(), key=lambda item: item[0][1]):
             need = math.ceil(points * 20 * length) + 2 * _MARGIN + 32
             deficit = need - sum(widths[start:start + span])
             if deficit > 0:
@@ -103,4 +124,10 @@ def layout(rows, *, allow_landscape: bool = True) -> Layout:
     while points > 7 and sum(widths) > available:
         points -= 1
         widths = minimum(points)
+    if words and sum(widths) > available:
+        warnings.warn("This spreadsheet does not fit on the Word page. Some words may wrap "
+                      "inside a cell. Save as Excel for the full width.", stacklevel=3)
+        # Give spare space to prose, keeping the existing numeric minima.
+        weights = widths
+        widths = minimum(points, prose=False)
     return Layout(_distribute(weights, widths, available), wide, points, True)

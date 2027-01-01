@@ -30,7 +30,7 @@ python scripts/fetch_models.py --check-sdist dist/heocr-*.tar.gz
 
 Install the verified wheel in a fresh environment. On an inked OCR page, check `ocr.model_route.model` and `producer.components["tesseract:heocr_modern_measured.traineddata"]` in the JSON record. The SHA-256 pins are in [the registry](../src/heocr/models.py).
 
-Pip installs the [core dependencies](../pyproject.toml) along with heocr. It reads text-layer PDFs, DOCX, XLSX, PPTX and HTML on its own. Two optional programs add the rest:
+Pip installs the [core dependencies](../pyproject.toml) along with heocr. It reads text-layer PDFs, DOCX, XLSX, PPTX, HTML, EML and MSG on its own. Two optional programs add the rest:
 - **Tesseract,** for scans, images and image regions;
 - **LibreOffice,** for DOC, RTF, ODT, ODS, XLS, ODP and PPT.
 
@@ -41,6 +41,14 @@ Without them, heocr still runs: the parts that need them are reported in `unread
 Use `heocr FILE.docx --no-convert -o result.json` for native Word files and
 the same command for `.pptx` or `.xlsx`. The Python equivalent is
 `heocr.extract(path, convert=False)`. All three use the same record as PDF.
+
+Word headers and footers appear once at the end. First-page and even-page
+variants are included only when enabled in a section that uses them.
+For pictures in native DOCX, OCR uses the visible crop when it can be determined.
+An invalid crop leaves the full picture available to OCR. For converted files,
+HeOCR keeps the full picture because conversion can lose other placements of
+the same picture, including the foot of a letterhead.
+
 Word paragraphs and tables follow the document flow. PowerPoint follows the
 slide list, then positions text shapes within each slide. Excel follows the
 workbook's sheet order and the sheet's start column. Word footnotes, slide
@@ -62,6 +70,10 @@ affected table. For a copy of the visible cells, use
 JSON and other exports still include the hidden data. See
 [Excel visibility](record.md#excel-visibility) before sharing a copy.
 In PowerPoint, a tall picture beside stacked text boxes can overlap both rows. When consecutive text boxes share a column and are vertically separate, their text runs from the top box down. A nested bullet carries its extra depth in `level`. Word indents the label and its text together, up to eight additional steps.
+
+### EPUB books
+
+Open an unencrypted EPUB with the same command or Python API as a saved web page. HeOCR follows the book's reading order. Markdown keeps headings, links and linked notes. Pictures inside the book use the HTML image reader. External resources are never fetched and scripts never run. Check the unread entries for missing chapters, pictures and unresolved targets. Fixed-layout pages are read as HTML where available. Their visual placement is not reproduced.
 
 ### Tesseract
 
@@ -103,6 +115,8 @@ brew install --cask libreoffice
 ```
 
 heocr also finds it in `/Applications`.
+
+Without LibreOffice, macOS can still read text from DOC and RTF. HeOCR uses the built-in `textutil` in a sandbox and warns that tables, notes and fields lose their structure. It cannot read pictures this way. For an editable version, open the original in Word or LibreOffice and save a DOCX copy. `--no-convert` disables both routes. An explicitly configured converter or a failed LibreOffice conversion never triggers this fallback.
 
 **Debian and Ubuntu:**
 
@@ -978,6 +992,26 @@ can have different costs. Local routes use $0 in API charges and still use CPU
 time. Use the dry run for the conservative reservation and check each
 successful page's `signals.ocr_hybrid_usage.list_price_usd` in the JSON record for its
 reported token cost.
+
+## A saved email
+
+Run `heocr letter.eml` or `heocr letter.msg` on a single saved message. HeOCR
+shows From, To, Cc, Date and Subject when present, then one body including
+earlier replies. It prefers plain text when the HTML adds no content.
+Pictures referenced by content ID use the same local OCR as pictures in
+web pages. External images, scripts and links are never loaded.
+
+Each attachment has a line with its name, type and decoded byte count.
+To include supported attachment text, use `heocr letter.eml --email-attachments`
+or `heocr.extract("letter.eml", email_attachments=True)`. This does not save
+files, run an Office converter or contact a server. For a separate structured
+record, save the attachment yourself and read it as a document.
+
+The message limit is 64 MiB. Attachment reading shares a budget of 32 files,
+32 MiB and two levels, plus the document's page and time limits. Look at
+`unread` in JSON for incomplete readings. Outlook messages with only a
+compressed rich-text body and embedded Outlook objects need a separate
+export to EML or PDF. There is no mailbox or account access.
 
 ## From Python
 

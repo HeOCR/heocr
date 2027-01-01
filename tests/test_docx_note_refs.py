@@ -1,7 +1,7 @@
 import unittest
 
 import heocr
-from tests.synth.docx import Docx, para
+from tests.synth.docx import Docx, para, table
 
 FOOT = '<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="1"/></w:r>'
 END = '<w:r><w:rPr><w:rStyle w:val="EndnoteReference"/></w:rPr><w:endnoteReference w:id="2"/></w:r>'
@@ -21,7 +21,9 @@ class NoteRefTest(unittest.TestCase):
         self.assertIn("ראו את ההערה[^1] ואת זו[^e2] בסוף", md)
         self.assertIn("[^1]: הערת שוליים", md)
         self.assertIn("[^e2]: הערת סיום", md)
-        self.assertEqual(doc.text.splitlines()[0], "ראו את ההערה ואת זו בסוף")  # the plain text stays clean
+        self.assertEqual(doc.text.splitlines()[0], "ראו את ההערה[1] ואת זו[e2] בסוף")
+        self.assertIn("[1] הערת שוליים", doc.text)
+        self.assertIn("[e2] הערת סיום", doc.text)
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
     def test_offsets_follow_direction_mark_removal(self) -> None:
@@ -30,6 +32,36 @@ class NoteRefTest(unittest.TestCase):
         self.assertEqual(doc.blocks[0].note_refs[0]["offset"], 9)
         off = heocr.extract(Docx(body=[para("בסעיף ‏2.2", FOOT, " להלן")], footnotes={1: "x"}).build(), repairs=False)
         self.assertEqual(off.blocks[0].note_refs[0]["offset"], 10)
+
+    def test_amount_and_word_stay_separate_from_the_call(self) -> None:
+        doc = self.doc("מחיר 120.50", FOOT, " שקל", END, ".")
+        before = doc.to_json(), doc.markdown, doc.to_docx()
+        self.assertEqual(doc.text.splitlines()[0], "מחיר 120.50[1] שקל[e2].")
+        self.assertEqual(doc.blocks[0].text, "מחיר 120.50 שקל.")
+        self.assertEqual((doc.to_json(), doc.markdown, doc.to_docx()), before)
+
+    def test_table_amount_and_same_offset_calls(self) -> None:
+        d = Docx(body=[table([["מחיר", "17"]]).replace("17</w:t></w:r>", "17</w:t></w:r>" + FOOT + END)],
+                 footnotes={1: "הסבר"}, endnotes={2: "מקור"})
+        doc = heocr.extract(d.build())
+        self.assertEqual(doc.text.splitlines()[0], "מחיר | 17[1][e2]")
+        self.assertEqual(doc.blocks[0].cells[0][1].text, "17")
+        self.assertNotIn("[1]", doc.tables_csv()[0])
+        self.assertIn("17", doc.tables_csv()[0])
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_called_empty_note_prints_only_its_label(self) -> None:
+        d = Docx(body=[para("דוגמה", FOOT)], footnotes={1: "", 2: ""})
+        doc = heocr.extract(d.build())
+        self.assertEqual(doc.text, "דוגמה[1]\n\n--- Footnotes ---\n[1]\n")
+        self.assertEqual(len(doc.blocks), 1)
+        self.assertNotIn("[^1]:", doc.markdown)
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_non_word_record_keeps_its_existing_call(self) -> None:
+        doc = self.doc("מחיר 17", FOOT)
+        doc.format = "pdf"
+        self.assertEqual(doc.text.splitlines()[0], "מחיר 17")
 
     def test_invalid_offset_is_rejected(self) -> None:
         payload = self.doc("טקסט", FOOT).to_dict()

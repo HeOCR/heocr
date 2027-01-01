@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from heocr import office_switches
+
 import hashlib
 import math
 import os
@@ -78,13 +80,17 @@ def _readers() -> dict[str, Reader]:
     """Formats with a route, mapped to the reader that fills a Document in place."""
     from heocr.convert import CONVERSIONS, read_converted
     from heocr.docx.reader import read_docx
+    from heocr.epub import read_epub
     from heocr.htmlread import read_html
     from heocr.images import read_image
     from heocr.pdf.reader import read_pdf
     from heocr.pptx import read_pptx
     from heocr.xlsx import read_xlsx
 
-    return {"docx": read_docx, "pdf": read_pdf, "html": read_html, "xlsx": read_xlsx, "pptx": read_pptx, **{fmt: read_converted for fmt in CONVERSIONS}, **{fmt: read_image for fmt in IMAGE_FORMATS}}
+    readers = {"docx": read_docx, "pdf": read_pdf, "html": read_html, "xlsx": read_xlsx, "pptx": read_pptx, **{fmt: read_converted for fmt in CONVERSIONS}, **{fmt: read_image for fmt in IMAGE_FORMATS}}
+    if office_switches.EPUB:
+        readers["epub"] = read_epub
+    return readers
 
 
 def extract(
@@ -188,6 +194,7 @@ def extract(
     join_paragraphs: bool = True,
     pptx_text_boxes: bool = True,
     pptx_hidden_slides: bool = False,
+    email_attachments: bool = False,
     xlsx_merge_spans: bool = False,
     xlsx_split_tables: bool = False,
     xlsx_visible_only: bool = False,
@@ -196,6 +203,9 @@ def extract(
     _ocr_fallback_to_stock: bool = False,
 ) -> Document:
     """Read a document and return its ``heocr_document.v1`` record.
+
+    For saved email, ``email_attachments=True`` reads supported attachments after the body.
+    Otherwise only attachment names, MIME types and byte counts are included.
 
     ``source`` is a file path or the file's bytes. The format is decided from the
     content, never from the file name, and the file name is not recorded.
@@ -484,9 +494,8 @@ def extract(
     how many of how many. It is called on the thread that called ``extract``, and the reading waits for it. It carries no
     text, and the record is the same with and without it. When it returns False the reading stops with ``heocr.Cancelled``.
     """
-    from heocr import _updates
+    from heocr import _updates, office_switches
 
-    _updates.check()
     started = contract._now()
     if not isinstance(ocr_pointed, bool) and ocr_pointed != "fullypointed":
         raise ValueError('ocr_pointed must be True, False or "fullypointed"')
@@ -727,6 +736,8 @@ def extract(
     if crnn_model is not None and (not ocr or ocr_lang != DEFAULT_LANG):
         raise ValueError("CRNN needs Hebrew OCR (ocr_lang='heb')")
     kind = identify(body)
+    if kind.format not in ("eml", "msg") and not _updates.offline.get():
+        _updates.check()
     if handwriting_nc_line and kind.format not in IMAGE_FORMATS:
         raise ValueError("handwriting_nc_line needs a single-frame image")
     phone_profile = None
@@ -1074,6 +1085,12 @@ def extract(
         doc.options["convert"] = {"engine": "libreoffice", "to": CONVERSIONS[kind.format][1]} if convert else False
         doc._convert_settings = {"cmd": soffice, "timeout": convert_timeout or CONVERT_TIMEOUT} if convert else None
     reader = _readers().get(kind.format)
+    if office_switches.SAVED_MAIL and kind.format in ("eml", "msg"):
+        from heocr.mail import read_email
+
+        doc.options["email_attachments"] = email_attachments
+        reader = read_email
+        routes.born_digital(doc)
     if reader is None:
         detail = f"no route for format {kind.format!r} yet"
         if kind.format == "empty":
@@ -1102,7 +1119,7 @@ def extract(
     doc._hybrid = hybrid
     if ocr and form_acceptance and kind.format in ("pdf", *IMAGE_FORMATS):
         doc._form_catalog = _catalog(form_templates)
-    if kind.format in ("docx", "xlsx", "pptx", "html", *CONVERSIONS):
+    if kind.format in ("docx", "xlsx", "pptx", "html", *CONVERSIONS) or kind.format == "epub":
         routes.born_digital(doc)
     read_as = CONVERSIONS[kind.format][1] if kind.format in CONVERSIONS else kind.format  # PPT and ODP are read as PPTX, ...
     doc._pptx_text_boxes = pptx_text_boxes and read_as == "pptx"

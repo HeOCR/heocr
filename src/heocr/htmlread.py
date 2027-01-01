@@ -40,7 +40,8 @@ from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
 from urllib.parse import unquote_to_bytes
 
-from heocr import repairs
+from heocr import office_switches, repairs
+from heocr.html_source import BOMS, archive_root, html_start
 from heocr.contract import Block, Cell, Document, Unread, cap_span
 from heocr.docx.numformat import hebrew_numeral, latin_letter, roman
 
@@ -103,25 +104,25 @@ class _Truncated(Exception):
 # -- decoding --------------------------------------------------------------------
 
 
-def decode(body: bytes) -> tuple[str, str, list[str]]:
+def decode(body: bytes, charset: str | None = None) -> tuple[str, str, list[str]]:
     """(text, evidence, flags): the page's characters, and how its encoding was decided."""
-    for bom, name in ((codecs.BOM_UTF8, "utf-8"), (codecs.BOM_UTF16_LE, "utf-16-le"), (codecs.BOM_UTF16_BE, "utf-16-be")):
+    for bom, name in (BOMS if office_switches.SAVED_WEB else BOMS[2:]):
         if body.startswith(bom):
             return _decoded(body[len(bom) :], name, f"encoding {name} from the BOM", [])
     flags: list[str] = []
     match = _META_CHARSET.search(body[:4096])
-    if match:
-        label = match.group(1).decode("ascii", "replace").strip().lower()
+    if charset or match:
+        label = (charset or match.group(1).decode("ascii", "replace")).strip().lower()
         flags = ["html_visual_order_encoding"] if label in _VISUAL else []
         name = _ENCODINGS.get(label, label)
         if name.startswith("utf-16"):
             name = "utf-8"  # a UTF-16 declaration in a page read as bytes means UTF-8 (WHATWG)
         try:
             name = codecs.lookup(name).name
-        except LookupError:
+            source = "MIME" if charset else "<meta>"
+            return _decoded(body, name, f"encoding {name} from {source} ({label})", flags)
+        except (LookupError, UnicodeError, ValueError, TypeError):
             flags.append("encoding_declaration_unknown")
-        else:
-            return _decoded(body, name, f"encoding {name} from <meta> ({label})", flags)
     try:
         return body.decode("utf-8"), "encoding utf-8 (no usable declaration; valid UTF-8)", flags
     except UnicodeDecodeError:
@@ -333,7 +334,8 @@ class _Pending:
 class _Reader:
     """State shared by every walker of one page."""
 
-    def __init__(self, doc: Document) -> None:
+    def __init__(self, doc: Document, book=None) -> None:
+        self.book = book
         self.doc = doc
         self.repairs_on = doc.options.get("repairs", True)
         self.labels: dict[int, str] = {}  # id(li) -> its label
@@ -341,6 +343,7 @@ class _Reader:
         self.hidden_letters = 0
         self.noscript_letters = 0
         self.empty_headings = 0
+        self.inline_image = None
         self.external_images = 0
         self.image_labels: dict[int, bool] = {}  # id(link or button) -> needs a fallback label
         self.used_alt = False
@@ -389,6 +392,7 @@ class _Walker:
         self.r = reader
         self.blocks: list[Block] = []
         self.pieces: list[str] = []
+        self.links = []
         self.stack = [_Pending(ctx)]
 
     # -- flow ----------------------------------------------------------------
@@ -405,8 +409,9 @@ class _Walker:
                 self.element(child, ctx)
 
     def flush(self) -> None:
-        text = "".join(self.pieces)
-        self.pieces = []
+        pieces, self.pieces = self.pieces, []
+        links, self.links = self.links, []
+        text = "".join(pieces)
         pending = self.stack[-1]
         if pending.ctx.pre:
             text = text.strip("\n")
@@ -425,6 +430,8 @@ class _Walker:
         block = self.r.block(kind, text, pending.ctx, level=level, label=pending.label, flags=pending.flags)
         if kind == "heading" and pending.ctx.role == "body":
             self.r.last_heading = pending.level or self.r.last_heading
+        if self.r.book and links:
+            self.r.book.attach(block, pieces, links)
         self.blocks.append(block)
         # Text after a nested block continues the item, without its label.
         pending.label = None
@@ -450,6 +457,8 @@ class _Walker:
             self.pieces.append("\n")
             return
         ctx = _child_ctx(element, ctx)
+        if self.r.book and self.r.book.visit(self, element, ctx):
+            return
         if tag == "img":
             self.image(element, ctx)
             return
@@ -536,6 +545,14 @@ class _Walker:
 
     def image(self, element: _El, ctx: _Ctx) -> None:
         src = element.attrs.get("src", "").strip()
+        if self.r.inline_image is not None and src.lower().startswith("cid:"):
+            from heocr.docx.reader import image_blocks
+
+            data = self.r.inline_image(src[4:])
+            if data is not None:
+                self.flush()
+                self.blocks.extend(image_blocks(self.r.doc, data, ctx.role, None, source="html", tool=TOOL))
+                return
         if not src.lower().startswith("data:"):
             self.r.external_images += 1
             # In a saved page the image may be the entire link or button.
@@ -759,9 +776,10 @@ class _Table:
             block.flags.append("from_layout_table")
         return blocks
 
-    def _cell(self, cell: _El, table_repairs: Counter) -> tuple[str, list[str]]:
+    def _cell(self, cell: _El, table_repairs: Counter) -> tuple[str, list[str], list]:
         lines: list[str] = []
         flags: list[str] = []
+        links = []
         for block in self.flow(cell):
             for entry in block.repairs:
                 table_repairs[(entry["rule"], entry["from"], entry["to"])] += entry["count"]
@@ -771,8 +789,11 @@ class _Table:
             elif block.kind == "figure":
                 flags.append("image_not_read")
             else:
+                if block.links:
+                    shift = sum(len(s) + 1 for s in lines) + (len(block.label) + 1 if block.label else 0)
+                    links.extend({**link, "start": link["start"] + shift, "end": link["end"] + shift} for link in block.links)
                 lines.append(f"{block.label} {block.text}" if block.label else block.text)
-        return "\n".join(lines), flags
+        return "\n".join(lines), flags, links
 
     def _grid(self) -> Block:
         grid: list[list[Cell]] = []
@@ -792,11 +813,11 @@ class _Table:
             started: list[int] = []
             for cell in row:
                 covered()
-                text, flags = self._cell(cell, table_repairs)
+                text, flags, links = self._cell(cell, table_repairs)
                 colspan = cap_span(_int(cell.attrs.get("colspan", ""), 1), flags)
                 rowspan = _int(cell.attrs.get("rowspan", ""), 1)
                 rowspan = total - r if rowspan == 0 else min(max(rowspan, 1), total - r)
-                out.append(Cell(text, colspan=colspan, rowspan=rowspan, flags=flags))
+                out.append(Cell(text, colspan=colspan, rowspan=rowspan, flags=flags, links=links))
                 if rowspan > 1:
                     started.append(column)
                     carry[column] = [rowspan, colspan]
@@ -873,9 +894,13 @@ def _body_letters(blocks: list[Block]) -> int:
     return total
 
 
-def read_html(body: bytes, doc: Document) -> None:
+def read_html(body: bytes, doc: Document, *, book=None, inline_image=None, text_node=None) -> None:
     """Fill ``doc`` with the blocks of an HTML page."""
-    text, evidence, flags = decode(body)
+    charset = None
+    if not html_start(body) and (root := archive_root(body)):
+        body, charset = root
+        doc.flags.append("html_archive_root")
+    text, evidence, flags = decode(body, charset)
     doc.format_evidence = f"{doc.format_evidence}; {evidence}"
     doc.flags.extend(flags)
     if len(text) > MAX_HTML_CHARS:
@@ -895,7 +920,11 @@ def read_html(body: bytes, doc: Document) -> None:
         return
     if builder.deep:
         doc.flags.append("html_nesting_flattened")
-    reader = _Reader(doc)
+    if text_node is not None:
+        for element in builder.root.iter():
+            element.children = [text_node(c) if isinstance(c, str) else c for c in element.children]
+    reader = _Reader(doc, book)
+    reader.inline_image = inline_image
     blocks = _Walker(reader, _Ctx()).run(builder.root, _Ctx())
     doc.blocks.extend(blocks)
 

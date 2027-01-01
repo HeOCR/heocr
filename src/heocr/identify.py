@@ -12,6 +12,8 @@ import struct
 import zipfile
 from dataclasses import dataclass
 
+from heocr.html_source import archive_root, html_start
+
 
 @dataclass(frozen=True)
 class FileKind:
@@ -42,7 +44,6 @@ _IMAGES = (
     (b"BM", "bmp"),
     (b"\x00\x00\x00\x0cjP  \r\n\x87\n", "jp2"),
 )
-_HTML = re.compile(rb"\A(?:\xef\xbb\xbf)?\s*(?:<\?xml[^>]{0,200}\?>\s*)?(?:<!--.*?-->\s*)*<(?:!doctype\s+html|html[\s>]|head[\s>]|body[\s>])", re.I | re.S)
 
 
 def identify(body: bytes) -> FileKind:
@@ -62,8 +63,10 @@ def identify(body: bytes) -> FileKind:
             return FileKind(kind, f"{kind} magic bytes")
     if body[:4] == b"RIFF" and body[8:12] == b"WEBP":
         return FileKind("webp", "RIFF WEBP header")
-    if _HTML.match(body[:4096]):
+    if html_start(body):
         return FileKind("html", "HTML start tag")
+    if archive_root(body) is not None:
+        return FileKind("html", "MHTML browser snapshot")
     if b"%PDF-" in body[:1024]:  # after junk: only once no format's own signature starts the file
         return FileKind("pdf", "%PDF- header in the first 1024 bytes")
     if _email_headers(body):
@@ -92,20 +95,36 @@ def _email_headers(body: bytes) -> bool:
         if not colon or not re.fullmatch(rb"[!-9;-~]+", name):  # printable ASCII except colon
             return False
         fields.add(name.lower())
-    return {b"from", b"date", b"subject"} <= fields and bool(fields & {b"mime-version", b"message-id"})
+    from heocr import office_switches
+
+    if not office_switches.SAVED_MAIL:
+        return {b"from", b"date", b"subject"} <= fields and bool(fields & {b"mime-version", b"message-id"})
+    # Saved drafts can lack every address and the send date. Require
+    # Outlook conversation headers as well as an actual MIME envelope.
+    draft = {b"thread-topic", b"thread-index", b"subject", b"mime-version", b"content-type"}
+    if draft <= fields and re.search(rb"(?im)^content-type:[ \t]*multipart/[^;\n]+;", header):
+        return True
+    return (b"from" in fields and bool(fields & {b"mime-version", b"message-id"})
+            and len(fields & {b"date", b"subject", b"to", b"content-type"}) >= 2)
 
 
 def _zip_kind(body: bytes) -> FileKind:
+    from heocr import office_switches
+
     try:
         with zipfile.ZipFile(io.BytesIO(body)) as archive:
             names = set(archive.namelist())
             mimetype = ""
             if "mimetype" in names:
                 info = archive.getinfo("mimetype")
-                if info.file_size <= 256:
+                if office_switches.EPUB and info.flag_bits & 1 and "META-INF/container.xml" in names:
+                    return FileKind("epub", "EPUB container with encrypted mimetype")
+                if info.file_size <= 256 and not info.flag_bits & 1:
                     mimetype = archive.read("mimetype").decode("ascii", "replace").strip()
     except (zipfile.BadZipFile, OSError, ValueError) as exc:
         return FileKind("unknown", f"ZIP signature but unreadable archive: {type(exc).__name__}")
+    if office_switches.EPUB and (mimetype == "application/epub+zip" or ("META-INF/container.xml" in names and not mimetype)):
+        return FileKind("epub", "EPUB package")
     for part, kind in _OOXML_PARTS:
         if part in names:
             return FileKind(kind, f"ZIP container with {part}")
@@ -137,12 +156,8 @@ _FREE, _END, _FAT_SECTOR, _DIFAT_SECTOR = 0xFFFFFFFF, 0xFFFFFFFE, 0xFFFFFFFD, 0x
 _MAX_SECTORS = 1 << 20
 
 
-def ole_stream_names(body: bytes) -> set[str]:
-    """Names of every entry in an OLE2 compound file's directory.
-
-    Reads the header, the DIFAT and FAT, and follows the directory chain. Every
-    sector index and chain length is bounded, so a damaged file raises ValueError.
-    """
+def _ole_layout(body: bytes):
+    """Read the allocation table shared by Office identification and MSG."""
     if len(body) < 512 or not body.startswith(OLE_MAGIC):
         raise ValueError("too short for an OLE2 header")
     sector_shift = struct.unpack_from("<H", body, 30)[0]
@@ -171,10 +186,22 @@ def ole_stream_names(body: bytes) -> set[str]:
         values = struct.unpack(f"<{per + 1}I", sector(difat))
         fat_sectors += [s for s in values[:per] if s not in (_FREE, _END)]
         difat = values[per]
+    if n_fat > n_sectors or len(set(fat_sectors[:n_fat])) < n_fat:
+        raise ValueError("invalid FAT sector list")
     fat: list[int] = []
     for index in fat_sectors[:n_fat]:
         fat += struct.unpack(f"<{size // 4}I", sector(index))
 
+    return size, sector, fat, first_dir, n_sectors
+
+
+def ole_stream_names(body: bytes) -> set[str]:
+    """Names of every entry in an OLE2 compound file's directory.
+
+    Reads the header, the DIFAT and FAT, and follows the directory chain. Every
+    sector index and chain length is bounded, so a damaged file raises ValueError.
+    """
+    size, sector, fat, first_dir, n_sectors = _ole_layout(body)
     names: set[str] = set()
     current, visited = first_dir, set()
     while current not in (_FREE, _END):

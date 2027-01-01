@@ -27,6 +27,8 @@
 
 from __future__ import annotations
 
+from heocr import office_switches
+
 import math
 import re
 import zipfile
@@ -39,7 +41,7 @@ from defusedxml import ElementTree
 from heocr import repairs
 from heocr.contract import Block, Cell, Document, Page, Unread, cap_span, page_limit
 from heocr.docx.numformat import hebrew_letter, hebrew_numeral, latin_letter, roman
-from heocr.docx.reader import DocxError, _Package, image_blocks
+from heocr.docx.reader import DocxError, _Package, _picture_crop, image_blocks
 from heocr.office_chart import read_chart
 from heocr.office_text import OfficeText
 from heocr.office_titles import mark as mark_titles
@@ -458,6 +460,44 @@ def _ranges_overlap(a, b, axis: int) -> float:
     return min(a[axis + 2], b[axis + 2]) - max(a[axis], b[axis])
 
 
+def _single_column(ordered: list[_Item]) -> list[_Item]:
+    """Undo a backdrop joining the text of an entire column into one row.
+
+    Require a common horizontal strip, and distinct rows even for a narrow
+    label above a wider paragraph. Keep groups intact and pictures in place.
+    """
+    if not 2 <= len(ordered) <= 256:
+        return ordered
+    slots = []
+    for index, item in enumerate(ordered):
+        if item.kind == "pic" or item.placeholder in TITLE_TYPES + FOOTER_TYPES:
+            continue
+        if item.kind not in ("sp", "grp") or item.flattened:
+            return ordered
+        if not any((t.text or "").strip() for t in item.element.iter(A + "t")):
+            continue
+        visual, _ = _nv(item.element)
+        props = "grpSpPr" if item.kind == "grp" else "spPr"
+        transform = item.element.find(P + props + "/" + A + "xfrm")
+        if (not _positive_box(item) or (visual is not None and visual.get("hidden") in ("1", "true"))
+                or (transform is not None and transform.get("rot", "0") != "0")):
+            return ordered
+        slots.append(index)
+    if len(slots) < 2:
+        return ordered
+    column = sorted((ordered[i] for i in slots), key=lambda item: item.box[1])
+    if max(item.box[0] for item in column) >= min(item.box[2] for item in column):
+        return ordered
+    for upper, lower in zip(column, column[1:]):
+        a, b = upper.box, lower.box
+        if (_ranges_overlap(a, b, 1) >= ROW_OVERLAP * min(a[3] - a[1], b[3] - b[1])
+                or _ranges_overlap(a, b, 0) * 3 < min(a[2] - a[0], b[2] - b[0])):
+            return ordered
+    for i, item in zip(slots, column):
+        ordered[i] = item
+    return ordered
+
+
 def _detached_text_boxes(items: list[_Item]) -> set[int]:
     """Find native text boxes that occupy distinct horizontal slots on one row."""
     if len(items) > 256:
@@ -671,7 +711,14 @@ class _SlideReader:
             return []
         tree = root.find(P + "cSld/" + P + "spTree")
         items = self.deck.items(self.part, tree) if tree is not None else []
-        blocks = self.items(items, detect_text_boxes=self.doc._pptx_text_boxes)
+        visible = []
+        for item in items:
+            if office_switches.SLIDE_VISIBILITY and self._parked_title(item):
+                self.doc.unread.append(Unread(scope="block", reason="off_slide_title",
+                                              detail=f"slide {self.number}: title above the slide in its layout"))
+            else:
+                visible.append(item)
+        blocks = self.items(visible, detect_text_boxes=self.doc._pptx_text_boxes)
         blocks += self.notes()
         for block in blocks:
             if hidden:
@@ -681,7 +728,10 @@ class _SlideReader:
     def items(self, items: list[_Item], *, detect_text_boxes: bool = False) -> list[Block]:
         out: list[Block] = []
         boxes = _detached_text_boxes(items) if detect_text_boxes else set()
-        for item in reading_order(items, self.rtl):
+        ordered = reading_order(items, self.rtl)
+        if office_switches.SLIDE_VISIBILITY:
+            ordered = _single_column(ordered)
+        for item in ordered:
             c_nv, _ = _nv(item.element)
             hidden = c_nv is not None and (c_nv.get("hidden") or "").lower() in ("1", "true")
             before = len(out)
@@ -719,6 +769,30 @@ class _SlideReader:
                 if item.flattened:
                     block.flags.append("group_depth_flattened")
         return out
+
+    def _parked_title(self, item: _Item) -> bool:
+        """An inherited navigation title at least a box height above the canvas."""
+        if item.placeholder not in TITLE_TYPES or not _positive_box(item):
+            return False
+        _, top, _, bottom = item.box
+        if bottom > -(bottom - top) or item.element.find(P + "spPr/" + A + "xfrm") is not None:
+            return False
+        visual, ph = _nv(item.element)
+        if visual is not None and visual.get("hidden") in ("1", "true"):
+            return False
+        body = item.element.find(P + "txBody")
+        if body is None or not any((t.text or "").strip() for t in body.iter(A + "t")):
+            return False
+        if len(body.findall(A + "p")) != 1 or body.find(".//" + A + "br") is not None:
+            return False
+        layout = self.deck.template(self.deck.rel(self.part, "slideLayout"))
+        tree = layout.find(P + "cSld/" + P + "spTree") if layout is not None else None
+        for sp in tree.findall(P + "sp") if tree is not None else []:
+            _, other = _nv(sp)
+            if other is not None and _placeholder_key(other) == _placeholder_key(ph) and _xfrm(sp) == item.box:
+                transform = sp.find(P + "spPr/" + A + "xfrm")
+                return transform is not None and transform.get("rot", "0") == "0"
+        return False
 
     def table(self, frame) -> Block | None:
         tbl = frame.find(A + "graphic/" + A + "graphicData/" + A + "tbl")
@@ -791,7 +865,8 @@ class _SlideReader:
         if data is None:
             self.doc.unread.append(Unread(scope="block", reason="image_not_read", detail=f"slide {self.number}: a picture without a readable part (linked or missing)"))
             return [Block(kind="figure", source="office_xml", tool=TOOL, slide=self.number, flags=["image_not_read"])]
-        blocks = image_blocks(self.doc, data, "body", None, source="office_xml", tool=TOOL)
+        crop = _picture_crop(pic.find(P + "blipFill/" + A + "srcRect")) if office_switches.SLIDE_VISIBILITY else None
+        blocks = image_blocks(self.doc, data, "body", None, source="office_xml", tool=TOOL, crop=crop)
         for block in blocks:
             block.slide = self.number
         return blocks

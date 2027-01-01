@@ -194,14 +194,17 @@ The format is decided from the content, never from the file name. The file name 
 | | Region OCR for images on text-layer pages. | Ruled tables inside such images are read cell by cell. |
 | | Whole-page OCR for scans. | Ruled tables are read cell by cell. |
 | | Spreads (two pages side by side) are read as two, the right half first in RTL. | A web page printed from a browser has its site menu given the `navigation` role. |
+| **EPUB books** | Unencrypted books in reading order. | Headings, links, notes and local pictures. Missing chapters get a warning. |
 | **DOCX** | Our own WordprocessingML reader. | List numbering, tables, footnote and endnote links (including in cells), explicit bidi runs, and OCR for embedded images. Hidden and white text is dropped and flagged. |
-| **DOC, RTF, ODT** | LibreOffice converts to DOCX (optional, see below), then the DOCX reader. | |
+| **DOC, RTF, ODT** | LibreOffice converts to DOCX (optional, see below), then the DOCX reader. | On a Mac without LibreOffice, the system tool `textutil` can read DOC and RTF as plain text with a warning about lost structure. |
 | **XLSX** | Our own reader: each sheet is a table of the rows and columns that hold a value. | Sheet order and cell text direction, formatted numbers and dates from cached values, and cell comments. Hidden sheets, rows and columns are read and flagged. |
 | **ODS, XLS** | LibreOffice converts to XLSX, then the XLSX reader. | |
 | **PPTX** | Our own reader: slides in order and shapes in reading order by position. | Tables, inherited list labels, explicit bidi runs, speaker notes and OCR for pictures. |
 | **ODP, PPT** | LibreOffice converts to PPTX, then the PPTX reader. | |
+| **Saved email** | EML and Outlook MSG, read locally. | Selected headers and one body, with inline pictures. Attachment names, types and sizes are listed by default. Add `--email-attachments` to read supported files. |
 | **HTML** | The standard library's parser. | Encoding from the BOM, `<meta>` or windows-1255. Menus, page headers and footers get the role `navigation`. A page filled in by script is reported unread. Legislation's section numbers and margin headings are kept with their sections. |
 | **Images** (PNG, JPEG, TIFF with all frames, GIF, BMP, JPEG 2000, WebP) | OCR, each frame a page. | DPI from the file, else 300 (flagged). |
+| **Saved web pages** | HTML, HTM and the main HTML part of a browser snapshot (MHTML or MHT). | External pictures stay offline. Scripts do not run. |
 
 PDF page classes:
 
@@ -238,7 +241,7 @@ Pointed-text support is planned.
 
 For a consumer-oriented walkthrough, flag tables, and runnable recipes, see the [guide to consuming heocr output](docs/agent-guide.md).
 
-- **Every block** carries its `source` (`text_layer`, `office_xml`, `converted_docx`/`xlsx`/`pptx`, `html` or `ocr`) and its `tool`. OCR blocks are `unverified`, with their engine, settings and confidence.
+- **Every block** carries its `source` (`text_layer`, `office_xml`, `converted_docx`/`xlsx`/`pptx`, `html`, `email` or `ocr`) and its `tool`. OCR blocks are `unverified`, with their engine, settings and confidence.
 - **Roles:** body text is `body`. `header`, `footer`, `footnote`, `endnote`, `comment`, `textbox`, `navigation` and `notes` are kept in the record and out of the body flow.
 - **Repairs** fix characters the source meant but its font or producer broke, such as reversed brackets, `ð` for `נ`, symbol-font bullets, private-use codes, reversed digit groups and digits whose font's text map swaps them. Each one fires only on evidence, and is logged with its counts. `--no-repairs` turns them all off: the output is then the extracted text, byte for byte.
 - **Flags** say where the reading is a guess. For example:
@@ -252,7 +255,7 @@ Every entry has a scope (`document`, `page` or `block`), a reason, and where pos
 
 | Reason | When |
 |---|---|
-| `format_not_supported` | A format with no route yet (EPUB, email, archives) |
+| `format_not_supported` | A format with no route yet, such as a generic ZIP archive |
 | `converter_unavailable`, `conversion_failed`, `conversion_timeout` | LibreOffice missing, refusing the file, or stopped at its time limit |
 | `ocr_route_unavailable`, `ocr_failed`, `ocr_found_no_text`, `ocr_short_for_ink` | Tesseract missing or failing, or a page whose ink, or on a photo whose text, OCR did not read |
 | `image_region_*`, `image_*` | Image regions and embedded images: not read, too small, or low confidence. A region whose text is already in the layer, or that is blank, is no loss: it is counted in the page's coverage (`image_regions_text_in_layer`, `image_regions_blank`), not here |

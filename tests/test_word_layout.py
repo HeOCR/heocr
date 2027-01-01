@@ -63,6 +63,37 @@ class WordTables(unittest.TestCase):
         self.assertFalse(list(root.iter(W + "sz")))
 
 
+class SpreadsheetWidths(unittest.TestCase):
+    def test_word_in_a_narrow_column_and_merged_caption(self):
+        table = Block("table", tool="heocr.xlsx", cells=[
+            [Cell("הקדמה", bbox=[0, 0, 400, 20]), Cell("הַמִּסְפָּרִים החדשים", bbox=[400, 0, 402, 20])],
+            [Cell("השתתפות", colspan=2)],
+        ])
+        root = xml(document(table))
+        widths = [int(c.get(W + "w")) for c in root.iter(W + "gridCol")]
+        self.assertGreater(widths[1], 1000)
+        self.assertGreater(widths[0], widths[1])
+        self.assertEqual(int(list(root.iter(W + "tcW"))[-1].get(W + "w")), sum(widths))
+        table.tool = "other"
+        self.assertLess(int(list(xml(document(table)).iter(W + "gridCol"))[1].get(W + "w")), 700)
+
+    def test_words_alone_can_turn_the_page(self):
+        row = [Cell("השתתפות") for _ in range(8)]
+        root = xml(document(Block("table", tool="heocr.xlsx", cells=[row])))
+        self.assertEqual(next(root.iter(W + "pgSz")).get(W + "orient"), "landscape")
+        self.assertFalse(list(root.iter(W + "sz")))
+
+    def test_unfit_sheet_warns_and_keeps_every_cell(self):
+        row = [Cell("21.08.2031")] + [Cell("השתתפות") for _ in range(22)]
+        doc = document(Block("table", tool="heocr.xlsx", cells=[row]))
+        with self.assertWarnsRegex(UserWarning, "does not fit"):
+            root = xml(doc)
+        self.assertEqual(next(root.iter(W + "pgSz")).get(W + "orient"), "landscape")
+        self.assertEqual(next(root.iter(W + "sz")).get(W + "val"), "14")
+        self.assertGreater(int(next(root.iter(W + "gridCol")).get(W + "w")), 850)
+        self.assertEqual([t.text for t in root.iter(W + "t")], [c.text for c in row])
+
+
 class WordMargins(unittest.TestCase):
     def test_fields_keep_source_start_and_do_not_repeat_on_overflow(self):
         doc = document(*(b for i in range(3) for b in (

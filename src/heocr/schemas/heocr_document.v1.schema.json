@@ -73,7 +73,10 @@
       "required": ["kind", "source", "label", "value", "page", "bbox"],
       "properties": {
         "kind": {"enum": ["text", "checkbox", "radio", "dropdown"]},
-        "source": {"enum": ["acroform", "flattened"]},
+        "source": {"enum": [
+          "acroform",
+          "flattened"
+        ]},
         "label": {"type": "string", "minLength": 1},
         "value": {"type": ["string", "boolean"]},
         "page": {"type": "integer", "minimum": 0},
@@ -177,6 +180,12 @@
       },
       "additionalProperties": false
     },
+    "link": {
+      "type": "object", "required": ["href", "start", "end"],
+      "properties": {
+        "href": {"type": "string"}, "start": {"type": "integer", "minimum": 0}, "end": {"type": "integer", "minimum": 1}
+      }
+    },
     "note_ref": {
       "type": "object",
       "required": ["kind", "offset"],
@@ -193,6 +202,7 @@
         "text": {"type": "string"},
         "direction": {"enum": ["rtl", "ltr"]},
         "bidi_runs": {"type": "array", "items": {"$ref": "#/$defs/bidi_run"}},
+        "links": {"type": "array", "items": {"$ref": "#/$defs/link"}},
         "note_refs": {"type": "array", "items": {"$ref": "#/$defs/note_ref"}},
         "list_label_spans": {
           "type": "array",
@@ -229,10 +239,22 @@
         "id": {"type": "string", "pattern": "^b[0-9]+$"},
         "kind": {"enum": ["text", "heading", "list_item", "table", "figure"]},
         "role": {"enum": ["body", "header", "footer", "footnote", "endnote", "comment", "textbox", "navigation", "notes"]},
-        "source": {"enum": ["text_layer", "office_xml", "converted_docx", "converted_xlsx", "converted_pptx", "html", "ocr", "none"]},
+        "source": {"enum": [
+          "text_layer",
+          "textutil",
+          "office_xml",
+          "converted_docx",
+          "converted_xlsx",
+          "converted_pptx",
+          "html",
+          "email",
+          "ocr",
+          "none"
+        ]},
         "tool": {"type": "string"},
         "text": {"type": "string"},
         "cells": {"type": "array", "items": {"type": "array", "items": {"$ref": "#/$defs/cell"}}},
+        "anchors": {"type": "array", "items": {"type": "string"}},
         "header_rows": {"type": "integer", "minimum": 1},
         "level": {"type": "integer"},
         "label": {"type": "string"},
@@ -249,6 +271,7 @@
           "required": ["status"],
           "properties": {"status": {"const": "unverified"}}
         },
+        "links": {"type": "array", "items": {"$ref": "#/$defs/link"}},
         "note_refs": {"type": "array", "items": {"$ref": "#/$defs/note_ref"}},
         "fields": {"type": "array", "items": {"$ref": "#/$defs/cached_field"}},
         "checks": {"type": "object"},

@@ -22,6 +22,7 @@ class ConverterHintTest(unittest.TestCase):
             (make_cfb(["PowerPoint Document"]), "pptx"),
         )
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"HEOCR_SOFFICE": ""}), \
+                mock.patch("heocr.office_switches.MAC_TEXT", False), \
                 mock.patch("heocr.convert.shutil.which", return_value=None), \
                 mock.patch("heocr.convert._MAC_APP", str(Path(folder) / "absent")):
             path = Path(folder) / "input"

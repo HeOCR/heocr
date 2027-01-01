@@ -6,6 +6,8 @@ under their own separators: they are never mixed into the body text.
 
 from __future__ import annotations
 
+from heocr import office_switches
+
 import re
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -37,7 +39,22 @@ def _labelled(block: "Block") -> str:
     return f"{block.label}{joiner}{block.text}"
 
 
+def _copy_grid(block: "Block") -> list[list[str]]:
+    from heocr.table_export import table_grid
+
+    grid, _ = table_grid(block)
+    if not block._xlsx_copy_axes or not grid:
+        return grid
+    rows, cols = block._xlsx_copy_axes
+    # A caller can edit the live record before rendering it.
+    if len(grid) != sum(i is not None for i in rows) or len(grid[0]) != sum(j is not None for j in cols):
+        return grid
+    return [["" if i is None or j is None else grid[i][j] for j in cols] for i in rows]
+
+
 def _table_text(block: "Block") -> str:
+    if block._xlsx_copy_axes:
+        return "\n".join(" | ".join(t.replace("\n", " ") for t in row) for row in _copy_grid(block))
     # These readers store vertical continuations explicitly. Only the
     # horizontal positions covered by a span are absent from the row.
     office = block.tool in ("heocr.docx", "heocr.xlsx", "heocr.pptx")
@@ -65,11 +82,16 @@ def _html_indent(block: "Block", space: str) -> str:
     return ""
 
 
-def _block_text(block: "Block") -> str:
+def _block_text(block: "Block", word: bool = False) -> str:
     if block.kind == "table":
+        if word and any(c.note_refs for row in block.cells or [] for c in row):
+            block = replace(block, cells=[[replace(c, text=_plain_with_refs(c.text, c.note_refs))
+                                           for c in row] for row in block.cells])
         return _table_text(block)
     if block.kind == "figure":
         return ""
+    if word and block.note_refs:
+        block = replace(block, text=_plain_with_refs(block.text, block.note_refs))
     return _html_indent(block, "  ") + _labelled(block)
 
 
@@ -88,6 +110,7 @@ def _copy_blocks(doc, blocks):
 def to_text(doc: "Document") -> str:
     parts: list[str] = []
     gaps: list[str] = []  # what comes before each part: a joined paragraph is set apart by an empty line
+    word = office_switches.WORD_VISIBILITY and (doc.format == "docx" or any(b.source == "converted_docx" for b in doc.blocks))
     previous_page: int | None = None
     previous_joined = False
     blocks = doc._plain_blocks if doc._plain_blocks is not None else doc.blocks
@@ -101,7 +124,7 @@ def to_text(doc: "Document") -> str:
             gaps.append("\n")
             previous_joined = False
         previous_page = where if where is not None else previous_page
-        text = _block_text(block)
+        text = _block_text(block, word)
         if text:
             gaps.append("\n\n" if (joined or previous_joined) and parts[-1:] != ["\f"] else "\n")
             parts.append(text)
@@ -109,19 +132,71 @@ def to_text(doc: "Document") -> str:
     body = "".join(gap + part if i else part for i, (gap, part) in enumerate(zip(gaps, parts))).replace("\n\f\n", "\f")
     sections = []
     for role, title in _SECTIONS:
-        items = [_note_line(b, _block_text(b)) for b in blocks if b.role == role and _block_text(b)]
+        items = []
+        previous_note = None
+        for block in blocks:
+            if block.role != role:
+                continue
+            text = _block_text(block, word)
+            if not text:
+                if word and "empty_note" in block.flags and block.note_id:
+                    items.append(f"[{_note_key(role, block.note_id)}]")
+                continue
+            if word and block.note_id and role in ("footnote", "endnote"):
+                key = _note_key(role, block.note_id)
+                block = replace(block, note_id=None if key == previous_note else key)
+                previous_note = key
+            items.append(_note_line(block, text))
         if items:
             sections.append(f"--- {title} ---\n" + "\n".join(items))
     out = "\n\n".join([body, *sections]) if sections else body
     return out + "\n" if out else ""
 
 
+def _note_key(kind: str, note_id: str) -> str:
+    return f"e{note_id}" if kind == "endnote" else note_id
+
+
+def _plain_with_refs(text: str, refs) -> str:
+    # Offsets refer to the unlabelled, unflattened record. Delimit the
+    # number even beside another number, and keep co-located calls in order.
+    if not refs:
+        return text
+    parts = []
+    start = 0
+    for ref in sorted(refs, key=lambda r: r["offset"]):
+        parts.append(text[start:ref["offset"]])
+        parts.append(f"[{_note_key(ref['kind'], ref['id'])}]")
+        start = ref["offset"]
+    return "".join(parts) + text[start:]
+
+
 def _md_with_refs(text: str, refs) -> str:
     """``text`` with its note references as Markdown footnotes, tied to their place; endnotes keyed "e<id>"."""
     for ref in sorted(refs or [], key=lambda r: -r["offset"]):
-        key = ref["id"] if ref["kind"] == "footnote" else f"e{ref['id']}"
+        key = _note_key(ref["kind"], ref["id"])
         text = text[: ref["offset"]] + f"[^{key}]" + text[ref["offset"] :]
     return text
+
+
+def _md_inline(owner) -> str:
+    if not owner.links:
+        return _md_with_refs(owner.text, owner.note_refs)
+    notes = {(r["offset"], r["id"]) for r in owner.note_refs or ()}
+    pieces = []
+    cursor = 0
+    for link in owner.links:
+        start, end, href = link["start"], link["end"], link["href"]
+        if start < cursor:
+            continue
+        pieces.append(owner.text[cursor:start])
+        if (start, href.removeprefix("#")) in notes:
+            pieces.append(f"[^{href[1:]}]")
+        else:
+            label = owner.text[start:end].replace("[", r"\[").replace("]", r"\]")
+            pieces.append(f"[{label}]({href})")
+        cursor = end
+    return "".join(pieces) + owner.text[cursor:]
 
 
 def _md_escape_cell(text: str) -> str:
@@ -140,12 +215,11 @@ def with_redactions(block: "Block") -> "Block":
 def _md_table(block: "Block") -> str:
     # The full grid (heocr.table_export.table_grid): a cell under a row span keeps its own column, and the positions a
     # span covers are empty cells. Markdown has no spans; HTML exports keep them.
-    from heocr.table_export import table_grid  # heocr.docx.writer imports this module
 
     block = with_redactions(block)
-    if any(cell.note_refs for row in block.cells or [] for cell in row):
-        block = replace(block, cells=[[replace(cell, text=_md_with_refs(cell.text, cell.note_refs)) for cell in row] for row in block.cells])
-    grid, _ = table_grid(block)
+    if any(cell.note_refs or cell.links for row in block.cells or [] for cell in row):
+        block = replace(block, cells=[[replace(cell, text=_md_inline(cell)) for cell in row] for row in block.cells])
+    grid = _copy_grid(block)
     if not grid or not grid[0]:
         return ""
     rows = [[_md_escape_cell(text) for text in row] for row in grid]
@@ -161,7 +235,7 @@ def _md_block(block: "Block") -> str:
     if block.kind == "figure":
         return "<!-- heocr: figure not read -->"
     label = block.label
-    text = _md_with_refs(block.text, block.note_refs)
+    text = _md_inline(block)
     if label and _MD_LIST_MARKER.match(label):
         # "2." at the start of a line would become a Markdown list and be renumbered.
         label = _MD_LIST_MARKER.sub(r"\1\\\2", label)
@@ -293,6 +367,7 @@ def to_markdown(doc: "Document") -> str:
         if block is None:
             parts.append("<!-- heocr: the table above goes on here; its rows are in it -->")
             continue
+        parts.extend(f'<a id="{key}"></a>' for key in block.anchors)
         if doc._literal_labels and "office_visual_title" in block.flags:
             block = replace(block, kind="text")
         md = lists.get(id(block)) or _md_block(block)
@@ -316,7 +391,7 @@ def to_markdown(doc: "Document") -> str:
                     # definition of a key, so a second one would be lost.
                     md = _md_indent("    " + md)
                 else:
-                    key = b.note_id if role == "footnote" else f"e{b.note_id}"
+                    key = _note_key(role, b.note_id)
                     md = f"[^{key}]: {_md_indent(md) if b.kind == 'table' else md}"
             previous_note = b.note_id
             parts.append(md)

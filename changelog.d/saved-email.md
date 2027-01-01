@@ -1,0 +1,1 @@
+- **Read a saved EML or Outlook MSG file.** HeOCR shows the headers, one message body and an attachment list. Use `--email-attachments` to include text from supported attachments.
