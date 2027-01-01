@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from statistics import median
@@ -170,12 +171,39 @@ def measure(doc) -> Layout | None:
     return Layout(styles, names, margins, wraps)
 
 
+def _separate(first: str, second: str) -> bool:
+    """Positive signs of separate entries among lines retained by paragraph reflow."""
+    a, b = first.strip(), second.strip()
+    if not a or not b or "\t" in first or "\t" in second:
+        return False
+    # A folio set between dashes, or a short heading introducing the entries below.
+    if re.fullmatch(r"[-–—]\s*\d+\s*[-–—]", a) or re.fullmatch(r"[א-ת]+(?: [א-ת]+){0,2}:", a):
+        return True
+    # Successive contents entries with page numbers, or a new labelled note.
+    if (all(re.fullmatch(r"[א-ת][^\d]{1,60} \d{1,3}", line) for line in (a, b))
+            and all(any(mark in line for mark in ".–—-") for line in (a, b))
+            and int(a.split()[-1]) < int(b.split()[-1])):
+        return True
+    if a.endswith(":") and re.match(r"\([א-ת]{1,3}\)\s", b):
+        return True
+    # Short, independently punctuated lines of dialogue or a sign-off.
+    if re.fullmatch(r"[א-ת]\. [א-ת]{2,12}\.", a) and b[0].isdigit():
+        return True
+    return (len(a.split()) <= 4 and len(b.split()) <= 4
+            and a.endswith(("!", "?")) and b.endswith(("!", "?", ".")))
+
+
 def paragraphs(text, wraps):
-    """Reflow measured continuations without changing the order of any words."""
-    pending = []
-    for line in text.split("\n"):
-        if pending and (pending[-1], line) not in wraps:
-            yield " ".join(pending)
+    """Reflow measured continuations. A missing measurement leaves the line break intact."""
+    lines = text.split("\n")
+    pending = [lines[0]]
+    for first, second in zip(lines, lines[1:]):
+        if (first, second) in wraps:
+            pending.append(" ")
+        elif _separate(first, second):
+            yield "".join(pending)
             pending = []
-        pending.append(line)
-    yield " ".join(pending)
+        else:
+            pending.append("\n")
+        pending.append(second)
+    yield "".join(pending)

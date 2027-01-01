@@ -40,7 +40,7 @@ class PrintSizeTest(unittest.TestCase):
         body = xml(doc)
         margin = body.find(f".//{W}pgMar")
         self.assertEqual([margin.get(W + edge) for edge in ("top", "right", "left")], ["1000", "800", "1440"])
-        self.assertIsNone(body.find(f".//{W}br"))
+        self.assertEqual(len(body.findall(f".//{W}br")), 11)
         self.assertIsNone(body.find(f".//{W}txbxContent"))
         self.assertIsNotNone(body.find(f".//{W}bidi"))
         self.assertEqual(before, (doc.to_json(), doc.markdown, doc.text))
@@ -145,7 +145,41 @@ class PrintSizeTest(unittest.TestCase):
         wraps = measure(doc).wraps[0]
         self.assertEqual(wraps, {(SENTENCE, SENTENCE)})
         self.assertEqual(list(paragraphs(SENTENCE + "\n" + SENTENCE + "\n18", wraps)),
-                         [SENTENCE + " " + SENTENCE, "18"])
+                         [SENTENCE + " " + SENTENCE + "\n18"])
+
+    def test_a_missing_wrap_keeps_the_manual_break_between_measured_runs(self):
+        lines = ["בדרך זרמו מי", "הנחל אל מעבר ל-", "גשר, ובשעה 7", "הגיעו אל הים"]
+        wraps = {(lines[0], lines[1]), (lines[2], lines[3])}
+        self.assertEqual(list(paragraphs("\n".join(lines), wraps)),
+                         ["בדרך זרמו מי הנחל אל מעבר ל-\nגשר, ובשעה 7 הגיעו אל הים"])
+
+    def test_unmeasured_lines_in_an_editable_scan(self):
+        doc = scan((5, 10, 13))
+        doc._join_paragraphs = True
+        # The narrow passage has too little evidence to reflow.
+        words = ["הפעמון נשמע על", "גג בית הספר", "בפעם השלישית."]
+        lines = [Line(t, [430, 260 + i * 13, 560, 270 + i * 13]) for i, t in enumerate(words)]
+        doc.blocks.append(Block("text", "\n".join(words), page=0, source="ocr", lines=lines, ocr={"status": "unverified"}))
+        before = (doc.text, doc.markdown, doc.to_json())
+        body = xml(doc)
+        last = body.findall(f".//{W}p")[-1]
+        self.assertEqual(len(last.findall(f".//{W}br")), 2)
+        self.assertEqual(last.find(f".//{W}pStyle").get(W + "val"), "ScanBody")
+        self.assertEqual(before, (doc.text, doc.markdown, doc.to_json()))
+
+    def test_positive_separators(self):
+        for a, b in [("– 71 –", SENTENCE), ("שער הפרחים – אביב 5", "שער העצים – סתיו 18"),
+                     ("פרקים:", "תחילת המסע"), ("חזרו הנה!", "אני כאן!"),
+                     ("הד הערב!", "נ. שחר."), ("נ. שחר.", "2 מאמר נוסף"), ("מראה מקום נוסף כאן:", "(א) ראו גם שם")]:
+            with self.subTest(a=a):
+                self.assertEqual(list(paragraphs(a + "\n" + b, ())), [a, b])
+
+    def test_uncertain_boundaries(self):
+        for s in ["הדרך נמשכה\nעל פני הגבעה", "נפגשנו בשעה 7\nליד הנחל בכניסה",
+                  "אור ירח\nעל המים\nשלכת", "יום ראשון.\nיום שני.", "א\n\nב\n",
+                  "אביב\t2\nסתיו\t4", "חזרנו לעיר (בדרך)\nביום שלישי", "רחוב הגפן\n12", "בשעה 12:\n30 יצאנו", "חדר 7\nקומה 2", "רחוב הגפן 2\nקומה 3"]:
+            with self.subTest(s=s):
+                self.assertEqual(list(paragraphs(s, ())), [s])
 
     def test_header_table_and_headings_are_not_body_text(self):
         doc = scan((5, 10, 14))
@@ -154,6 +188,6 @@ class PrintSizeTest(unittest.TestCase):
                            Block("text", "סוף", source="ocr", role="footer", page=0)])
         root = xml(doc)
         styles = [s.get(W + "val") for s in root.iter(W + "pStyle")]
-        self.assertEqual(styles.count("ScanBody"), 12)
+        self.assertEqual(styles.count("ScanBody"), 1)
         self.assertIn("Heading2", styles)
         self.assertNotIn("ScanBody", ElementTree.tostring(root.find(f".//{W}tbl"), encoding="unicode"))

@@ -1111,7 +1111,10 @@ keep their own formatting.
 
 For scans taller than A4, the writer scales the type and line spacing to A4. Measured margins can be narrower than the usual
 inch. Word can still move text to another sheet, especially on column layouts.
-Lines of continuous prose can wrap as you edit. To keep the printed divisions,
+Lines of continuous prose can wrap as you edit. When a line pair could not be
+measured, Word keeps a manual line break unless there is evidence of separate
+entries, such as consecutive contents rows with page numbers.
+To keep the printed divisions,
 use `--no-join-paragraphs`. Sparse or inconsistent measurements throughout
 a document leave the usual Word styles in place.
 

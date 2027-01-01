@@ -1,1 +1,1 @@
-Word exports of scans use editable paragraph styles and margins estimated from regularly spaced lines. Sparse scans keep the usual defaults.
+Word exports of scans use editable paragraph styles and margins estimated from regularly spaced lines. Sparse scans keep the usual defaults. A line that could not be measured keeps its line break in Word unless it clearly starts a separate entry.
