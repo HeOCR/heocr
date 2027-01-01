@@ -9,6 +9,7 @@ from PIL import Image
 import heocr
 from heocr import review_warnings as review
 from heocr.contract import Block, Cell, Document, Unread
+from tests.synth.docx import Docx, image_run, para
 from tests.synth.pptx import Deck, Slide, picture
 
 REASON = "table_cell_not_a_number"
@@ -77,6 +78,39 @@ class Pictures(unittest.TestCase):
             self.assertEqual(doc.unread[1].detail, "ocr turned off")
             self.assertEqual((doc.text, doc.markdown), (before.text, before.markdown))
             self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_slide_crop_is_part_of_the_warning_even_without_ocr(self):
+        def slide(rect):
+            xml = picture("rIdP").replace("</p:blipFill>", rect + "</p:blipFill>")
+            return Slide([xml], images={"rIdP": b"one"})
+
+        rects = ['<a:srcRect l="50000"/>', '<a:srcRect r="50000"/>', '<a:srcRect l="50%"/>',
+                 '', '<a:srcRect t="0"/>', '<a:srcRect l="bad"/>', '<a:srcRect l="bad"/>']
+        deck = Deck(slides=[slide(rect) for rect in rects]).build()
+        doc = heocr.extract(deck, ocr=False)
+        self.assertEqual([u.detail for u in doc.unread], [
+            "ocr turned off. See slide 1 (picture 1), slide 3 (picture 3)",
+            "ocr turned off", "ocr turned off. See slide 4 (picture 4), slide 5 (picture 5)",
+            "ocr turned off", "ocr turned off"])
+        self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_word_reuses_one_part_with_distinct_visible_crops(self):
+        def drawing(inset):
+            return para(image_run(1).replace("</a:graphicData>", f'<a:srcRect {inset}/></a:graphicData>'))
+
+        body = [drawing('t="25000"'), drawing('b="25000"'), drawing('t="25000"')]
+        doc = heocr.extract(Docx(images=[b"same"], body=body).build(), ocr=False)
+        self.assertEqual([u.detail for u in doc.unread],
+                         ["ocr turned off. See picture 1, picture 3", "ocr turned off"])
+
+    def test_vml_insets_and_empty_or_invalid_frames(self):
+        from xml.etree.ElementTree import Element
+        from heocr.docx.reader import _picture_crop
+
+        self.assertEqual(_picture_crop(Element("image", cropleft="16384f"), vml=True), (.25, 0, 0, 0))
+        self.assertEqual(_picture_crop(Element("image", cropleft="-.25"), vml=True), (0, 0, 0, 0))
+        self.assertIsNone(_picture_crop(Element("srcRect", l="60000", r="50000")))
+        self.assertIsNone(_picture_crop(Element("srcRect", t="NaN%")))
 
     def test_identical_picture_with_different_reports(self):
         doc = Document("0" * 64, 0, "docx", "test")

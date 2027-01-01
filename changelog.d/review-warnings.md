@@ -1,1 +1,1 @@
-- **Fewer review notices.** Repeated embedded pictures share a warning that lists each occurrence. Empty placeholders and clear table labels no longer prompt a check. Text and exports stay the same.
+- **Fewer review notices.** Repeated embedded pictures with the same visible crop share a warning that lists each occurrence. Empty placeholders and clear table labels no longer prompt a check. Text and exports stay the same.

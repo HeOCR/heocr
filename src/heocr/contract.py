@@ -343,7 +343,8 @@ class Unread:
     bbox: list[float] | None = None  # the unread region, in the page's coordinates
     readings: list[dict[str, Any]] | None = None  # number_possibly_missed: each model's reading of the region
 
-    _picture: tuple[bytes, str] | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _picture: tuple[bytes, tuple[float, ...], str] | None = field(
+        default=None, repr=False, compare=False, kw_only=True)
     _empty_picture: bool = field(default=False, repr=False, compare=False, kw_only=True)
 
     def to_dict(self) -> dict[str, Any]:

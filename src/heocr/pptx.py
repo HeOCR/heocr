@@ -39,7 +39,7 @@ from defusedxml import ElementTree
 from heocr import repairs
 from heocr.contract import Block, Cell, Document, Page, Unread, cap_span, page_limit
 from heocr.docx.numformat import hebrew_letter, hebrew_numeral, latin_letter, roman
-from heocr.docx.reader import DocxError, _Package, image_blocks
+from heocr.docx.reader import DocxError, _Package, _picture_crop, image_blocks
 from heocr.office_chart import read_chart
 from heocr.office_text import OfficeText
 
@@ -702,7 +702,8 @@ class _SlideReader:
         if data is None:
             self.doc.unread.append(Unread(scope="block", reason="image_not_read", detail=f"slide {self.number}: a picture without a readable part (linked or missing)"))
             return [Block(kind="figure", source="office_xml", tool=TOOL, slide=self.number, flags=["image_not_read"])]
-        blocks = image_blocks(self.doc, data, "body", None, source="office_xml", tool=TOOL, slide=self.number)
+        crop = _picture_crop(pic.find(P + "blipFill/" + A + "srcRect"))
+        blocks = image_blocks(self.doc, data, "body", None, source="office_xml", tool=TOOL, crop=crop, slide=self.number)
         for block in blocks:
             block.slide = self.number
         return blocks

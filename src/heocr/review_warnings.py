@@ -95,14 +95,16 @@ def _empty(data: bytes, reason: str) -> bool:
         return False
 
 
-def picture(doc: Document, item: Unread, data: bytes, slide: int | None) -> None:
+def picture(doc: Document, item: Unread, data: bytes, slide: int | None,
+            crop: tuple[float, ...] | None = (0, 0, 0, 0)) -> None:
     if BLANK_PICTURES and _empty(data, item.reason):
         item._empty_picture = True
-    elif GROUP_PICTURES:
+    # Unknown insets cannot establish that two occurrences show the same pixels.
+    elif GROUP_PICTURES and crop is not None:
         where = f"picture {doc._picture_count}"
         if slide is not None:
             where = f"slide {slide} ({where})"
-        item._picture = hashlib.sha256(data).digest(), where
+        item._picture = hashlib.sha256(data).digest(), crop, where
     doc.unread.append(item)
 
 
@@ -117,8 +119,8 @@ def finish(doc: Document) -> None:
         if item.reason == _NOT_NUMBER and item.bbox and (item.page, tuple(item.bbox)) in labels:
             continue
         if item._picture:
-            digest, where = item._picture
-            group = places[digest, item.reason, item.detail]
+            digest, crop, where = item._picture
+            group = places[digest, crop, item.reason, item.detail]
             group.append(where)
             if len(group) > 1:
                 continue
@@ -127,7 +129,8 @@ def finish(doc: Document) -> None:
         return
     for i, item in enumerate(kept):
         if item._picture:
-            group = places[item._picture[0], item.reason, item.detail]
+            digest, crop, _ = item._picture
+            group = places[digest, crop, item.reason, item.detail]
             if len(group) > 1:
                 prefix = f"{item.detail.rstrip('.')}. " if item.detail else ""
                 kept[i] = replace(item, detail=prefix + "See " + ", ".join(group))
