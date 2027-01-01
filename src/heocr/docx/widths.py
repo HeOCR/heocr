@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from statistics import median
 
@@ -35,6 +36,15 @@ def _length(token: str) -> float:
     return sum(.6 if c.isdigit() else 1 if c == "%" else .36 if c in ".,:/" else .65 for c in token)
 
 
+def _word_length(word: str) -> float:
+    # Approximate Arial advances, ignoring combining marks. The digit floor
+    # below still applies even when there is no room for every word.
+    if not any(c.isalpha() or c in "₪$€£" for c in word):
+        return 0.
+    return sum(.30 if c in "ויil.,:!|'״" else .85 if c in "MWwm₪" else .57
+               for c in word if not unicodedata.category(c).startswith(("M", "C")))
+
+
 def numeric(text: str) -> bool:
     return _NUMBER.fullmatch(text.strip()) is not None
 
@@ -61,6 +71,7 @@ def layout(rows, *, allow_landscape: bool = True) -> Layout:
     columns = max(sum(span for _, _, span in row) for row in rows)
     samples = [[] for _ in range(columns)]
     numbers = {}
+    words = [0.] * columns
     for row in rows:
         col = 0
         for kind, cell, span in row:
@@ -69,6 +80,8 @@ def layout(rows, *, allow_landscape: bool = True) -> Layout:
                     width = cell.bbox[2] - cell.bbox[0]
                     if math.isfinite(width) and 0 < width < 1e7:
                         samples[col].append(width)
+                        for word in re.split(r"[\s/–-]+", cell.text):
+                            words[col] = max(words[col], _word_length(word))
                 for match in _NUMBER.finditer(cell.text):
                     key = col, span
                     numbers[key] = max(numbers.get(key, 0.), _length(match[0]))
@@ -103,4 +116,9 @@ def layout(rows, *, allow_landscape: bool = True) -> Layout:
     while points > 7 and sum(widths) > available:
         points -= 1
         widths = minimum(points)
+    # Word fit must never turn a small table sideways or shrink its type.
+    floors = [max(w, math.ceil(points * 20 * length) + 2 * _MARGIN + 32)
+              for w, length in zip(widths, words)]
+    if sum(floors) <= available:
+        widths = floors
     return Layout(_distribute(weights, widths, available), wide, points, True)
