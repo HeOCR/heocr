@@ -64,7 +64,7 @@ from heocr.pdf.classify import (
     FIGURE_IMAGE, INVISIBLE_SHARE, PAGE_IMAGE, classify, damaged_words, object_stats, stream_signals, text_signals,
 )
 from heocr.pdf.clip import hidden
-from heocr.pdf.fontdigits import DigitFont, DigitFonts, char_shape
+from heocr.pdf.fontdigits import MIN_SPACE_HEIGHT_EM, DigitFont, DigitFonts, char_shape, letters_mapped_to_spaces
 from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
 from heocr.pdf.tall_rows import split_tall_rows, widen_figure_columns
@@ -113,6 +113,9 @@ _SPELLED_STARTS = {text[0] for text in SPELLED_OUT}
 _SPELLED_SIZES = sorted({len(text) for text in SPELLED_OUT}, reverse=True)
 OCR_LAYER_NUMBER = re.compile(r"\d+(?:[-\u2013\u05be.,:/]\d+)*%?")  # with ranges and telephone numbers: "1946-1958" is one
 OCR_LAYER_LEAN = 0.15  # the slope of a scan's lines, at most, at which its mirrored numbers are known
+# OCR costs reliable figures on a mostly sound page. Require a substantial loss
+# relative to its surviving letters before giving up the whole layer.
+SPACE_LETTER_SHARE = 0.10
 COLLAPSED_MAPPING_MIN_GLYPHS = 6
 COLLAPSED_MAPPING_WIDTH_SPREAD = 0.15  # width in text-size units; larger than box rounding
 
@@ -155,6 +158,7 @@ class PageText:
     controls: int = 0
     unmapped: int = 0
     collapsed_mapping: int = 0
+    space_letters: int = 0  # embedded glyphs whose text map calls them spaces
     misdrawn_digits: int = 0  # digits drawn by a font whose text map contradicts the font's own cmap (fontdigits)
     invisible: int = 0
     lone_surrogates: int = 0
@@ -247,6 +251,11 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
     marks: list[Atom] = []
     glyphless_objects = {}
     question_marks = {}
+    spaces: dict[int, list[int]] = defaultdict(list)
+    # Reuse the tight-box buffers. The loose advance box above the baseline
+    # can be a full em high even when the page draws no ink at all.
+    space_box = tuple(ctypes.c_double() for _ in range(4))
+    space_args = tuple(ctypes.byref(v) for v in space_box)
     textpage = page.get_textpage()
     frame = frame_of(page)
     try:
@@ -376,6 +385,12 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                 scaled, scale = place, _upright_scale(raw, textpage, index)
                 run = (place, ctypes.cast(raw.FPDFTextObj_GetFont(obj), ctypes.c_void_p).value or 0)
             em = size * scale
+            if ch == " " and mode in (0, 1, 2) and run[1] and not unmapped:
+                # An upright glyph has the same vertical scale throughout the text object.
+                # Reject only clear blanks here. Leave borderline boxes to char_shape.
+                if (raw.FPDFText_GetCharBox(textpage, index, *space_args)
+                        and space_box[3].value - space_box[2].value >= .9 * MIN_SPACE_HEIGHT_EM * em):
+                    spaces[run[1]].append(index)
             tall = not rotated and TALL_BOX_EM * em < box[3] - box[1] <= WRONG_SIZE_EM * em
             tight = not rotated and 0 < box[3] - box[1] < TIGHT_BOX_EM * em
             # Keep the ligature letters at the same position, as PDFium does for mapped ligatures.
@@ -398,6 +413,7 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                     if key not in glyphless_objects:
                         glyphless_objects[key] = (obj, [])
                     glyphless_objects[key][1].append(atom)
+        out.space_letters = sum(letters_mapped_to_spaces(raw, textpage, group) for group in spaces.values())
         _mark_reflected_ocr_numbers(raw, glyphless_objects.values())
         out.collapsed_mapping = _mark_collapsed_mapping(textpage, question_marks.values())
         out.unmapped += out.collapsed_mapping
@@ -465,11 +481,11 @@ UNSURE_DIGIT_MIN_CONFIDENCE = 70.0  # the reading's mean word confidence; as LAY
 UNSURE_RUNS_PAGE_MAX = 30
 
 
-def _unsure_runs(atoms: list[Atom]) -> list[list[Atom]]:
-    """Number tokens holding an unsure digit: consecutive digits and separators of one line, in stream order."""
+def _digit_runs(atoms: list[Atom], *, unsure_only: bool = True) -> list[list[Atom]]:
+    """Consecutive digits and separators of one line, by default only runs with an unsure digit."""
     runs, run = [], []
     def close():
-        if any(a.unsure_digit for a in run):
+        if run and (not unsure_only or any(a.unsure_digit for a in run)):
             while run and not run[-1].text.isdigit():
                 run.pop()
             runs.append(list(run))
@@ -542,7 +558,7 @@ def _settle_unsure_digits(doc: Document, page, text: PageText, digit_fonts: Digi
             atom.layer_text, atom.text = atom.text, digit
             atom.repaired = repairs.FONT_DIGITS_BY_OCR.rule_id
 
-    for run in _unsure_runs(text.atoms):
+    for run in _digit_runs(text.atoms):
         digits = sorted((a for a in run if a.text.isdigit()), key=lambda a: a.x0)
         for atom in digits:
             learned = digit_fonts.learned(atom.digit_glyph) if atom.unsure_digit else None
@@ -1004,6 +1020,49 @@ DAMAGED_AGREES = 0.9  # a layer whose sampled lines agree with our reading this 
 # all but this many of its digits: our reading of a table can miss or change numbers that the layer has right.
 DAMAGED_LETTERS_KEPT, DAMAGED_LETTERS_KEPT_BAD, DAMAGED_DIGITS_LOST = 0.95, 0.5, 5
 _NUMBER = re.compile(r"\d[\d,.]*\d")
+
+
+def _page_reading(blocks):
+    return "\n".join(block.text if block.kind != "table" else "\n".join(cell.text for row in block.cells for cell in row)
+                     for block in blocks)
+
+
+def _read_space_damage(doc: Document, index: int, page, width, height, signals, text: PageText, flags, built: PageLines) -> bool:
+    """Keep the layer unless a substantial loss is confirmed by a fuller reading of the picture."""
+    if (text.space_letters < SPACE_LETTER_SHARE * (signals["hebrew_letters"] + signals["latin_letters"])
+            or time_up(doc) or engine_for(doc) is None):
+        return False
+    lists = doc.blocks, doc.unread, doc.pages, doc.form_fields
+    starts = [len(items) for items in lists]
+    _ocr_over_layer(doc, index, page, width, height, "T3", dict(signals, painted_whitespace=True), text,
+                    flags + ["broken_font_mapping", "text_layer_whitespace_draws_ink"])
+    read = _page_reading(doc.blocks[starts[0]:])
+    if (len(doc.pages) != starts[2] + 1 or doc.pages[-1].route != "ocr"
+            or sum("א" <= ch <= "ת" for ch in read) < signals["hebrew_letters"] + text.space_letters):
+        for items, start in zip(lists, starts):
+            del items[start:]
+        return False
+    blocks = doc.blocks[starts[0]:]
+    if doc.options.get("repairs", True) and not (text.invisible or text.misdrawn_digits):
+        from heocr.pdf.layerfigures import retain
+
+        count, delta = retain(blocks, _digit_runs(text.atoms, unsure_only=False))
+        if count:
+            record = doc.pages[-1]
+            record.signals["ocr_layer_figures"] = count
+            if "chars_ocr" in record.coverage:
+                record.coverage["chars_ocr"] += delta
+            read = _page_reading(blocks)
+        if not _number_flags_enabled(doc):
+            for block in blocks:
+                for line in block.lines or ():
+                    line.number_boxes = None
+    # Compare the retained text, including repeated figures, without quoting either reading.
+    layer = "\n".join(line.text for line in built.lines)
+    if Counter(_NUMBER.findall(layer)) != Counter(_NUMBER.findall(read)):
+        doc.unread.append(Unread(scope="page", reason="ocr_number_disagreement", page=index,
+                                 detail="OCR and the damaged text layer disagree on numbers. Check the printed figures."))
+    return True
 
 
 def _replace_damaged_layer(doc: Document, index: int, page, width, height, signals, text: PageText, flags, built: PageLines,
@@ -1920,6 +1979,8 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     chars = "".join(a.text for a in text.atoms)
     signals = text_signals(chars, built.lines, text.invisible, text.chars_total, text.symbol_pua - text.other_pua)
     signals.update(stream_signals(stats.stream_text))
+    if text.space_letters:
+        signals["letters_mapped_to_spaces"] = text.space_letters
     if stats.painted_whitespace:
         signals["painted_whitespace"] = True
     signals.update(
@@ -2021,6 +2082,12 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         text.rotated -= placed
         rotated_read = sum(1 for b in rotated_blocks for ch in b.text if not ch.isspace() and not unicodedata.combining(ch))
     _report_side_losses(doc, index, text, flags)
+    if text.space_letters and (layer_read or page_class == "empty"):
+        if _read_space_damage(doc, index, page, width, height, signals, text, flags, built):
+            return
+        flags.append("text_layer_whitespace_draws_ink")
+        doc.unread.append(Unread(scope="page", reason="text_layer_whitespace_draws_ink", page=index,
+                                 detail="The PDF maps some printed Hebrew letters to spaces. Check the page image."))
     if "text_layer_is_ocr" in flags and page_class in ("T1", "T2") and not forced:
         damaged = damaged_words("\n".join(line.text for line in built.lines))
         if damaged >= DAMAGED_WORDS_MIN:
@@ -6267,7 +6334,9 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         cover_title = gazette_title_bottom(result.lines, gray.height)
         print_dot_leaders = cover_title is not None
-    line_records = (_OcrLineRecords() if record_lines or gated or scan_marks or form_grid or form_before_table
+    locate_layer = (page_class == "T3" and "text_layer_whitespace_draws_ink" in flags and doc.options.get("repairs", True)
+                    and not (text.invisible or text.misdrawn_digits or _number_flags_enabled(doc)))
+    line_records = (_OcrLineRecords() if locate_layer or record_lines or gated or scan_marks or form_grid or form_before_table
                     or review_punctuation or review_admin_marks or check_scan_segments or rtl_number_commas or print_dot_leaders
                     or merged_rows else None)
     running = [line for line in result.lines if id(line) not in taken]
@@ -6680,6 +6749,12 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         # The copy for reading prose has the ruled tables painted out.
         amount_marks.check(doc, doc.blocks[first:], image, scale, flags, signals)
+    if locate_layer:
+        # Project word boxes after the line reader, before undoing any page turns.
+        for block in doc.blocks[first:]:
+            for line in block.lines or ():
+                if reading := line_records.by_line.get(id(line)):
+                    line.number_boxes = numberflags.number_locations(line.text, reading.words, lambda box: [v / scale for v in box])
     small_lists = [(table, given) for table in small_lists if (given := cells_from_text(doc.blocks, first, table, scale))]
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)

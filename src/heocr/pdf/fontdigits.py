@@ -280,7 +280,7 @@ class DigitFonts:
         return [font.record() for font in self.fonts.values() if font is not None and font.contradicted]
 
 
-def _digit_font(name: str, data: bytes) -> DigitFont | None:
+def _digit_font(name: str, data: bytes, *, require_digits: bool = True) -> DigitFont | None:
     tables = _tables(data)
     if not tables or "cmap" not in tables:
         return None
@@ -293,7 +293,7 @@ def _digit_font(name: str, data: bytes) -> DigitFont | None:
         glyph_box = box(cmap[code]) if cmap.get(code) else None
         if glyph_box:
             shapes[chr(code)] = _shape(glyph_box)
-    if not shapes:
+    if require_digits and not shapes:
         return None
     # the font's other characters, by glyph: printable ones outside the private-use and symbol ranges
     chars: dict[int, str] = {}
@@ -302,6 +302,40 @@ def _digit_font(name: str, data: bytes) -> DigitFont | None:
             chars[glyph] = chars.get(glyph, "") + chr(code)
     others = [(_shape(glyph_box), text) for glyph, text in chars.items() if (glyph_box := box(glyph))]
     return DigitFont(name, shapes, others)
+
+
+# A space can have a box. Require different letter outlines in the same font before
+# calling its mapping broken, and ignore the hairline boxes PDFium gives genuine blanks.
+MIN_SPACE_LETTERS = 3
+MIN_SPACE_HEIGHT_EM = 0.25
+
+
+def letters_mapped_to_spaces(raw, textpage, indices: list[int]) -> int:
+    """Lower bound on Hebrew letters decoded as spaces in one visible font on a page.
+
+    PDFium collapses adjacent spaces. Even when the font names each surviving glyph,
+    substituting its letter would leave holes. Use the evidence to question the layer.
+    """
+    if len(indices) < MIN_SPACE_LETTERS:
+        return 0
+    shapes = Counter()
+    for index in indices:
+        shape = char_shape(raw, textpage, index)
+        if shape and shape[2] - shape[1] >= MIN_SPACE_HEIGHT_EM:
+            shapes[shape] += 1
+    if len(shapes) < MIN_SPACE_LETTERS:
+        return 0
+    obj = raw.FPDFText_GetTextObject(textpage, indices[0])
+    data = font_program(raw, raw.FPDFTextObj_GetFont(obj))
+    font = _digit_font("", data, require_digits=False) if data else None
+    if font is None:
+        return 0
+    letters = Counter()
+    for shape, count in shapes.items():
+        letter = font.char_for(shape)
+        if "א" <= letter <= "ת" and not font.digits_for(shape):
+            letters[letter] += count
+    return sum(letters.values()) if len(letters) >= MIN_SPACE_LETTERS else 0
 
 
 def contradicted_digits(raw, font, digits=DIGITS) -> set[str]:

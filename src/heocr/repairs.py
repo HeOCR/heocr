@@ -500,6 +500,15 @@ FONT_DIGIT_GLYPHS = Rule(
     ),
 )
 
+OCR_LAYER_FIGURES = Rule(
+    rule_id="ocr_layer_figures",
+    reason="OCR can split or misread figures when replacing a PDF layer that maps printed Hebrew to spaces.",
+    example=("486", "485"),
+    formats=("pdf",),
+    evidence="a unique matching OCR position and settled layer digits, with independent agreement for a change in digit count",
+)
+
+
 FONT_DIGITS_BY_OCR = Rule(
     rule_id="font_digits_by_ocr",
     reason=(
@@ -548,7 +557,7 @@ RULES: dict[str, Rule] = {
                  OCR_DETACHED_HEH, OCR_LATIN_PARENTHESES, OCR_PAIRED_QUOTES, OCR_REPEATED_HEADING, OCR_HEADING_LETTERS,
                  OCR_HEADER_GRAPHIC, OCR_STAMP_BORDER, OCR_SMALL_HEADING, OCR_CELL_FINAL_NUN,
                  OCR_SCAN_WORD_BOUNDARIES, OCR_RTL_NUMBER_COMMAS, OCR_FALLING_LIST_NUMBERS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, OCR_RAISED_NUMBER, OCR_PERCENTAGE_RANGE_STOP, OCR_RANGE_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
-                 PDF_CELL_AMOUNT_ORDER, REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT, LEGACY_HEBREW, FONT_DIGIT_GLYPHS, FONT_DIGITS_BY_OCR)
+                 PDF_CELL_AMOUNT_ORDER, REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT, LEGACY_HEBREW, FONT_DIGIT_GLYPHS, FONT_DIGITS_BY_OCR, OCR_LAYER_FIGURES)
 }
 
 
