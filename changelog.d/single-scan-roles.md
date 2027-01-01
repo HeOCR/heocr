@@ -1,0 +1,1 @@
+- **Letter subjects, numbered clauses and folios on single scans.** HeOCR can mark a centred Hebrew subject as a heading, indent consecutive dotted clauses and put isolated folios and some numbered running heads in the margins. The original lines, numbers and plain text stay intact. Use `--no-document-roles` to skip these inferences.

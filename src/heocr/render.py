@@ -170,6 +170,9 @@ def _md_block(block: "Block") -> str:
         # Em spaces preserve the visible nesting without starting a code
         # block or letting Markdown renumber an explicitly numbered item.
         text = _html_indent(block, "\u2003") + f"{label}{joiner}{text}"
+    if block.kind == "list_item" and block.source == "ocr" and block.level and not label:
+        # Numbered clauses keep their dotted prefix as part of the scan.
+        text = "\u2003" * min(8, max(0, block.level)) + text
     if block.kind == "heading":
         return "#" * min(max(block.level or 1, 1), 6) + " " + text.replace("\n", " ")
     # Hard line breaks inside one block.
