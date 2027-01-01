@@ -467,13 +467,15 @@ original reading; the role and order changes are in the structured record. The r
 uses isolated page bands and a numbered or marked line for footnotes.
 Declared phone captures stay on their usual route.
 
-In scanned books the print can shift up or down between leaves. A short
-outer line a little farther into the page can still be a running title
-when the same wording recurs nearby. If it includes a page number, the
-number must also change with the page order. Alternating titles and
-volumes scanned in reverse order can qualify. The reader keeps the
-original text, including any errors in the printed number's transcription.
-It never supplies a missing number.
+In scanned books, a running title can shift up or down or change with
+the chapter. The reader also compares the tops of left and right pages
+separately across the book. It can match words split across boxes and
+overlook differences in spacing and vowel marks. Where a page number
+helps identify a title, the reader checks the count in either direction,
+including Hebrew numerals. A damaged letter can support a match between
+other pages, but the words on a newly tagged line must themselves recur.
+The reader keeps the original lines and their boxes, even for an apparent
+mistake in a page number. It never supplies a missing number.
 
 On PDF pages with a text layer, footnotes are also found below their separator,
 a drawn rule or a line of underscores, when the body cites the first note with a
