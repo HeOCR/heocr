@@ -1,7 +1,7 @@
 """A ``Document`` written as a Word file (DOCX), for readers who open documents in Word.
 
 The file is a minimal OOXML package written with :mod:`zipfile` and our own XML: no new dependency.
-It holds what ``Document.text`` holds, in the same order, laid out the way a Word user expects:
+The body follows the reading order of the record. Word stories hold page furniture and linked footnotes.
 
 - **Paragraphs** right to left (``w:bidi``; left to right when OCR read a page whose letters are
   Latin, see ``_ocr_rtl``), with right-to-left runs (``w:rtl``) for Hebrew and Arabic
@@ -16,8 +16,9 @@ It holds what ``Document.text`` holds, in the same order, laid out the way a Wor
   would show them as one.
 - **Pages:** a page break between a PDF's pages (or a deck's slides), on the first paragraph of the
   next page (``w:pageBreakBefore``).
-- **Notes, comments, headers and footers** in their own sections after the body, each under its title,
-  starting on a new page. The titles are Hebrew when most of the body's letters are Hebrew
+- **Page headers and footers** in first-page stories on their source sections.
+- **Footnotes** anchored to explicit references in paragraphs and cells. Unplaced material,
+  unlinked notes and comments follow the body under separate titles. The titles are Hebrew when most of the body's letters are Hebrew
   (``HEBREW_TITLES``), else English, as in ``Document.text``.
 
 Figures that were not read leave no trace in the body, as in ``Document.text``. The package is
@@ -28,12 +29,15 @@ from __future__ import annotations
 
 import re
 import zipfile
+from dataclasses import replace
 from io import BytesIO
 from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape, quoteattr
 
 from heocr.contract import MAX_SPAN
 from heocr.docx.review import CELL_WARNINGS, DEFAULT_CELL_WARNINGS, disputed, pieces
+from heocr.docx.stories import Margins, Note, Stories, linked_notes, margins
+from heocr.docx.widths import Layout, layout, numeric
 from heocr.paragraphs import view_blocks
 # The roles in the body flow, and the sections after it with their titles, as ``Document.text`` has them.
 from heocr.render import _INLINE_ROLES, _SECTIONS, with_redactions
@@ -44,7 +48,6 @@ if TYPE_CHECKING:  # pragma: no cover
 FONT = "Arial"
 SIZE = 24  # half-points: 12 pt
 HEADING_SIZES = (36, 32, 28, 26, 24, 24)  # Heading 1..6, half-points
-TEXT_WIDTH = 9026  # twips: A4 (11906) less two 2.54 cm margins (1440 each)
 LIST_INDENT = 360  # twips
 
 _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -206,11 +209,13 @@ def _run_content(text: str) -> str:
     return "".join(parts)
 
 
-def _runs(text: str, rtl_paragraph: bool, bold: bool = False, review: frozenset[str] = frozenset()) -> str:
+def _runs(text: str, rtl_paragraph: bool, bold: bool = False, points: int = 12, review: frozenset[str] = frozenset()) -> str:
     out = []
     for piece, rtl in _script_runs(_clean(text), rtl_paragraph):
         for part, check in pieces(piece, review):
             style = "<w:b/><w:bCs/>" if bold else ""
+            if points != 12:
+                style += f'<w:sz w:val="{points * 2}"/><w:szCs w:val="{points * 2}"/>'
             if check:
                 style += '<w:highlight w:val="yellow"/>'
             if rtl:
@@ -220,8 +225,37 @@ def _runs(text: str, rtl_paragraph: bool, bold: bool = False, review: frozenset[
     return "".join(out)
 
 
+def _calls(owner, notes: dict[str, Note] | None, shift: int = 0) -> list[tuple[int, Note]]:
+    if not notes or not owner.note_refs:
+        return []
+    return [(ref["offset"] + shift, notes[ref["id"]]) for ref in owner.note_refs
+            if ref["kind"] == "footnote" and ref.get("id") in notes]
+
+
+def _inline(text: str, rtl: bool, bold: bool, points: int, calls: list[tuple[int, Note]]) -> str:
+    runs = []
+    start = 0
+    for at, note in sorted(calls, key=lambda pair: pair[0]):
+        # Custom symbols may already be present immediately after a native
+        # reference. Keep the one printed mark, raised in the reference run.
+        mark = note.mark
+        custom = ' w:customMarkFollows="1"' if mark else ""
+        after = mark.startswith("*") and text.startswith(mark, at)
+        before = mark.startswith("*") and not after and text.startswith(mark, max(start, at - len(mark)), at)
+        runs.append(_runs(text[start:at - len(mark) if before else at], rtl, bold, points))
+        # LibreOffice repeats a multi-character custom mark when it is
+        # a single text node. Keep the entire mark in the reference run.
+        symbol = "".join(_run_content(c) for c in mark)
+        runs.append('<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr>'
+                    f'<w:footnoteReference w:id="{note.number}"{custom}/>{symbol}</w:r>')
+        start = max(start, at + (len(mark) if after else 0))
+    runs.append(_runs(text[start:], rtl, bold, points))
+    return "".join(runs)
+
+
 def _paragraph(text: str, rtl: bool, *, style: str | None = None, page_break: bool = False, indent: int = 0,
-               bold: bool = False, review: frozenset[str] = frozenset()) -> str:
+               bold: bool = False, points: int = 12, calls: list[tuple[int, Note]] | None = None, lead: str = "",
+               review: frozenset[str] = frozenset()) -> str:
     ppr = []
     if style:
         ppr.append(f"<w:pStyle w:val={quoteattr(style)}/>")
@@ -231,7 +265,8 @@ def _paragraph(text: str, rtl: bool, *, style: str | None = None, page_break: bo
     ppr.append("<w:bidi/>" if rtl else '<w:bidi w:val="0"/>')
     if indent:
         ppr.append(f'<w:ind w:start="{indent}"/>')
-    return f"<w:p><w:pPr>{''.join(ppr)}</w:pPr>{_runs(text, rtl, bold, review)}</w:p>"
+    runs = _inline(text, rtl, bold, points, calls) if calls else _runs(text, rtl, bold, points, review)
+    return f"<w:p><w:pPr>{''.join(ppr)}</w:pPr>{lead}{runs}</w:p>"
 
 
 # -- tables --------------------------------------------------------------------
@@ -288,9 +323,39 @@ def _grid(rows: list[list["Cell"]]) -> list[list[tuple[str, "Cell | None", int]]
     return out
 
 
-def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, restart: bool, ocr: bool = False,
-              warnings: frozenset[str] = DEFAULT_CELL_WARNINGS) -> str:
-    tcpr = [f'<w:tcW w:w="{width * span}" w:type="dxa"/>']
+# Leave list labels ending in a period, ranges and dates in their original runs.
+_AMOUNT = re.compile(
+    r"([₪$€£][ \u00a0]*)?"
+    r"([+−-]?(?:(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+)(?:[−-]|[ \u00a0]*%)?)"
+    r"([ \u00a0]*[₪$€£])?"
+)
+
+
+def _amount_paragraph(text: str, points: int) -> str:
+    match = _AMOUNT.fullmatch(text)
+    if not match:
+        return ""
+    left, number, right = match.groups("")
+    signed = number.startswith(("+", "−", "-"))
+    trailing = number.endswith(("−", "-"))
+    if (left and right) or (signed and trailing):
+        return ""
+    if not (signed or trailing or number.startswith(".") or number.endswith((" %", "\u00a0%"))):
+        return ""
+    # Direction marks would be copied along with the value. Keep the
+    # currency in its RTL context, but never force the number run RTL.
+    runs = _runs(number, False, points=points)
+    if left or right:
+        runs = _runs(left, True, points=points) + runs + _runs(right, True, points=points)
+        return _paragraph("", True, lead=runs)
+    # An RTL paragraph alone can flip the sign in LibreOffice. Keep the
+    # original alignment even when the number occupies the whole paragraph.
+    return f'<w:p><w:pPr><w:bidi w:val="0"/><w:jc w:val="right"/></w:pPr>{runs}</w:p>'
+
+
+def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, restart: bool, ocr: bool, fit: Layout,
+              notes: dict[str, Note] | None, warnings: frozenset[str]) -> str:
+    tcpr = [f'<w:tcW w:w="{width}" w:type="dxa"/>']
     if span > 1:
         tcpr.append(f'<w:gridSpan w:val="{span}"/>')
     if kind == "continue":
@@ -300,41 +365,54 @@ def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, 
     if ocr and kind == "cell" and cell is not None and not warnings.isdisjoint(cell.flags):
         tcpr.append('<w:shd w:val="clear" w:fill="FFF2CC"/>')
     text = cell.text if cell is not None and kind == "cell" else ""
-    if ocr:
-        paragraphs = "".join(_paragraph(line, rtl if (d := _ocr_rtl(line)) is None else d) for line in text.split("\n"))
+    if fit.fixed and numeric(text):
+        tcpr.append("<w:noWrap/>")
+        if fit.points == 7:
+            tcpr.append("<w:tcFitText/>")
+    calls = _calls(cell, notes) if cell is not None and kind == "cell" else []
+    amount = _amount_paragraph(text, fit.points) if rtl and not calls else ""
+    if amount:
+        paragraphs = [amount]
     else:
-        paragraphs = "".join(_paragraph(line, _is_rtl(line, None, rtl)) for line in text.split("\n"))
-    return f"<w:tc><w:tcPr>{''.join(tcpr)}</w:tcPr>{paragraphs}</w:tc>"
+        paragraphs = []
+        start = 0
+        for line in text.split("\n"):
+            direction = _ocr_rtl(line) if ocr else _is_rtl(line, None, rtl)
+            here = [(at - start, n) for at, n in calls if start <= at <= start + len(line)]
+            paragraphs.append(_paragraph(line, rtl if direction is None else direction, points=fit.points, calls=here))
+            start += len(line) + 1
+    return f"<w:tc><w:tcPr>{''.join(tcpr)}</w:tcPr>{''.join(paragraphs)}</w:tc>"
 
 
-def _table(block: "Block", default_rtl: bool, around: bool | None = None, *,
-           warnings: frozenset[str] = DEFAULT_CELL_WARNINGS) -> str:
+def _table(block: "Block", default_rtl: bool, around: bool | None = None, *, landscape: bool = False,
+           notes: dict[str, Note] | None = None, warnings: frozenset[str] = DEFAULT_CELL_WARNINGS) -> tuple[str, bool]:
     rows = _grid(with_redactions(block).cells or [])
     if not rows or not any(rows):
-        return ""
+        return "", False
     texts = " ".join(c.text for row in block.cells or [] for c in row)
     if block.source == "ocr":
         rtl = _ocr_rtl(texts, whole=True)
         rtl = default_rtl if rtl is None and around is None else around if rtl is None else rtl
     else:
         rtl = _is_rtl(texts, block.direction, default_rtl)
-    columns = max(sum(span for _, _, span in row) for row in rows)
-    columns = max(columns, 1)
-    width = max(TEXT_WIDTH // columns, 1)
-    tblpr = '<w:tblStyle w:val="TableGrid"/>' + ("<w:bidiVisual/>" if rtl else "") + '<w:tblW w:w="0" w:type="auto"/><w:tblLook w:val="04A0"/>'
-    grid = "".join(f'<w:gridCol w:w="{width}"/>' for _ in range(columns))
+    fit = layout(rows, allow_landscape=landscape)
+    columns = len(fit.widths)
+    tblpr = ('<w:tblStyle w:val="TableGrid"/>' + ("<w:bidiVisual/>" if rtl else "")
+             + fit.properties() + '<w:tblLook w:val="04A0"/>')
+    grid = "".join(f'<w:gridCol w:w="{width}"/>' for width in fit.widths)
     body = []
     for row in rows:
         cells = []
         used = 0
         for kind, cell, span in row:
             restart = kind == "cell" and cell is not None and min(max(cell.rowspan, 1), MAX_SPAN) > 1
-            cells.append(_cell_xml(kind, cell, span, width, rtl, restart, block.source == "ocr", warnings))
+            width = sum(fit.widths[used:used + span])
+            cells.append(_cell_xml(kind, cell, span, width, rtl, restart, block.source == "ocr", fit, notes, warnings))
             used += span
         if used < columns:  # a short row: empty cells fill it, so every row has the grid's columns
-            cells.append(_cell_xml("cell", None, columns - used, width, rtl, False))
+            cells.append(_cell_xml("cell", None, columns - used, sum(fit.widths[used:]), rtl, False, False, fit, notes, warnings))
         body.append(f"<w:tr>{''.join(cells)}</w:tr>")
-    return f"<w:tbl><w:tblPr>{tblpr}</w:tblPr><w:tblGrid>{grid}</w:tblGrid>{''.join(body)}</w:tbl>"
+    return f"<w:tbl><w:tblPr>{tblpr}</w:tblPr><w:tblGrid>{grid}</w:tblGrid>{''.join(body)}</w:tbl>", fit.landscape
 
 
 # -- blocks --------------------------------------------------------------------
@@ -348,18 +426,20 @@ def _labelled(block: "Block") -> str:
 
 
 def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = "", around: bool | None = None,
+           notes: dict[str, Note] | None = None, lead: str = "",
            review: frozenset[str] = frozenset(), warnings: frozenset[str] = DEFAULT_CELL_WARNINGS) -> list[str]:
     """The block's XML; a page break before it, if asked, on its first paragraph."""
     if block.kind == "figure":
         return []
     if block.kind == "table":
-        table = _table(block, default_rtl, around, warnings=warnings)
+        table, _ = _table(block, default_rtl, around, warnings=warnings)
         if not table:
             return []
         # A table cannot carry the break: an empty paragraph does (heocr's reader drops empty paragraphs).
-        return ([_paragraph("", default_rtl, page_break=True)] if page_break else []) + [table]
+        return ([_paragraph("", default_rtl, page_break=page_break, lead=lead)] if page_break or lead else []) + [table]
     text = prefix + _labelled(block)
-    if not text:
+    calls = _calls(block, notes, len(text) - len(block.text))
+    if not text and not calls and not lead:
         return []
     if block.source == "ocr":
         rtl = _ocr_rtl(text)
@@ -367,13 +447,18 @@ def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = ""
             rtl = default_rtl if around is None else around
     else:
         rtl = _is_rtl(text, block.direction, default_rtl)
+    if block.kind == "list_item" and block.level and block.tool in ("heocr.pptx", "heocr.html"):
+        # The level counts extra steps below the outer list. Cap the inset
+        # so a deep list still has room for text alongside its literal label.
+        inset = LIST_INDENT * (1 + min(8, max(0, block.level)))
+        return [_paragraph(text, rtl, page_break=page_break, indent=inset)]
     if block.kind == "heading":
         level = min(max(block.level or 1, 1), 6)
-        return [_paragraph(text, rtl, style=f"Heading{level}", page_break=page_break)]
+        return [_paragraph(text, rtl, style=f"Heading{level}", page_break=page_break, calls=calls, lead=lead)]
     indent = LIST_INDENT if block.kind == "list_item" else 0
     if block.source != "ocr" or block.role != "body" or block.kind != "text" or block.label:
         review = frozenset()
-    return [_paragraph(text, rtl, page_break=page_break, indent=indent, review=review)]
+    return [_paragraph(text, rtl, page_break=page_break, indent=indent, calls=calls, lead=lead, review=review)]
 
 
 def _document_rtl(doc: "Document") -> bool:
@@ -383,29 +468,136 @@ def _document_rtl(doc: "Document") -> bool:
     return bool(_RTL_LETTER.search(joined)) or not _LTR_LETTER.search(joined)
 
 
-def _body(doc: "Document", review_numbers: bool) -> str:
+def _margin_paragraph(block: "Block", rtl: bool, field: int | None) -> str:
+    text = _labelled(block)
+    pieces = []
+    for line in text.split("\n"):
+        run = _runs(line, rtl, points=9)
+        if field is not None and not block.label and line == str(field):
+            run = f'<w:fldSimple w:instr=" PAGE ">{run}</w:fldSimple>'
+        pieces.append(run)
+    bidi = "<w:bidi/>" if rtl else '<w:bidi w:val="0"/>'
+    return (f'<w:p><w:pPr>{bidi}<w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>'
+            + "<w:r><w:br/></w:r>".join(pieces) + "</w:p>")
+
+
+def _references(stories: Stories, page: Margins, rtl: bool, warnings: frozenset[str]) -> str:
+    # Only the first physical page of this section owns these blocks. Explicit
+    # empty counterparts prevent inheriting a previous section's first story.
+    refs = []
+    for kind, tag in (("header", "hdr"), ("footer", "ftr")):
+        blocks = getattr(page, kind)
+        number = page.number if page.number_role == kind else None
+        body = "".join(_table(b, rtl, near, warnings=warnings)[0] if b.kind == "table" else _margin_paragraph(b, near, number)
+                       for b, near in zip(blocks, _around(blocks, [""] * len(blocks), rtl)))
+        stories.placed.update(map(id, blocks))
+        rid = stories.add(kind, f'<w:{tag} xmlns:w="{_W}">{body or "<w:p/>"}</w:{tag}>')
+        refs.append(f'<w:{kind}Reference w:type="first" r:id="{rid}"/>')
+    return "".join(refs)
+
+
+def _section(rtl: bool, wide: bool, stories: Stories, page: Margins | None,
+             warnings: frozenset[str] = DEFAULT_CELL_WARNINGS) -> str:
+    size = 'w:w="16838" w:h="11906" w:orient="landscape"' if wide else 'w:w="11906" w:h="16838"'
+    refs = _references(stories, page, rtl, warnings) if page else ""
+    return (
+        f'<w:sectPr>{refs}<w:pgSz {size}/>'
+        '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>'
+        + (f'<w:pgNumType w:start="{page.number}"/>' if page and page.number is not None else "")
+        + ("<w:titlePg/>" if page else "")
+        + ("<w:bidi/>" if rtl else "")
+        + "</w:sectPr>"
+    )
+
+
+def _finish_section(parts: list[str], section: str) -> None:
+    # sectPr describes the section ending here. A table cannot carry it.
+    if parts[-1].startswith("<w:p>"):
+        parts[-1] = parts[-1].replace("</w:pPr>", section + "</w:pPr>", 1)
+    else:
+        parts.append('<w:p><w:pPr><w:spacing w:line="20" w:lineRule="exact" w:after="0"/>'
+                     + section + "</w:pPr></w:p>")
+
+
+def _footnotes(stories: Stories, notes: dict[str, Note], rtl: bool, warnings: frozenset[str]) -> None:
+    if not notes:
+        return
+    items = [f'<w:footnotes xmlns:w="{_W}">']
+    for index, kind in ((-1, "separator"), (0, "continuationSeparator")):
+        items.append(f'<w:footnote w:type="{kind}" w:id="{index}"><w:p><w:r><w:{kind}/></w:r></w:p></w:footnote>')
+    for note in notes.values():
+        items.append(f'<w:footnote w:id="{note.number}">')
+        lead = '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteRef/></w:r>'
+        for b in note.blocks:
+            stories.placed.add(id(b))
+            if lead and note.mark:
+                if b.label == note.mark:
+                    b = replace(b, label=None, text=_labelled(b)[len(note.mark):])
+                elif note.mark.startswith("*") and b.text.lstrip().startswith(note.mark):
+                    b = replace(b, text=b.text.replace(note.mark, "", 1))
+            items.extend(_block(b, rtl, False, lead=lead, warnings=warnings))
+            lead = ""
+        items.append("</w:footnote>")
+    stories.add("footnotes", "".join(items) + "</w:footnotes>")
+
+
+def _word_blocks(doc: "Document"):
+    # Paragraph joining can remove or move an offset. Keep an anchored
+    # paragraph intact and join the surrounding prose independently.
+    start = 0
+    for i, block in enumerate(doc.blocks):
+        if block.note_refs:
+            yield from (b for b, _ in view_blocks(doc, doc.blocks[start:i]))
+            yield block
+            start = i + 1
+    yield from (b for b, _ in view_blocks(doc, doc.blocks[start:]))
+
+
+def _body(doc: "Document", stories: Stories, review_numbers: bool) -> str:
     from heocr.table_export import joined_tables  # it imports this module
 
     rtl = _document_rtl(doc)
     parts: list[str] = []
+    wide = False
     previous: int | None = None
     page_break = False
     joined = joined_tables(doc)  # a table that goes on over the page is written once, where it starts
-    body = [whole for block, _ in view_blocks(doc, doc.blocks) if block.role in _INLINE_ROLES and (whole := joined.get(id(block), block)) is not None]
-    review = disputed(doc.blocks, body) if review_numbers else frozenset()
+    body = [whole for block in _word_blocks(doc) if block.role in _INLINE_ROLES and (whole := joined.get(id(block), block)) is not None]
+    notes = linked_notes(doc, body)
     warnings = CELL_WARNINGS if review_numbers else DEFAULT_CELL_WARNINGS
+    _footnotes(stories, notes, rtl, warnings)
+    page_margins = margins(doc, body)
+    current = None
+    review = disputed(doc.blocks, body) if review_numbers else frozenset()
     around = _around(body, [""] * len(body), rtl)
     for block, near in zip(body, around):
         where = block.page if block.page is not None else block.slide
         if previous is not None and where is not None and where != previous:
             page_break = True
         previous = where if where is not None else previous
-        # The break waits for a block that writes something: a figure or an empty block does not take it.
-        xml = _block(block, rtl, page_break and bool(parts), around=near, review=review, warnings=warnings)
-        if xml:
-            parts.extend(xml)
+        if block.kind == "figure":
+            continue
+        table, landscape = _table(block, rtl, near, landscape=True, notes=notes, warnings=warnings) if block.kind == "table" else ("", False)
+        if not table and (block.kind == "table" or not (_labelled(block) or _calls(block, notes))):
+            continue
+        incoming = page_margins.pop(block.page, None)
+        if parts and (wide or landscape or incoming or (current and page_break)):
+            _finish_section(parts, _section(rtl, wide, stories, current, warnings))
+            current = None
             page_break = False
-    return _with_sections(doc, rtl, parts, warnings)
+        if incoming:
+            current = incoming
+        wide = landscape
+        if table:
+            if page_break and parts:
+                parts.append(_paragraph("", rtl, page_break=True))
+            parts.append(table)
+        else:
+            parts.extend(_block(block, rtl, page_break and bool(parts), around=near, notes=notes, review=review, warnings=warnings))
+        page_break = False
+    # Register the final page before collecting any still unplaced blocks.
+    section = _section(rtl, wide, stories, current, warnings)
+    return _with_sections(doc, rtl, parts, stories, section, wide or bool(current), warnings)
 
 
 def _mostly_hebrew(doc: "Document") -> bool:
@@ -420,28 +612,30 @@ def _mostly_hebrew(doc: "Document") -> bool:
     return hebrew > 0 and hebrew * 2 > hebrew + len(_LTR_LETTER.findall(joined))
 
 
-def _with_sections(doc: "Document", rtl: bool, parts: list[str], warnings: frozenset[str]) -> str:
+def _with_sections(doc: "Document", rtl: bool, parts: list[str], stories: Stories,
+                   sect: str, separate: bool, warnings: frozenset[str]) -> str:
     first = True
     hebrew = _mostly_hebrew(doc)
+    remaining = [b for b in doc.blocks if b.role not in _INLINE_ROLES and id(b) not in stories.placed]
+    numbers_only = all(b.role in ("header", "footer") and b.text.strip().isdigit() and not b.label for b in remaining)
     for role, title in _SECTIONS:
         if hebrew:
             title = HEBREW_TITLES[role]
-        items = [b for b in doc.blocks if b.role == role]
+        items = [b for b in remaining if b.role == role]
         written: list[str] = []
         prefixes = [f"[{b.note_id}] " if b.note_id and b.kind != "table" else "" for b in items]
         for block, prefix, near in zip(items, prefixes, _around(items, prefixes, rtl)):
             written.extend(_block(block, rtl, False, prefix, near, warnings=warnings))
         if written:
             # The sections start on a page of their own, after the body, and follow one another on it.
-            parts.append(_paragraph(title, rtl, style="heocrSection", page_break=first and bool(parts)))
+            if separate and not numbers_only:
+                _finish_section(parts, sect)
+                sect = _section(rtl, False, stories, None)
+            new_page = first and bool(parts) and not separate and not numbers_only
+            parts.append(_paragraph(title, rtl, style="heocrSection", page_break=new_page))
+            separate = False
             parts.extend(written)
             first = False
-    sect = (
-        '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
-        '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>'
-        + ("<w:bidi/>" if rtl else "")
-        + "</w:sectPr>"
-    )
     if not parts:
         parts.append(_paragraph("", rtl))
     # Word shows two tables with nothing between them as one: an empty paragraph keeps them apart.
@@ -526,13 +720,16 @@ _DOCUMENT_RELS = (
 
 def parts(doc: "Document", *, review_numbers: bool = False) -> dict[str, str]:
     """The package's parts, by name, in the order they are written."""
+    stories = Stories()
+    main = _body(doc, stories, review_numbers)
     return {
-        "[Content_Types].xml": _CONTENT_TYPES,
+        "[Content_Types].xml": _CONTENT_TYPES.replace("</Types>", "".join(stories.overrides) + "</Types>"),
         "_rels/.rels": _ROOT_RELS,
-        "word/document.xml": _body(doc, review_numbers),
-        "word/_rels/document.xml.rels": _DOCUMENT_RELS,
+        "word/document.xml": main,
+        "word/_rels/document.xml.rels": _DOCUMENT_RELS.replace("</Relationships>", "".join(stories.relationships) + "</Relationships>"),
         "word/styles.xml": _styles(),
         "word/settings.xml": _settings(),
+        **stories.xml,
     }
 
 
