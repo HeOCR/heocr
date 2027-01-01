@@ -1,1 +1,0 @@
-- Some sideways lists in narrow columns are now read.

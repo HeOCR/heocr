@@ -74,6 +74,7 @@ Flags are open strings, not a closed enum; preserve and surface unknown flags fo
 | `render_dpi_reduced`, `deskewed`, `ocr_rest_blank` | OCR render resolution was reduced, image deskewed, or the non-table remainder found blank; check image and resulting text. |
 | `ocr_skipped_lines_read`, `ocr_merged_rows_separated`, `ocr_line_unread` | Lines of a scan, or parts of them, that the page layout had left out were read by themselves, or two rows that it had run together into one line were read apart; `ocr_line_unread`: such text was found and could not be read surely. Look at the boxes in `unread`. |
 | `ocr_short_text_recovered`, `ocr_short_text_unread` | Short pieces of a scan's text that the page layout had left out were read by themselves, or look like text and could not be read; look at the boxes in `unread`. |
+| `ocr_note_marks_read` | Small raised footnote numbers of a scan were read by themselves and joined to the word they follow ("בחוק9,"), written with their closing bracket ("10)"), or put before their note. The reader keeps the original line order and discards all proposed numbers on a page if other text would change. A mark near a column boundary or without support on another line may be missed. When searching, allow for a number at the end of a word. Check the scan before relying on a note number. |
 | `dpi_assumed`, `image_downscaled` | Image DPI was assumed or the image downscaled; check OCR and coordinates. With `dpi_from_paper_size` too, the DPI is the one at which the image is an A4 or Letter sheet. |
 | `page_size_corrected` | The PDF's stated page size could not be right; sizes and boxes are in a plausible one. Scale the boxes by `signals.page_size_corrected.stated_size` to draw them on the original. |
 | `pdf_page_unreadable` | The page could not be loaded or rendered and has no text; inspect `unread`. |
@@ -139,7 +140,7 @@ heocr --download-model heocr-reader-table-v1.2   # cells of scanned tables (16.9
 heocr --download-model pointed                   # print with vowel marks (18.3 MB)
 ```
 
-When a document needed one and it is missing, `producer.missing_readers` in the record names it and gives its command. Install it and read the document again before you judge the result.
+When a document needs a reader that HeOCR cannot use, `producer.missing_readers` names it and gives its download command. If the file is missing or damaged, run that command. If the model is already installed, check that ONNX Runtime and NumPy are available. Then read the document again.
 
 TXT (`doc.text`, `-f text`, `.txt`), Markdown (`doc.markdown`, `-f markdown`, `.md`), DOCX (`heocr.write_docx`, `-f docx`, `.docx`), and the tables alone as XLSX (`heocr.write_xlsx`, `-f xlsx`, `.xlsx`) or CSV (`doc.tables_csv()`, `-f csv`, `.csv`) work with the GitHub install. DOCX creates an editable Word view. Keep JSON for the full record.
 

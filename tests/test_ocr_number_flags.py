@@ -404,7 +404,9 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(doc.text, plain.text)
         self.assertEqual(doc.markdown, plain.markdown)
         self.assertEqual(doc.tables_csv(), plain.tables_csv())
-        self.assertEqual(doc.to_xlsx(), plain.to_xlsx())
+        # The spreadsheet now highlights cells needing review. Values stay verbatim.
+        self.assertNotEqual(doc.to_xlsx(), plain.to_xlsx())
+        self.assertEqual(heocr.extract(doc.to_xlsx()).tables_csv(), heocr.extract(plain.to_xlsx()).tables_csv())
         self.assertEqual(doc.to_docx(), plain.to_docx())
         self.assertEqual(self.flags_of(doc), [])  # the table's ink is its cells' business
 

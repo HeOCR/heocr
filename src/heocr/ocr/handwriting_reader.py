@@ -410,7 +410,9 @@ class HandwritingLineReader:
                  logical: Callable[[str], str] | None = None,
                  model_sha256: str | None = None, alphabet_sha256: str | None = None,
                  priors_sha256: str | None = None):
-        import onnxruntime as ort
+        from heocr._onnx import runtime
+
+        ort = runtime()
 
         if logical is None:
             from heocr.ocr.bidi import logical_left_to_right, logical_with_order
@@ -454,26 +456,29 @@ class HandwritingLineReader:
 
     scales = SCALES  # the width scales read per line; a phone's page reader may set (1.0,) to cost a third of the time
 
-    def read_scales(self, image: Image.Image, *, observe_ctc=None) -> list[tuple[str, float]]:
-        """(visual-order text, confidence) at each width scale, in ``scales`` order."""
-        out = []
+    def _scored_scales(self, image: Image.Image, observe_ctc):
         for scale in self.scales:
             logprobs = self.logprobs(line_pixels(image, scale))
             if observe_ctc is not None and scale == 1.:
                 observe_ctc(logprobs)
-            text = beam_decode(logprobs, self.chars, self.char_lm, self.word_prior)
-            out.append((text, greedy_confidence(logprobs)))
-        return out
+            yield logprobs, greedy_confidence(logprobs)
+
+    def read_scales(self, image: Image.Image, *, observe_ctc=None) -> list[tuple[str, float]]:
+        """(visual-order text, confidence) at each width scale, in ``scales`` order."""
+        return [(beam_decode(probs, self.chars, self.char_lm, self.word_prior), score)
+                for probs, score in self._scored_scales(image, observe_ctc)]
 
     def read(self, image: Image.Image, *, observe_ctc=None) -> tuple[str, float]:
         from heocr.images import frame_count
 
         if frame_count(image) != 1:
             raise ValueError('Expected one frame per image')
+        # Greedy confidence depends only on the model output. Beam search cannot change which width wins.
         best_score = -1.0
-        best = ''
-        scales = self.read_scales(image) if observe_ctc is None else self.read_scales(image, observe_ctc=observe_ctc)
-        for text, score in scales:
+        best = None
+        for probs, score in self._scored_scales(image, observe_ctc):
             if score > best_score:  # strict: a tie keeps the earlier scale
-                best, best_score = text, score
-        return self.logical(best), best_score
+                best = probs.copy()  # the next inference may reuse its output buffer
+                best_score = score
+        text = beam_decode(best, self.chars, self.char_lm, self.word_prior) if best is not None else ''
+        return self.logical(text), best_score

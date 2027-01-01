@@ -47,3 +47,9 @@ heocr/ocr/handwriting_nc.py is the line-reading part of the Mishkefet reference 
 licence text is in that file. The model it reads on request (--hw-nc), heocr-reader-handwriting-nc, is not part of heocr:
 it is adapted from Mishkefet-v1 by Itay Inbar (https://huggingface.co/itayinbar/Mishkefet-v1), licensed CC BY-NC-SA 4.0,
 for non-commercial use only.
+
+The optional heocr-reader-fullypointed v1.0 download is licensed under Apache 2.0.
+Niqqud for part of the synthetic training text was produced with DictaBERT-large-char-menaked by Dicta: The Israel Center for Text Analysis (CC BY 4.0).
+https://huggingface.co/dicta-il/dictabert-large-char-menaked
+https://creativecommons.org/licenses/by/4.0/
+See https://huggingface.co/HeOCR/heocr-reader-fullypointed/blob/4b41f016262ceb40f6be1d66c12cf484ae81dcc4/NOTICE for the source credits.

@@ -1,5 +1,7 @@
 # heocr
 
+**🌐 Website: [heocr.org](https://heocr.org)**
+
 **An open pipeline for getting Hebrew text out of documents.**
 
 `heocr` looks at a document and works out what it is: its format, and for a PDF the state of each page's text layer. It then sends each part to the right tool:
@@ -36,6 +38,8 @@ pip install heocr
 ```
 
 Upgrade with `pip install -U heocr`. The CLI and Python extraction API share one optional, anonymous check for a newer stable GitHub release every 24 hours. The check sends no document, path, user ID or installed version. GitHub can see the connection IP. A notice goes to stderr. The update check never installs software. Set `HEOCR_NO_UPDATE_CHECK=1` before running either interface to disable the request entirely. Imports and OCR work offline.
+
+HeOCR turns off ONNX Runtime telemetry before loading it. If your application loads ONNX Runtime first, set `ORT_DISABLE_TELEMETRY=1` before starting Python. The runtime can queue a usage event as soon as it loads.
 
 With [Tesseract](docs/guide.md#install) and its Hebrew language data installed, that is all. The wheel includes the default Hebrew recognizer ([Modern MEASURED](#automatic-ocr-routing)), the text detector that reads photographs, the network that flattens photographed sheets, the line readers of scans and of old and literary print, the handwriting line reader, and the detector that finds tables on scans. On the first eligible modern table, HeOCR downloads a [16.9 MB cell reader](https://huggingface.co/HeOCR/heocr-reader-table) and verifies its SHA-256. Set `HF_HUB_OFFLINE=1` to use only local models. The bundled reader remains available when the download is unavailable. The release wheel is about 97 MB. The modern line reader is on by default for ordinary scans. Use `--no-ocr-line-reader` or Python's `ocr_line_reader=False` to read with Tesseract alone. An install from the GitHub repository (`pip install git+https://github.com/HeOCR/heocr`) does not include these files: it warns and falls back to installed stock Tesseract. See the [user guide](docs/guide.md#install) for setup.
 
@@ -113,6 +117,12 @@ own v2.0 line reader (18.3 MB) from Hugging Face and checks its SHA-256.
 Offline or under a time limit,
 HeOCR uses local files only: v2.0 if it is there, otherwise the bundled print reader. The older v1.0 and v1.1 files are no longer used. Use `--no-ocr-pointed` or `ocr_pointed=False`
 to keep the default model and skip both.
+
+Use `heocr --download-model fullypointed` once, then `heocr book.pdf --ocr-pointed fullypointed`
+or `heocr.extract("book.pdf", ocr_pointed="fullypointed")`. For scans of pages that are pointed throughout. On partly pointed pages it can leave marks out. For those, and for phone photos, keep the default reader.
+This selects [heocr-reader-fullypointed v1.0](https://huggingface.co/HeOCR/heocr-reader-fullypointed)
+only where HeOCR already reads pointed print. Detection stays the same. If the file is unavailable,
+HeOCR flags it and follows the usual pointed route.
 
 The sample misses most phone photos and pages that point only some words. So when it
 finds no sustained marks and the pointed line reader is installed

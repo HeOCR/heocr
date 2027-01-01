@@ -24,9 +24,10 @@ def _load(path=None):
         if key not in _session:
             session = None
             try:
-                import onnxruntime as ort
-
+                from heocr._onnx import runtime
                 from heocr.models import bundled_dir
+
+                ort = runtime()
 
                 file = path or (bundled_dir() / ROUTER_FILE)
                 data = file.read_bytes()

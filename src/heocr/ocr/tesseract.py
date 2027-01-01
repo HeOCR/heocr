@@ -91,6 +91,7 @@ class OcrLine:
     word_order_restored: bool = False  # Tesseract read the Hebrew line left to right (heocr.ocr.wordorder)
     marks_turned: Counter = field(default_factory=Counter)  # brackets and comparison signs set by their shape (heocr.ocr.signs)
     marks_unsure: int = 0  # comparison signs whose shape or place was not clear
+    raised: tuple = ()  # raised numbers to check after layout (heocr.ocr.note_marks.look)
 
 
 @dataclass
@@ -344,15 +345,23 @@ def _cached_tessdata(root: Path, model_path: Path, configs: Path, name: str) -> 
     return entry
 
 
+def _temporary_root() -> str:
+    """The folder for temporary files that Tesseract opens, without symbolic links. On a Mac ``/tmp`` is a link, and
+    some Tesseract builds cannot open a file by a path that starts with it. Windows keeps the path it was given: there
+    a resolved path can turn into a network path."""
+    root = tempfile.gettempdir()
+    return root if os.name == "nt" else os.path.realpath(root)
+
+
 def _temporary_tessdata(model_path: Path, configs: Path, name: str) -> Path:
     """A folder of this call's own, for when the cache cannot be used: removed with ``_temporary_models``'s scope, or
     when the process ends."""
     files = _model_files.get()
     if files is None:
-        folder = Path(tempfile.mkdtemp(prefix="heocr-tessdata-"))
+        folder = Path(tempfile.mkdtemp(prefix="heocr-tessdata-", dir=_temporary_root()))
         _remove_at_exit(folder)
     else:
-        folder = Path(files.enter_context(tempfile.TemporaryDirectory(prefix="heocr-tessdata-")))
+        folder = Path(files.enter_context(tempfile.TemporaryDirectory(prefix="heocr-tessdata-", dir=_temporary_root())))
     shutil.copyfile(model_path, folder / f"{name}.traineddata")
     shutil.copytree(configs, folder / "configs")
     return folder
@@ -501,7 +510,7 @@ class Tesseract:
         if thresholding is None and (made := self.made_ahead(image, dpi, psm)) is not None:
             return made
         try:
-            with tempfile.TemporaryDirectory(prefix="heocr-ocr-") as temp:
+            with tempfile.TemporaryDirectory(prefix="heocr-ocr-", dir=_temporary_root()) as temp:
                 source = Path(temp) / "input.png"
                 if self.photo_gray_otsu and image.mode != "L":
                     image = image.convert("L")
@@ -627,7 +636,7 @@ class Tesseract:
 
     def recognize_batch(self, images, dpi: int, *, psm: int) -> list[OcrResult]:
         """Read ordered crops in one process. The caller can retry a failed batch serially."""
-        with tempfile.TemporaryDirectory(prefix="heocr-ocr-") as temp:
+        with tempfile.TemporaryDirectory(prefix="heocr-ocr-", dir=_temporary_root()) as temp:
             folder = Path(temp)
             if "\n" in temp or "\r" in temp:
                 raise OcrUnavailable("tesseract cannot frame this path in an image list")

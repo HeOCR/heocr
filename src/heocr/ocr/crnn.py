@@ -151,7 +151,9 @@ def unwritable(text: str, alphabet) -> bool:
     return marks >= NIQQUD_LINE or any(c.isalpha() for c in missing)
 
 
-def _unwritable_for(reader, text: str) -> bool:
+def _unwritable_for(reader, text: str, keep_points: bool = False) -> bool:
+    if keep_points and _POINT.search(text):  # a reader can have the points in its alphabet and still leave them out
+        return True
     if getattr(reader, "convention_aware", False) is True and any(
         ("\u0591" <= char <= "\u05af" or char == "\u05bd") and char not in reader.alphabet
         for char in text
@@ -476,7 +478,9 @@ class CrnnReader:
             raise ValueError("CRNN model SHA-256 mismatch")
         try:
             import numpy as np
-            import onnxruntime as ort
+            from heocr._onnx import runtime
+
+            ort = runtime()
         except ImportError as exc:
             raise ValueError("CRNN needs the optional heocr[crnn] dependencies") from exc
 
@@ -778,16 +782,12 @@ def table_document(doc, engine):
         doc._ocr_engines[key] = None
         try:
             path = _specialist_path(doc, model)
-        except (models.ModelError, HTTPException, OSError, ValueError):  # no file: the page's own reader reads the cells
-            if "table_line_reader_unavailable" not in doc.flags:
-                doc.flags.append("table_line_reader_unavailable")
-            return doc
-        try:
             reader = CrnnReader(path, model.sha256)
             reader.settles_words = True
             doc._ocr_engines[key] = reader
-        except (OSError, ValueError):  # onnxruntime or numpy is missing, which a download would not change
-            pass
+        except (models.ModelError, HTTPException, OSError, ValueError):
+            if "table_line_reader_unavailable" not in doc.flags:
+                doc.flags.append("table_line_reader_unavailable")
     reader = doc._ocr_engines[key]
     if reader is None:
         return doc
@@ -801,13 +801,44 @@ def _load_line_reader(doc, model) -> CrnnReader:
     """The pinned reader; the pointed one is downloaded on its first use. An older pointed reader never stands in for it."""
     from http.client import HTTPException
 
-    from heocr.models import POINTED_LINE_READER, ModelError, locate
+    from heocr.models import FULLYPOINTED_LINE_READER, POINTED_LINE_READER, ModelError, locate
 
     try:
-        path = _specialist_path(doc, model) if model is POINTED_LINE_READER else locate(model)
+        path = _specialist_path(doc, model) if model in (POINTED_LINE_READER, FULLYPOINTED_LINE_READER) else locate(model)
     except HTTPException as exc:
         raise ModelError(f"the download of {model.public_id} failed") from exc
     return CrnnReader(path, model.sha256)
+
+
+def _pointing_prior(doc, reader):
+    if getattr(doc, "_deadline", None) is None:
+        from heocr.ocr.nakdan import installed_prior
+
+        prior = installed_prior()
+        if prior is not None:
+            reader.pointing_prior = prior
+            doc.components["pointing_prior:dicta-menaked"] = f"sha256:{prior.sha256}"
+
+
+def _fullypointed_reader(doc):
+    """Load only after a positive routing decision. Try at most once per document, even on failure."""
+    if (getattr(doc, "options", {}).get("ocr") or {}).get("pointed_reader") != "fullypointed":
+        return None
+    from heocr.models import FULLYPOINTED_LINE_READER as model, ModelError
+
+    key = ("line_reader", model.name)
+    if key not in doc._ocr_engines:
+        try:
+            reader = _load_line_reader(doc, model)
+            _pointing_prior(doc, reader)
+            reader.canonical_marks = True
+            reader.settles_words = False
+            doc.components[f"line_reader:{model.name}"] = f"sha256:{reader.sha256}"
+        except (ModelError, OSError, ValueError):
+            doc.flags.append("fullypointed_line_reader_unavailable")
+            reader = None
+        doc._ocr_engines[key] = reader
+    return doc._ocr_engines[key]
 
 
 def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
@@ -820,14 +851,14 @@ def line_reader_for(doc, tesseract_model: str) -> CrnnReader | None:
     key = ("line_reader", tesseract_model)
     if key not in doc._ocr_engines:
         try:
+            if model is POINTED_LINE_READER:
+                selected = _fullypointed_reader(doc)
+                if selected is not None:
+                    doc._ocr_engines[key] = selected
+                    return selected
             reader = _load_line_reader(doc, model)
-            if model is POINTED_LINE_READER and getattr(doc, "_deadline", None) is None:
-                from heocr.ocr.nakdan import installed_prior
-
-                prior = installed_prior()
-                if prior is not None:
-                    reader.pointing_prior = prior
-                    doc.components["pointing_prior:dicta-menaked"] = f"sha256:{prior.sha256}"
+            if model is POINTED_LINE_READER:
+                _pointing_prior(doc, reader)
             reader.canonical_marks = getattr(reader, "canonical_marks", False) or model.name == PRINT_LINE_READER.name  # convention readers set it
             if limit is not None:
                 reader.min_confidence = limit
@@ -918,14 +949,8 @@ def _local_pointed_reader(doc):
             reader = CrnnReader(_pointed_reader_path(doc), POINTED_LINE_READER.sha256)
         except (ModelError, OSError, ValueError):
             reader = None
-        if reader is not None and getattr(doc, "_deadline", None) is None:
-            from heocr.ocr.nakdan import installed_prior
-
-            prior = installed_prior()
-            if prior is not None:
-                reader.pointing_prior = prior
-                doc.components["pointing_prior:dicta-menaked"] = f"sha256:{prior.sha256}"
         if reader is not None:
+            _pointing_prior(doc, reader)
             reader.canonical_marks = True
             reader.settles_words = False
             doc.components[f"line_reader:{POINTED_LINE_READER.name}"] = f"sha256:{reader.sha256}"
@@ -1068,6 +1093,27 @@ def _clusters(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+def _adds_points(first: str, second: str) -> bool:
+    """Keep extra points only on the same letters, without replacing a mark the pointed reader saw."""
+    if len(first) <= len(second) or _POINT.match(first) or _POINT.match(second):
+        return False
+    if _POINT.sub("", first) != _POINT.sub("", second):
+        return False
+    from heocr.ocr.constrained_marks import LETTERS, MARKS, legal_marks
+
+    # A higher count can hide a vowel dropped on another word, a point on a
+    # space or two vowels on one letter. Check just the clusters that changed.
+    for (a, b), (c, d) in zip(_clusters(first), _clusters(second), strict=True):
+        if first[a:b] == second[c:d]:
+            continue
+        marks = [ch for ch in first[a:b] if ch in MARKS]
+        if first[a] not in LETTERS or Counter(_POINT.findall(second[c:d])) - Counter(marks):
+            return False
+        if len(legal_marks(first[a], ((mark, 1.0) for mark in marks))) != len(marks):
+            return False
+    return True
+
+
 def union_dagesh(text: str, modern: str | None) -> tuple[str, int]:
     """Arm CU: ``text`` with the modern line reader's own dagesh (its reading ``modern`` of the same line) on each Hebrew letter
     where the two readings' letters match (difflib over the Hebrew letters alone, as markhead's tools/union_dagesh.py), unless
@@ -1178,7 +1224,7 @@ def pointed_lines(doc, reader, readings):
     if len(marked) >= POINTED_PAGE_LINES:
         marked = [i for i, reading in enumerate(readings) if reading is not None]
     pointed = _local_pointed_reader(doc)
-    return None if pointed is None else (pointed, marked)
+    return None if pointed is None else (_fullypointed_reader(doc) or pointed, marked)
 
 
 # One page path for all print. With the default model and the pointed line reader here, every page read by OCR is probed:
@@ -1243,7 +1289,7 @@ def probe_page(doc, crop, texts):
         return None
     found, signal = marks_appear(pointed.read_many([crop(i) for i in probe], alternatives=False,
                                                    convention_evidence=[texts[i] for i in probe]))
-    return (pointed, signal) if found else None
+    return (_fullypointed_reader(doc) or pointed, signal) if found else None
 
 
 def _modern_readings(doc, crops, texts) -> list[str | None]:
@@ -1379,6 +1425,56 @@ def signed_figures(reader, crops, texts, **options) -> dict[int, LineReading]:
     return out
 
 
+_SPEECH_EDGE = r"""[\s"'״׳“”„«»()\[\]]*"""
+_SPEECH = re.compile(rf"^{_SPEECH_EDGE}[-–—]{_SPEECH_EDGE}(?=[א-ת])")
+_WORD_STOP = re.compile(r"""([א-ת]+)(?:\s*|["'״׳”’»]+(?=[!?][\s.]*$))([!?])""")
+_DOTS = re.compile(r"[.…](?:[ \u00a0]?[.…])*")
+
+
+def _pauses(text: str) -> int:
+    """The pauses in a line: "…", or three or four dots, also set apart (". . ."). Longer rows of dots are leaders."""
+    return sum(re.sub(r"[ \u00a0]", "", run) in ("…", "….", ".…", "...", "....") for run in _DOTS.findall(text))
+
+
+def _keep_pauses(first: str, second: str) -> str:
+    """``second`` with the pauses of ``first`` it has a stop or nothing for: at the end of the line, and after a word both read."""
+    if _pauses(first) <= _pauses(second):
+        return second
+    end = re.search(r"([ \u00a0]?[.…](?:[ \u00a0]?[.…])*)[\"״”»’']*\s*$", first)
+    if end and _pauses(end[1]):
+        kept = re.sub(r"\s*[.,:;·]*([\"״”»’']*)\s*$", lambda m: end[1] + m[1], second, count=1)
+        if _pauses(kept) > _pauses(second):
+            second = kept
+    for word, run in re.findall(r"([\u0591-\u05c7א-ת]+)([ \u00a0]?[.…](?:[ \u00a0]?[.…])*)", first):
+        if _pauses(run) and _pauses(first) > _pauses(second):
+            places = [m for m in re.finditer(r"([\u0591-\u05c7א-ת]+)[.,:;·]*(?=\s|$)", second) if _letters(m[1]) == _letters(word)]
+            if len(places) == 1 and _letters(word):
+                second = second[:places[0].end(1)] + run + second[places[0].end():]
+    return second
+
+
+def _lost_in_scan(first: str, second: str) -> bool:
+    """Don't change a checked figure or discard a speech mark in the first reading of a scan.
+
+    The page reader saw the whole margin. A tight line crop can clip the folio or the dash.
+    Compare figures in order, including repeats. A quote or a bracket can adjoin a pause.
+    """
+    if figures(first) != figures(second):
+        return True
+    if _SPEECH.match(first) and not _SPEECH.match(second):
+        return True
+    # A stop after a word can turn into a period. Ignore isolated marks, and marks after a quote inside the line (often note
+    # numbers). A mark that stood for a letter ("העיכו?" for "העיכול") may go: then the word before it isn't in the second reading.
+    if "!" in first or "?" in first:
+        stops, words = _WORD_STOP.findall(_strip_marks(first)), set(re.findall("[א-ת]+", _strip_marks(second)))
+        marks = [mark for _, mark in stops]
+        if any(marks.count(c) > second.count(c) for c in set(marks)) and (
+                len(_letters(second)) <= len(_letters(first))
+                or any(marks.count(mark) > second.count(mark) and word in words for word, mark in stops)):
+            return True
+    return _pauses(first) > _pauses(second)
+
+
 def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numeric_review=None, lists_reader=None) -> int:
     """Read the existing prose boxes in order. Return the change in character count. ``lists_reader`` gives the
     model that knows the spaces in lists of numbers (``numbers_apart``); it is asked for only when a line needs it."""
@@ -1410,7 +1506,8 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
     pauses = []
     for block, boxes in work:
         readings = everything[position:position + len(boxes)]
-        own_sign = [None if line._inserted else with_sign.get(position + k) for k, line in enumerate(block.lines)]
+        own_sign = [None if line._inserted or line._scan_folio else with_sign.get(position + k)
+                    for k, line in enumerate(block.lines)]
         position += len(boxes)
         original = block.text
         above = partial(_goes_on_from_english, texts=[line.text for line in block.lines], boxes=[line.bbox for line in block.lines])
@@ -1431,8 +1528,11 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
             block.flags.append(NUMBER_FLAG)
         readings = [None if line else reading for line, reading in zip(latin, readings, strict=True)]
         readings = [sign or reading for reading, sign in zip(readings, own_sign, strict=True)]
-        kept = [reading is not None and not sign and (line._inserted or _unwritable_for(reader, line.text)
-                                           or comparison_lost(line.text, reading.text))
+        kept = [reading is not None and not sign and (
+                    line._inserted or _unwritable_for(reader, line.text, doc._keep_points)
+                    or comparison_lost(line.text, reading.text)
+                    or line._scan_folio and line.text != reading.text
+                    or doc._keep_points and _lost_in_scan(line.text, reading.text))
                 for line, reading, sign in zip(block.lines, readings, own_sign, strict=True)]
         doubtful = any(reading is None and not line for line, reading in zip(latin, readings, strict=True))
         if any(kept):  # Tesseract's line stays: the model has no character for what is printed there, or cannot see it
@@ -1505,23 +1605,36 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
 
 
 def _pointed_plan(doc, reader, image, boxes, lines, readings):
-    """Before a page read by the modern line reader is settled: whether the pointed reader will add marks to its lines, and
-    to which. The page probe reads with the modern reader's reading of each line as the first one, or Tesseract's line where
-    it had none; where it finds no marks, the lines in which the modern reader saw niqqud (``pointed_lines``). Returns the
-    pointed reader, the lines, the probe's signal, the lines' first confidences and their modern readings (the last three None
-    for the older rule), or None."""
+    """Choose the lines to read with the pointed model.
+
+    The probe uses the modern reading, or Tesseract's text and confidence where the modern reader
+    abstains or the scan keeps Tesseract's pointed line. If the probe finds no marks, try the lines
+    where the modern reader saw niqqud (``pointed_lines``). Return the reader, line indices, probe
+    signal, first confidences and modern readings (the last three None for the older rule), or None.
+    """
     from heocr.models import LINE_READER
 
     if getattr(reader, "sha256", None) != LINE_READER.sha256 or getattr(reader, "convention_aware", False) is True:
         return None
-    texts = [reading.text if reading is not None else line.text for line, reading in zip(lines, readings, strict=True)]
+    # On a scan with a hidden layer, Tesseract's pointed lines stay. A rejected
+    # reading's confidence must not veto the pointed reader's correction of those lines.
+    first = [None if doc._keep_points and _POINT.search(line.text) else reading
+             for line, reading in zip(lines, readings, strict=True)]
+    texts = [reading.text if reading is not None else line.text for line, reading in zip(lines, first, strict=True)]
     probed = probe_page(doc, lambda i: image.crop(boxes[i]), texts)
     if probed is not None:
         sure = [reading.confidence if reading is not None else _sureness(line) / 100
-                for line, reading in zip(lines, readings, strict=True)]
+                for line, reading in zip(lines, first, strict=True)]
         return probed[0], list(range(len(lines))), probed[1], sure, [reading and reading.text for reading in readings]
     older = pointed_lines(doc, reader, readings)
-    return None if older is None else (*older, None, None, None)
+    if older is None:
+        return None
+    pointed, chosen = older
+    if doc._keep_points:
+        # Without a positive page probe the fallback sees only the modern
+        # reader's hints. Use it on bare lines, not to erase existing points.
+        chosen = [i for i in chosen if not _POINT.search(lines[i].text)]
+    return (pointed, chosen, None, None, None) if chosen else None
 
 
 def _mark_page_lines(doc, plan, lines, image, boxes) -> int:
@@ -1537,6 +1650,18 @@ def _mark_page_lines(doc, plan, lines, image, boxes) -> int:
         out, counts = marks_onto(pointed, [image.crop(boxes[i]) for i in chosen], texts, sure, arbitrate=mode == "arbitrate",
                                  modern=[modern[i] for i in chosen] if mode == "union" else None,
                                  count=lambda total: counted(doc, total))
+    if doc._keep_points:
+        # Extra points are useful only on the same text. A mistaken letter can
+        # carry several marks. Keep the pointed reader's corrections to words
+        # and punctuation, but never let it substitute a different number.
+        for i, (before, after) in enumerate(zip(texts, out, strict=True)):
+            if lines[chosen[i]][1]._scan_folio:
+                lost = True
+            elif _POINT.search(before):
+                lost = figures(before) != figures(after) or _adds_points(before, after)
+            else:
+                lost = _lost_in_scan(before, after)
+            out[i] = before if lost else _keep_pauses(before, after)
     if signal is not None:
         signal.update(lines=len(lines), **counts)
         doc._pointed_probe = signal
@@ -1602,7 +1727,7 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
             out.append((line, i))
             continue
         if (reading is None or not reading.text.strip() or line is not None and any(word.inserted for word in line.words)
-                or _unwritable_for(reader, before) or comparison_lost(before, reading.text)):
+                or _unwritable_for(reader, before, doc._keep_points) or comparison_lost(before, reading.text)):
             if line is not None:
                 out.append((line, i))
             continue
@@ -1723,7 +1848,10 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> 
             read_any = read_any or latin.text != line.text or any(latin.signs)
             continue
         if reading is not None and line.text.strip() and (
+                # The cell reader already checked this text. Keep extra points only when
+                # every other character agrees, including the figures beside the word.
                 any(word.inserted for word in line.words) or _unwritable_for(reader, line.text)
+                or (doc._keep_points and _adds_points(line.text, reading.text))
                 or comparison_lost(line.text, reading.text) or not reading.text.strip()):
             reading = None
         readings.append(LineReading(line.text, tuple((f, c / 100) for f, c in tesseract_figures((w.text, w.confidence) for w in line.words)))
