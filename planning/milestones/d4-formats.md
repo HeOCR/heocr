@@ -119,6 +119,11 @@ Offer opt-in preservation of otherwise empty axes inside populated native
 XLSX merges. Respect the sheet grid, merge and span limits. Verify exact spans
 and unchanged control outputs on invented workbooks.
 
+## D4s — Estimate body type for Word copies of scans
+
+For 0.4.34, use recorded lines on scans to estimate editable body styles and
+page margins. Check pagination and preserve word order across exports.
+
 ## D4k — Preserve generated list labels in Office table cells
 
 Expose offsets for generated list prefixes in Word and PowerPoint cells so

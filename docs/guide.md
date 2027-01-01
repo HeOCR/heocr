@@ -1098,6 +1098,23 @@ The options, all keyword-only:
 | `time_limit` | none | Seconds for the whole document (below) |
 | `progress` | none | Called as the reading moves on (above) |
 
+### Body type in a Word export of a scan
+
+On an OCR document with enough regular lines, Word uses an editable **ScanBody**
+paragraph style. HeOCR estimates the type size from the scan and does not
+recognise the original font. The writer rounds to half a point, between
+8 and 16 pt. When a scan reports a very small sheet, Word uses the usual
+12 pt body size if the recorded lines have room on A4 and there is no table. It uses minimum line spacing so
+vowel marks have room. A sustained change in print size and spacing can give
+a page a separate style. Headings, tables and the direction of each paragraph
+keep their own formatting.
+
+For scans taller than A4, the writer scales the type and line spacing to A4. Measured margins can be narrower than the usual
+inch. Word can still move text to another sheet, especially on column layouts.
+Lines of continuous prose can wrap as you edit. To keep the printed divisions,
+use `--no-join-paragraphs`. Sparse or inconsistent measurements throughout
+a document leave the usual Word styles in place.
+
 ### Wrapping local Tesseract calls
 
 Applications embedding heocr can install a public, process-local runner to
