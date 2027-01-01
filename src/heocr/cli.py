@@ -365,6 +365,13 @@ def main(argv: list[str] | None = None) -> int:
     worker = _updates.check()
     try:
         return _run_with_signals(argv)
+    except Exception as exc:
+        from heocr._onnx import allocation_failed
+
+        if not allocation_failed(exc):
+            raise
+        print("heocr: Not enough memory to finish. Close other applications or try a smaller file.", file=sys.stderr)
+        return 1
     finally:
         if worker is not None:
             worker.join(timeout=0.5)
@@ -534,6 +541,7 @@ def _main(argv: list[str] | None = None) -> int:
     status, pointed_hint_shown, table_hint_shown, tesseract_hint_shown = 0, False, False, False
     csv_written: dict[str, str] = {}  # table file (one file on a case-blind disk) -> the input it came from
     for name, output in outputs:
+        doc = None  # let the preceding document's models go before loading this one's
         try:
             source = _input_source(name)
             if fmt in ("hocr", "alto", "pdf"):

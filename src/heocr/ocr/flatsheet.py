@@ -102,7 +102,7 @@ class Flattener:
     def __init__(self, path: Path, sha256: str, threads: int = THREADS):
         import os
 
-        from heocr._onnx import runtime
+        from heocr._onnx import runtime, use_arena
 
         onnxruntime = runtime()
 
@@ -110,6 +110,7 @@ class Flattener:
         if hashlib.sha256(data).hexdigest() != sha256:
             raise ValueError("the flattening model's file is not the pinned one")
         options = onnxruntime.SessionOptions()
+        options.enable_cpu_mem_arena = use_arena()
         options.intra_op_num_threads = min(threads, os.cpu_count() or 1)
         options.add_session_config_entry("session.intra_op.allow_spinning", "0")
         options.log_severity_level = 3
@@ -120,9 +121,15 @@ class Flattener:
         import numpy as np
         from PIL import Image
 
-        small = image.convert("RGB").resize(SIZE, Image.Resampling.BILINEAR)
+        from heocr._onnx import release_workspace
+
+        source = image if image.mode in ("L", "RGB") else image.convert("RGB")
+        small = source.resize(SIZE, Image.Resampling.BILINEAR)
+        if small.mode == "L":
+            small = small.convert("RGB")
         pixels = (np.asarray(small, np.float32) / 255).transpose(2, 0, 1)[None]
         grid = self._session.run(None, {self._session.get_inputs()[0].name: np.ascontiguousarray(pixels)})[0][0].transpose(1, 2, 0)
+        release_workspace()
         return (grid + 1) / 2 * np.array([image.width - 1, image.height - 1])
 
     def flat(self, image, *, max_pixels: int | None = None) -> Sheet | None:
