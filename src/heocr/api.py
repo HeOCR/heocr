@@ -1213,6 +1213,10 @@ def extract(
         from heocr.ocr import note_marks
 
         note_marks.apply(doc)
+    if ocr and (kind.format == "pdf" or kind.format in IMAGE_FORMATS):
+        from heocr.ocr import sparse
+
+        sparse.warn(doc)
     if doc._hw_diagnostics is not None:
         from heocr.handwriting_notebook import report
 

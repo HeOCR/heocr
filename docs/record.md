@@ -328,6 +328,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `ocr_raised_number` on a page counts scan repairs separating a raised note from a figure. The block records the original and corrected forms.
   - `ocr_bullet_colon` (page flag and count of repairs). A colon introducing a Hebrew bullet list can be read as a full stop. The word reader gives the same final word with a colon and the scan shows two aligned dots.
   - `ocr_unverified`, `ocr_short_for_ink`, `ocr_empty_with_ink`, `render_dpi_reduced`, `deskewed`;
+  - `ocr_possible_noise` (only short, uncertain OCR fragments on the whole page, kept for review);
   - `ocr_found_no_text` (a page that OCR read and got no text from; `unread` has an entry with the same name);
   - `ocr_empty_page_retried` (experimental `ocr_retry_empty`: the first reading had no word, and the text comes from a second one with Tesseract's local threshold);
   - `ocr_leader_dots_removed` (experimental `ocr_drop_leaders`: dotted leaders were painted over in the image OCR read; `signals.ocr_leader_rows` counts the rows);
@@ -438,6 +439,7 @@ Reasons are an open list. Those in use:
 | `format_not_supported` | A format with no route (EPUB, email, archives). For recognised email (`eml`, `msg`), the detail suggests printing to PDF and opening attachments separately. |
 | `pdf_encrypted`, `pdf_unreadable`, `docx_unreadable`, `xlsx_unreadable`, `pptx_unreadable`, `html_unreadable`, `image_unreadable` | A file that does not open or parse |
 | `converter_unavailable`, `conversion_failed`, `conversion_timeout` | LibreOffice missing, refusing the file, or stopped at its time limit |
+| `ocr_possible_noise` | A T5 page read entirely by print OCR contains only uncertain fragments. Check the image before relying on them. The text and its boxes are kept. Even a real page number can trigger this warning. |
 | `ocr_route_unavailable`, `ocr_failed`, `ocr_found_no_text`, `ocr_short_for_ink` | Tesseract missing or failing, or a page whose ink OCR did not read. A photo whose words average a confidence under 70 has it too. On a photo read piece by piece (`ocr_photo_pieces`), `ocr_short_for_ink` is about the text that was found, not the ink: at least a tenth of it, by length, gave no words or only doubtful ones |
 | `ocr_skipped_no_ink` | OCR is enabled, and a standalone image or frame has next to no ink and no marks shaped like letters or digits. A page with a few of them, such as a page number, is read (page signal `few_text_marks`: how many) |
 | `ocr_call_failed` | Tesseract calls that failed or timed out (a second reading, a check, a cell), counted for the document: what they would have read is missing |

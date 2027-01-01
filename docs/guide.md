@@ -1794,6 +1794,7 @@ Its page: `{"index": 0, "class": "T1", "route": "text_layer"}`.
 **Flags** mark where the reading is a guess, or where heocr kept something as read because the evidence was too thin. For example:
 - a one-line document with one bracketed phrase can't show whether its producer mirrored brackets, so the block is flagged `rtl_brackets_unverified` and its brackets are left as the layer holds them;
 - `unruled_table`: a table inferred from layout alone;
+- `ocr_possible_noise`: OCR found only a few uncertain fragments. Check the image before using the text. A speck can look like a page number, so the reading is kept for you to check.
 - `ocr_short_for_ink`: ink that OCR left unread; on a photo read piece by piece, text that was found but could not be read;
 - `reading_order_unresolved_columns`: side-by-side text in an unknown order.
 
