@@ -115,6 +115,7 @@ class RuleListTest(unittest.TestCase):
             before, after = rule.example
             if rule in (
                 repairs.OCR_MARK_SHAPE,
+                repairs.LEGACY_HEBREW,
                 repairs.PDF_CELL_DATE_ORDER,
                 repairs.OCR_BOUNDARY_PUNCTUATION,
                 repairs.OCR_ADMIN_MARKS,

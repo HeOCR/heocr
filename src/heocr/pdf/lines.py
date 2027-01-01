@@ -99,7 +99,7 @@ class Atom:
     unsure_digit: bool = False
     digit_glyph: tuple | None = None
     digit_options: str = ""
-    layer_text: str = ""  # with ``repaired``: the digit the text layer gave (font_digit_glyphs, font_digits_by_ocr)
+    layer_text: str = ""  # with ``repaired``: the original digit or character cluster in the text layer
 
     @property
     def cx(self) -> float:

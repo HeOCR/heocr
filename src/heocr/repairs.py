@@ -452,16 +452,27 @@ REVERSED_DIGIT_GROUPS = Rule(
 CP1255_SHIFTED_FONT = Rule(
     rule_id="cp1255_shifted_font",
     reason=(
-        "Some fonts carry Hebrew as its cp1255 byte: read as Latin-1 (שלום as ùìåí), or moved into the "
+        "Some fonts carry Hebrew as its cp1255 byte moved into the "
         "private-use area at U+F000 + the byte, as symbol fonts do. No Hebrew letter is left on the page."
     ),
-    example=("ùìåí", "שלום"),
+    example=("\uf0f9\uf0ec\uf0e5\uf0ed", "שלום"),
     formats=("pdf",),
     evidence=(
         "decided per font, over the document: the font has no Hebrew letter; at least "
-        "SHIFTED_MIN_WORDS words consist only of codes in U+00E0-U+00FA (or U+F0E0-U+F0FA), and they are "
+        "SHIFTED_MIN_WORDS words consist only of codes in U+F0E0-U+F0FA, and they are "
         "at least SHIFTED_WORD_SHARE of the font's words; and the codes of the five final letters (ך ם ן ף ץ) "
         "stand at a word's edge at least SHIFTED_FINAL_EDGE of the time, consistently at one edge"
+    ),
+)
+
+LEGACY_HEBREW = Rule(
+    rule_id="legacy_hebrew_by_ocr",
+    reason="A Western character map gives accented letters or symbols for printed Hebrew.",
+    example=("˘ÏÂÌ", "שלום"),
+    formats=("pdf",),
+    evidence=(
+        "An individual PDF font uses a Hebrew byte alphabet in place of Latin words. Common words and "
+        "final letters agree in printed order, and OCR independently confirms distinct word crops."
     ),
 )
 
@@ -529,7 +540,7 @@ RULES: dict[str, Rule] = {
                  OCR_DETACHED_HEH, OCR_LATIN_PARENTHESES, OCR_PAIRED_QUOTES, OCR_REPEATED_HEADING, OCR_HEADING_LETTERS,
                  OCR_HEADER_GRAPHIC, OCR_STAMP_BORDER, OCR_SMALL_HEADING, OCR_CELL_FINAL_NUN,
                  OCR_SCAN_WORD_BOUNDARIES, OCR_RTL_NUMBER_COMMAS, OCR_FALLING_LIST_NUMBERS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, OCR_RAISED_NUMBER, OCR_PERCENTAGE_RANGE_STOP, OCR_RANGE_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
-                 PDF_CELL_AMOUNT_ORDER, REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT, FONT_DIGIT_GLYPHS, FONT_DIGITS_BY_OCR)
+                 PDF_CELL_AMOUNT_ORDER, REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT, LEGACY_HEBREW, FONT_DIGIT_GLYPHS, FONT_DIGITS_BY_OCR)
 }
 
 
