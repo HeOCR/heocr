@@ -267,9 +267,13 @@ def _goes_on_from_english(k: int, texts, boxes, cells=None) -> bool:
             return bool(re.search("[A-Za-z]{2}", texts[k])) and not re.search("[א-ת]", texts[k])
 
 
-def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: bool = True, english_above=None) -> LineReading:
+_DATE_AFTER_DOT = re.compile(r"\.(?:0?[1-9]|[12][0-9]|3[01])([./])(?:0?[1-9]|1[0-2])\1[0-9]{4}")
+
+
+def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: bool = True, english_above=None, crop=None) -> LineReading:
     """The reading with its words in the order nearer to ``first``, Tesseract's text of the line, which knows its direction, and
-    with its look-alikes settled by it. ``english_above`` is called to ask whether the line goes on from an English one."""
+    with its look-alikes settled by it. ``english_above`` is called to ask whether the line goes on from an English one.
+    Prose readers supply ``crop`` to check a possible closing stop against the ink."""
     if not first.strip():
         return reading
     reading = reading._replace(text=settle_look_alikes(reading.text, first), left=reading.left and settle_look_alikes(reading.left, first))
@@ -283,7 +287,13 @@ def ordered_as(reading: LineReading, first: str, words=(), *, restore_slashes: b
         english = re.search("[A-Za-z]{2}", reading.left) and not re.search("[א-ת]", reading.left + first)
         if english or near(reading.left) > near(reading.text) and not (
                 _right_to_left_list(reading.left, first) and not (english_above and english_above())):
-            reading = reading._replace(text=reading.left)
+            from heocr.ocr.strokes import low_dot_at_left
+
+            # A date on a line of its own can end a sentence. Prefer its closing stop only when
+            # the two orders differ by that dot alone and the ink puts it before the first digit.
+            if not (crop and reading.left == first and _DATE_AFTER_DOT.fullmatch(first)
+                    and reading.text == first[1:] + "." and low_dot_at_left(crop())):
+                reading = reading._replace(text=reading.left)
     signs = signed(first), signed(reading.text)
     if sorted(signs[0]) == sorted(signs[1]):
         signs = [], []
@@ -1511,7 +1521,8 @@ def read_page_lines(doc, blocks, image, scale: float, *, punctuation=None, numer
         position += len(boxes)
         original = block.text
         above = partial(_goes_on_from_english, texts=[line.text for line in block.lines], boxes=[line.bbox for line in block.lines])
-        readings = [reading and ordered_as(reading, line.text, line._words, restore_slashes=_settles_words(reader), english_above=partial(above, k))
+        readings = [reading and ordered_as(reading, line.text, line._words, restore_slashes=_settles_words(reader),
+                                           english_above=partial(above, k), crop=partial(image.crop, boxes[k]))
                     for k, (line, reading) in enumerate(zip(block.lines, readings, strict=True))]
         readings = [reading and reading._replace(text=_settled_by(reader, reading, line._words)) for line, reading in zip(block.lines, readings, strict=True)]
         joined = [k for k, reading in enumerate(readings) if lists_reader and reading and may_join_numbers(reading.text)]
@@ -1720,7 +1731,7 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
         if reading is not None:
             seen = [(word.text, word.confidence) for word in line.words] if line is not None else ()
             reading = ordered_as(reading, before, seen, restore_slashes=_settles_words(reader),
-                                 english_above=partial(above, places[i]) if line is not None else None)
+                                 english_above=partial(above, places[i]) if line is not None else None, crop=lambda: own[i])
             reading = reading._replace(text=_settled_by(reader, reading, seen) if not _settles_words(reader) else maqaf_as_seen(reading.text, seen, reading.high))
         latin = _left_to_tesseract(before, reading) if line is not None and reading is not None else None
         if latin and latin.text != before:
