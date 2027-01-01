@@ -1871,7 +1871,7 @@ def reread_lines(doc, image, lines, *, whole_rows: bool = False, cells=None) -> 
                         if reading is None else reading)
         read_any = read_any or (reading is not None and bool(line.text.strip()))
     # These are temporary cell lines. Keep the accepted result of the decimal check, if any.
-    if options.get("refused"):
+    if cells is not None and options.get("refused"):
         sizes = Counter(cells)
         for i, other in options["refused"].items():
             k = to_read[i]
