@@ -1,0 +1,1 @@
+- **Keep parallel passages separate on scans.** When two adjacent texts use different type sizes and line spacing, the reader can now finish the right passage before the left even where a few lines stand level.

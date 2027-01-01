@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import re
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from dataclasses import dataclass, replace
@@ -1075,7 +1076,79 @@ def unread_share(pieces, read) -> float:
     return round(sum(piece.width for i, piece in enumerate(pieces) if i not in sure) / total, 4) if total else 0.0
 
 
-def in_order(boxes, rtl: bool = True, lean: float = 0.0) -> list[list[list]]:
+PARALLEL_TEXT = True  # independent check in the final, non-table grouping only
+
+
+def _parallel(block, height, following):
+    """Two texts set in different sizes, with a narrow, unbroken gutter. A few rows happen to line up,
+    but the other lines follow a different pitch. Keep the rest of the block in its original rows."""
+    gaps = [(i, (a[0] + b[2]) / 2) for i, row in enumerate(block) for a, b in zip(row, row[1:])
+            if 0 < a[0] - b[2] <= 1.25 * height and min(a[3] - a[1], b[3] - b[1]) >= height / 2]
+    if len(gaps) < COLUMN_ROWS:
+        return [block]
+    x = _most_near(sorted(m for _, m in gaps), height / 4)
+    hits = [i for i, m in gaps if abs(m - x) <= height / 4]
+    if len(set(hits)) < COLUMN_ROWS:
+        return [block]
+    start, end = min(hits), max(hits) + 1
+
+    def clear(row):
+        return all(b[0] >= x or b[2] <= x for b in row)
+
+    if not all(clear(row) for row in block[start:end]):
+        return [block]
+    while end < len(block) and clear(block[end]):
+        end += 1
+    band = block[start:end]
+    right = [[b for b in row if b[0] >= x] for row in band]
+    left = [[b for b in row if b[2] <= x] for row in band]
+    right, left = list(filter(None, right)), list(filter(None, left))
+
+    def measure(rows):
+        # Disregard specks only for the measurement. Keep every piece in the returned rows.
+        lines = [[b for b in row if b[3] - b[1] >= 0.6 * height] for row in rows]
+        lines = [row for row in lines if row]
+        if len(lines) < COLUMN_ROWS:
+            return None
+        heights = [max(b[3] - b[1] for b in row) for row in lines]
+        size = median(heights)
+        centres = [median((b[1] + b[3]) / 2 for b in row) for row in lines]
+        steps = [b - a for a, b in zip(centres, centres[1:])]
+        widths = [max(b[2] for b in row) - min(b[0] for b in row) for row in lines]
+        texts = [' '.join(b[4].text for b in row).strip() for row in lines]
+        labels = sum(bool(re.match(r"(?:[•–-]|(?:[0-9]+|[א-ת])[.)]|[0-9]+\s)", t)) for t in texts)
+        if (median(widths) < BESIDE_WIDE * size or min(steps) < 0.6 * size or max(steps) > 1.8 * size
+                or sum(_whole(row, size * 2) for row in lines) < 0.8 * len(lines)
+                or sum(sum(c.isalpha() for c in t) >= 8 for t in texts) < COLUMN_SINGLE * len(lines)
+                or labels >= max(2, len(lines) / 3)):
+            return None
+        return len(lines), size, median(steps)
+
+    a, b = measure(right), measure(left)
+    if not a or not b:
+        return [block]
+    few, many = sorted((a, b))
+    if many[0] < few[0] + 2 or few[1] < 1.15 * many[1] or few[2] < 1.2 * many[2]:
+        return [block]
+
+    def continues(upper, lower, size):
+        # One of the pieces at the cut can reach into the first line below it.
+        u = [b for row in upper for b in row]
+        v = [b for row in lower for b in row]
+        return (len(lower) >= COLUMN_ROWS
+                and abs(min(b[0] for b in u) - min(b[0] for b in v)) < height
+                and abs(max(b[2] for b in u) - max(b[2] for b in v)) < height
+                and -size <= min(b[1] for b in v) - max(b[3] for b in u) <= CUT_GAP * size)
+
+    # The regular column finder may already have separated the rest of these same two columns.
+    if (end == len(block) and len(following) >= 2
+            and continues(right, following[-1], a[1]) and continues(left, following[-2], b[1])):
+        right.extend(following.pop())
+        left.extend(following.pop())
+    return [part for part in (block[:start], right, left, block[end:]) if part]
+
+
+def in_order(boxes, rtl: bool = True, lean: float = 0.0, *, prose: bool = False) -> list[list[list]]:
     """Levelled boxes ``[x0, y0, x1, y1, item]`` as blocks in reading order, each a list of rows of items. Columns of running
     text are read one after the other, the first one first; anything else row by row. On a page seen from the side or turned a
     little, the strip between two columns can lean and seem crossed: columns are looked for along ``lean`` too, and those taken
@@ -1097,6 +1170,11 @@ def in_order(boxes, rtl: bool = True, lean: float = 0.0) -> list[list[list]]:
                 continue  # notes in a margin, taken for a column
             if fewer <= LEAN_ACROSS * across or fewer <= across and len(leaning) < len(blocks):
                 blocks, across = leaning, fewer
+    if prose and rtl and PARALLEL_TEXT:
+        following = []
+        for block in reversed(blocks):
+            following.extend(reversed(_parallel(block, height, following)))
+        blocks = reversed(following)
     return [[[b[4] for b in row] for row in block] for block in blocks]
 
 
