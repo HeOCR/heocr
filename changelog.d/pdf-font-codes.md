@@ -1,1 +1,1 @@
-PDFs whose embedded text consists mostly of unreadable private codes can now use OCR even when no Hebrew letters survive in the layer. Isolated damaged lines are read from their picture beside the original text. With OCR off, the record identifies the missing page or lines.
+- PDFs whose embedded text consists mostly of unreadable private codes can now use OCR even when no Hebrew letters survive in the layer. Isolated damaged lines are read from their picture beside the original text. With OCR off, the record identifies the missing page or lines.
