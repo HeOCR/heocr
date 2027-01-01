@@ -43,7 +43,7 @@ class CellPointsTest(unittest.TestCase):
     def test_a_cell_the_model_is_unsure_of_keeps_its_digits_and_gets_the_point(self):
         page, lines = cells(["79", "354", "812", "46"])
         reader = Unsure(["7.9", "35.4", "31.2", "4.6"], sure=("4.6",))
-        out = reread_lines(SimpleNamespace(_crnn=reader, _deadline=None), page, lines)
+        out = reread_lines(SimpleNamespace(_crnn=reader, _deadline=None, _keep_points=False), page, lines)
         self.assertEqual([line.text for line in out], ["7.9", "35.4", "812", "4.6"])
         self.assertEqual([line.confidence for line in out], [0.8, 0.8, None, 0.95])
         self.assertEqual(out[0].figures, (("7.9", 0.8),))
@@ -52,13 +52,13 @@ class CellPointsTest(unittest.TestCase):
         for text in ("7.9", "שם", "7", "7 9"):
             page, lines = cells([text, "46"])
             reader = Unsure(["7.9", "4.6"], sure=("4.6",))
-            self.assertEqual(reread_lines(SimpleNamespace(_crnn=reader, _deadline=None), page, lines)[0].text, text)
+            self.assertEqual(reread_lines(SimpleNamespace(_crnn=reader, _deadline=None, _keep_points=False), page, lines)[0].text, text)
             self.assertEqual(reader.asked, 0)
 
     def test_a_row_read_whole_is_left_alone(self):
         page, lines = cells(["79", "46"])
         reader = Unsure(["7.9", "4.6"], sure=("4.6",))
-        self.assertEqual(reread_lines(SimpleNamespace(_crnn=reader, _deadline=None), page, lines, whole_rows=True)[0].text, "79")
+        self.assertEqual(reread_lines(SimpleNamespace(_crnn=reader, _deadline=None, _keep_points=False), page, lines, whole_rows=True)[0].text, "79")
 
 
 if __name__ == "__main__":

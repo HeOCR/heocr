@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 from heocr import extract
+from heocr.contract import Block, Line
 from heocr.models import LINE_READER
 from heocr.ocr import crnn, pieces as found
 from heocr.ocr.crnn import LineReading
@@ -43,7 +44,7 @@ def nfd(texts):
 
 
 def _doc(on=True, letters=None):
-    return SimpleNamespace(options={"crnn": {"pointed_letters": letters}} if letters else {}, flags=[], components={}, _ocr_engines={}, _deadline=None, _pointed_pass=on,
+    return SimpleNamespace(options={"crnn": {"pointed_letters": letters}} if letters else {}, flags=[], _keep_points=False, components={}, _ocr_engines={}, _deadline=None, _pointed_pass=on,
                            _pointed_probe=None)
 
 
@@ -119,6 +120,132 @@ class PassTest(unittest.TestCase):
         doc = _doc()
         doc.options["crnn"] = {"pointed_lines": False}
         self.assertEqual(self._page(firsts, [POINTED] * 5, [POINTED] * 5, doc=doc)[2:], (firsts, None))
+
+
+class KeptPointsTest(unittest.TestCase):
+    def test_extra_points_must_belong_to_the_same_letters(self):
+        self.assertTrue(crnn._adds_points("בָּרָא", "בָרא"))
+        self.assertFalse(crnn._adds_points("בָּרא", "ברָא"))
+        self.assertFalse(crnn._adds_points("בַָרא", "בָרא"))
+        self.assertFalse(crnn._adds_points("בָרא ּשם", "בָרא שם"))
+        self.assertFalse(crnn._adds_points("ָברא", "ברא"))
+        self.assertFalse(crnn._adds_points("בָרא 4", "ברא 5"))
+
+    def test_detached_hebrew_folios_survive_both_line_readers(self):
+        from heocr.ocr.tesseract import OcrResult
+        from heocr.pdf.reader import _ocr_blocks
+
+        def row(top, right, left, gap):
+            words = [OcrWord(right, [30 + gap, top, 50 + gap, top + 10], 80),
+                     OcrWord(left, [10, top, 30, top + 10], 80)]
+            return OcrLine(right + " " + left, [10, top, 50 + gap, top + 10], [80, 80], words=words)
+
+        rows = [row(10, "שירים", "יב", 50), row(35, "שירים", "יב", 50), row(60, "יב", "שירים", 50)]
+        reader = Mock(sha256="0" * 64, alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת "))
+        reader.read_many.return_value = [LineReading("שירים")] * len(rows)
+        engine = SimpleNamespace(version="test", lang="heb", psm=3)
+        page = Image.new("L", (120, 90), 255)
+        for hidden in (False, True):
+            doc = _doc()
+            doc._ocr_settings, doc._photo, doc._crnn, doc._keep_points, doc.blocks = {}, False, reader, hidden, []
+            _ocr_blocks(doc, 0, engine, OcrResult(rows), 1)
+            crnn.read_page_lines(doc, doc.blocks, page, 1)
+            block, = doc.blocks
+            expected = ["שירים יב", "שירים", "יב שירים"] if hidden else ["שירים"] * 3
+            self.assertEqual([line.text for line in block.lines], expected)
+        with patch.object(crnn, "marks_onto", return_value=(["שִירים", "שִירים"], {})):
+            crnn._mark_page_lines(doc, (None, [0, 2], None, None, None), [(block, line) for line in block.lines],
+                                  page, [line.bbox for line in block.lines])
+        self.assertEqual([line.text for line in block.lines], expected)
+        doc.blocks = []
+        title = row(60, "אב", "שירים", 50)
+        title.bbox[2] = title.words[0].bbox[2] = 140
+        _ocr_blocks(doc, 0, engine, OcrResult([row(10, "שירים", "יב", 3), title]), 1)
+        self.assertFalse(any(line._scan_folio for line in doc.blocks[0].lines))
+
+        doc.blocks = []
+        _ocr_blocks(doc, 0, engine, OcrResult([row(10, "אב", ".", 50), row(60, ":", "גם", 50)]), 1)
+        self.assertFalse(any(line._scan_folio for line in doc.blocks[0].lines))
+
+    def test_sentence_stops_on_scans(self):
+        self.assertTrue(crnn._lost_in_scan("די!", "די."))
+        self.assertTrue(crnn._lost_in_scan("מדוע? עוד", "מדוע. עוד"))
+        self.assertTrue(crnn._lost_in_scan("דַּי !", "די."))
+        self.assertFalse(crnn._lost_in_scan('״משל״! סוף', '״משל״ סוף'))
+        self.assertTrue(crnn._lost_in_scan('האם ראית "מגדל"?.', 'האם ראית "מגדל".'))
+        self.assertTrue(crnn._lost_in_scan("לאן הלכ ילד?", "לאן הלכת ילד."))
+        self.assertFalse(crnn._lost_in_scan("לפני שכ? הילדים באו", "לפני שכל הילדים באו"))  # the mark stood for a letter
+        self.assertFalse(crnn._lost_in_scan("!) הערה", ") הערה"))
+        self.assertFalse(crnn._lost_in_scan("!) די!", ") די!"))
+        self.assertFalse(crnn._lost_in_scan("!", ""))
+        self.assertFalse(crnn._lost_in_scan("ש?ום", "שלום"))
+
+    def test_kept_lines_give_the_pointed_reader_the_page_readers_confidence(self):
+        doc = _doc()
+        doc._keep_points = True
+        reader = SimpleNamespace(sha256=LINE_READER.sha256)
+        lines = [Line(t, [0, 0, 20, 10], _words=((t, 54.0),)) for t in (SOME, PLAIN)]
+        readings = [LineReading(PLAIN, confidence=0.99), LineReading(PLAIN, confidence=0.97)]
+        with patch.object(crnn, "probe_page", return_value=(object(), {})) as probe:
+            plan = crnn._pointed_plan(doc, reader, None, [], lines, readings)
+        self.assertEqual(probe.call_args.args[2], [SOME, PLAIN])
+        self.assertEqual(plan[3], [0.54, 0.97])
+
+    def test_fallback_only_marks_bare_lines_on_a_scan_with_hidden_text(self):
+        doc = _doc()
+        reader = SimpleNamespace(sha256=LINE_READER.sha256)
+        lines = [Line(text, [0, 0, 20, 10]) for text in (SOME, PLAIN)]
+        readings = [LineReading(SOME), LineReading(SOME)]
+        with patch.object(crnn, "probe_page", return_value=None), patch.object(crnn, "_local_pointed_reader", return_value=reader):
+            self.assertEqual(crnn._pointed_plan(doc, reader, None, [], lines, readings)[1], [0, 1])
+            doc._keep_points = True
+            self.assertEqual(crnn._pointed_plan(doc, reader, None, [], lines, readings)[1], [1])
+            self.assertIsNone(crnn._pointed_plan(doc, reader, None, [], lines[:1], readings[:1]))
+
+    def test_a_pause_stays_a_pause(self):
+        for first, second, lost in (("אמר…", "אמר.", True), ("אמר . . .", "אמר", True), ("אמר ....", "אמר.", True), ("אמר...", "אמר…", False),
+                                    ("אמר ..", "אמר.", False), ("פרק א . . . . . . . . 7", "פרק א 7", False)):
+            with self.subTest(first=first):
+                self.assertEqual(crnn._lost_in_scan(first, second), lost)
+        for first, second, kept in (("שָם…", "שָׁם.", "שָׁם…"), ('שָם..."', 'שָׁם."', 'שָׁם..."'), ("שָם . . .", "שָׁם", "שָׁם . . ."),
+                                    ("שָם… אַךְ", "שָׁם. אַךְ", "שָׁם… אַךְ"),
+                                    ("זָח… לכד", "זֶה. לָמַד", "זֶה. לָמַד"), ("שָם.", "שָׁם,", "שָׁם,")):
+            with self.subTest(first=first):
+                self.assertEqual(crnn._keep_pauses(first, second), kept)
+
+    def test_pointed_reader_can_correct_a_line_but_not_drop_its_pause_or_swap_figures(self):
+        doc = _doc()
+        doc._keep_points = True
+        texts = ["שָם…", "שָם 34 56"]
+        lines = [Line(t, [0, 0, 20, 10]) for t in texts]
+        block = Block("text", "\n".join(texts), page=0, lines=lines, source="ocr")
+        with patch.object(crnn, "marks_onto", return_value=(["שָם.", "שָם 56 34"], {})):
+            crnn._mark_page_lines(doc, (None, [0, 1], None, None, None), [(block, line) for line in lines],
+                                  _crop(0), [(0, 0, 20, 10)] * 2)
+        self.assertEqual(block.text, "שָם…\nשָם 34 56")
+
+    def test_extra_points_do_not_undo_a_correction_to_a_word(self):
+        doc = _doc()
+        doc._keep_points = True
+        line = Line("כָּתַב:", [0, 0, 20, 10])
+        block = Block("text", line.text, page=0, lines=[line], source="ocr")
+        with patch.object(crnn, "marks_onto", return_value=(["כָתבו"], {})):
+            crnn._mark_page_lines(doc, (None, [0], None, None, None), [(block, line)], _crop(0), [(0, 0, 20, 10)])
+        self.assertEqual(block.text, "כָתבו")
+
+    def test_a_scan_with_hidden_text_keeps_extra_points_on_the_same_text(self):
+        texts = ["זוֹ אבן", "זוֹ אבן", PLAIN, "סֵפֶר פתוח"]
+        read = ["זו אבן", "זוֹ אֶבֶן", POINTED, "ספר פָתוח"]
+        for keep, first in ((True, texts[0]), (False, read[0])):
+            lines = [Line(text, [10, 20 * i, 90, 20 * i + 12]) for i, text in enumerate(texts)]
+            block = Block("text", "\n".join(texts), page=0, bbox=[10, 0, 90, 80], lines=lines, source="ocr")
+            doc = _doc()
+            doc._keep_points = keep
+            with self.subTest(keep=keep), patch.object(crnn, "marks_onto", return_value=(list(read), {})):
+                crnn._mark_page_lines(doc, (None, list(range(len(lines))), None, None, None), [(block, line) for line in lines],
+                                      Image.new("L", (100, 80), 255), [(0, 0, 10, 10)] * len(lines))
+                self.assertEqual([line.text for line in lines], [first, *read[1:]])
+                self.assertEqual(block.text, "\n".join([first, *read[1:]]))
 
 
 class ArbitrateTest(unittest.TestCase):

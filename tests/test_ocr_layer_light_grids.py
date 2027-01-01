@@ -43,7 +43,7 @@ def page(rows, *, banner=True, xs=XS, shift=0.0, shade=None, over=()):
     return make_pdf([PdfPage(lines=lines + list(over), invisible=True, rasters=[(0, 0, 595, 842, image)])])
 
 
-def two_grids(small, *, xs=XS, top=180, row=28, crossing=False, banner=False):
+def two_grids(small, *, xs=XS, top=180, row=28, crossing=False, banner=False, large=FULL):
     """The light grid of ``page`` with a smaller one above it, whose rows are lower than a ruling's least length and whose
     column lines stop at its row line."""
     from PIL import Image, ImageDraw
@@ -53,7 +53,9 @@ def two_grids(small, *, xs=XS, top=180, row=28, crossing=False, banner=False):
     if banner:
         draw.rectangle([0, 0, image.width, image.height // 6], fill=150)
     lines = []
-    for rows, x_lines, y0, high in ((small, xs, top, row), (FULL, XS, TOP, ROW)):
+    for rows, x_lines, y0, high in ((small, xs, top, row), (large, XS, TOP, ROW)):
+        if not rows:
+            continue
         for r in range(len(rows) + 1):
             draw.line([px(x_lines[0]), px(y0 + r * high), px(x_lines[-1]), px(y0 + r * high)], fill=FAINT, width=1)
         for i, x in enumerate(x_lines):
@@ -152,6 +154,23 @@ class LightGridTest(unittest.TestCase):
         _, tables = read(page(FULL, banner=False))
         self.assertEqual(len(tables), 1)
         self.assertNotIn("table_light_grid", tables[0].flags)
+
+    def test_isolated_short_question_grid(self):
+        for note in ("נבדק היום", None):
+            with self.subTest(note=note):
+                small = [[note, "כן", "האם המדף יציב?"], [None, "לא", "האם הארון חדש?"]]
+                _, tables = read(two_grids(small, large=None))
+                self.assertEqual(len(tables), 1)
+                self.assert_cells(tables[0], small)
+                self.assertIn("table_light_grid", tables[0].flags)
+                self.assertNotIn("table_faint_sibling", tables[0].flags)
+
+    def test_isolated_short_grid_needs_separate_answers(self):
+        small = [[None, "תשובה", "האם המדף יציב?"], [None, "תשובה", "האם הארון חדש?"]]
+        for pdf in (two_grids(small, large=None, crossing=True),
+                    two_grids([[None, None, row[-1]] for row in small], large=None)):
+            _, tables = read(pdf)
+            self.assertEqual(tables, [])
 
     def test_a_small_light_grid_with_the_columns_of_another_is_a_table(self) -> None:
         small = [[None, "כן", "שולחן"], [None, "25", "כיסא"]]
