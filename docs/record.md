@@ -308,6 +308,8 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `possible_spread`, `spread_split`;
   - `page_size_corrected` (the PDF states a page size that cannot be right, such as 1,240 inches for a scan that says 1 dpi, and one picture covers the page: `width`, `height` and all boxes are those of the page at the resolution its picture plausibly has. The page signal of the same name has the `stated_size` in points and that `dpi`).
 - **OCR:**
+  - `raised_number_uncertain` on a PDF text-layer block means a small raised number may belong to a note. The reading stays as it was. On scans, an uncertain reading stays unchanged without this warning.
+  - `ocr_raised_number` on a page counts scan repairs separating a raised note from a figure. The block records the original and corrected forms.
   - `ocr_bullet_colon` (page flag and count of repairs). A colon introducing a Hebrew bullet list can be read as a full stop. The word reader gives the same final word with a colon and the scan shows two aligned dots.
   - `ocr_unverified`, `ocr_short_for_ink`, `ocr_empty_with_ink`, `render_dpi_reduced`, `deskewed`;
   - `ocr_found_no_text` (a page that OCR read and got no text from; `unread` has an entry with the same name);
