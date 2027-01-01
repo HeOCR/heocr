@@ -1,0 +1,1 @@
+- **Keep separate tables apart across a page break.** With `--join-tables`, a total followed by changed column labels can end a table even when the next header has a blank corner.

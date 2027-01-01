@@ -580,8 +580,14 @@ for a table that runs on without one, the same columns at the same places
 with a first row that is not a header of its own. When the first part runs
 into the bottom margin of its page, a first row of words alone still goes on
 with it if it repeats a value of the same column (an answer such as yes or
-no). The first header stays in
-the logical export. JSON retains each physical table, including a repeated
+no). After a total, changed column labels can signal a new table even when
+one corner of the header is blank. In that case the tables stay separate.
+
+A joined sheet keeps the first header. Page totals and carried-forward rows
+stay in the sheet too. Summing the whole column can count the same amounts
+twice. Exclude those rows when you sum the detail rows.
+
+JSON retains each physical table, including a repeated
 header, with its group, part, `repeated_header_rows` and `basis` (`header`,
 `columns` or `page_bottom`) in `checks.table_continuation`. The plain-text view keeps the physical
 page reading.

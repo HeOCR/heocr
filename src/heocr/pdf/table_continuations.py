@@ -250,6 +250,23 @@ def _row_goes_on(earlier: Block, later: Block) -> bool:
                for col, text in enumerate(_norm(value) for value in after[0]))
 
 
+def _new_header_after_total(earlier: Block, later: Block) -> bool:
+    """A blank corner can hide a new header from _header_like even when the column widths agree."""
+    if not earlier.cells:
+        return False
+    last = earlier.cells[-1]
+    if not any(re.fullmatch(r'(?:סה["״]?כ(?: כללי)?|סך הכו?ל|(?:grand )?total):?', _norm(c.text)) for c in last):
+        return False
+    if not any(ch.isdigit() for c in last for ch in c.text):
+        return False
+    # A project subtotal can be followed by another ordinary record in the same table.
+    head = _header(later)
+    if not head or any(value and not any(ch.isalpha() for ch in value) for value in head):
+        return False
+    before = _header(earlier)
+    return bool(before and any(a and b and a != b for a, b in zip(before, head)))
+
+
 def _same_columns(earlier: Block, later: Block, left: Page, right: Page) -> str | None:
     """The later part goes on with the earlier one's columns, and its first row is not a new header: "columns".
 
@@ -536,13 +553,15 @@ def mark(doc: Document, body: bytes | None = None) -> None:
     for index, earlier, later, basis in links:
         if basis is None:
             continue
+        # A part the link head joined may still open with the table's header again, read a little differently.
+        repeated = basis == "header" or basis == "scan_link" and _same_header(_header(earlier), _header(later), True)
+        if not repeated and _new_header_after_total(earlier, later):
+            continue
         if id(earlier) in groups:
             group, part, _, _ = groups[id(earlier)]
         else:
             group, part = f"table-p{index + 1}", 0
             groups[id(earlier)] = (group, part, None, False)
-        # A part the link head joined may still open with the table's header again, read a little differently.
-        repeated = basis == "header" or basis == "scan_link" and _same_header(_header(earlier), _header(later), True)
         if basis == "columns" and _split_row(earlier, later):
             later.flags = [*later.flags, "table_row_continuation"]
         groups[id(later)] = (group, part + 1, basis, repeated)
