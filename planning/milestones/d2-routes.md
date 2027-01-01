@@ -86,6 +86,7 @@
 | **D2e32** | Expose a public opt-in Tesseract runner hook for embedding applications, preserving command layout, local output files and stock error handling. Verify with offline synthetic fixtures (#409). | D2e |
 | **D2e33** | Use CC0 Hebrew TRAIN frequencies for the bundled handwriting word prior (i18). Keep the v1 interface, character model, recognition weights and beam settings. | D2e |
 | **D2e34** | Prefer an installed, SHA-256-verified heocr-reader-pointed v1.1 on the pointed route. Preserve the v1.0 download, print fallback and confidence limit. | D2e31 |
+| **D2e34a** | Let the optional fully pointed reader try a line missed in the first pass between aligned lines of pointed print. | D2e31a |
 | **D2e35** | Pin the published heocr-reader-pointed v1.1 download. Keep v1.0 usable by exact name and from existing offline caches. | D2e34 |
 | **D2e35a** | Fetch the pinned pointed v1.1 reader on first use, with the same offline and deadline policy as table cells. | D2e35 |
 | **D2e35b** | Use installed Dicta scores on pointed v1.1 lines, with a confidence vote for ambiguous liturgical marks. | D2e35a |

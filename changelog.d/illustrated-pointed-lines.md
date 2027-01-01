@@ -1,0 +1,1 @@
+- **Missing lines beside illustrations.** The optional fully pointed reader can now recover a line skipped between lines of pointed text.

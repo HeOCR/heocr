@@ -1320,6 +1320,76 @@ def pointed_page(doc, crop, texts, sure=None, roomy=None) -> tuple[list[str], di
     return out, signal
 
 
+# A first read with no words normally removes the piece from the marks pass. Only fill
+# an interior gap, where both the layout and a strong independent reading support it.
+_RECOVERY_CONFIDENCE = 0.95
+
+
+def _between_pointed_lines(piece, neighbours, pointed) -> bool:
+    """A line-sized gap in a right-aligned run. Avoid fragments on a line already read."""
+    if piece.height <= 0 or piece.width < 2 * piece.height:
+        return False
+    x, y = piece.centre
+    above = below = False
+    for i, other in neighbours.items():
+        dx, dy = other.centre[0] - x, other.centre[1] - y
+        h = (piece.height + other.height) / 2
+        # A second column on the same row can turn verse into a table during layout.
+        if abs(dy) < 0.65 * h:
+            return False
+        if abs(dx) >= (piece.width + other.width) / 2 or abs(dy) > 1.65 * h:
+            continue
+        if i not in pointed or abs(other.height - piece.height) > 0.4 * h or abs(other.angle - piece.angle) > 0.12:
+            continue
+        if abs(dx + (other.width - piece.width) / 2) > h:
+            continue
+        above |= dy < 0
+        below |= dy > 0
+    return above and below
+
+
+def _recover_pointed_lines(doc, gray, paper, pieces, read):
+    """The marks pass normally has no crop for a piece where Tesseract found no words."""
+    from heocr.ocr import pieces as found
+    from heocr.ocr.routes import point_density
+    from heocr.ocr.tesseract import OcrLine, OcrWord
+
+    if len(pieces) > 200 or len(pieces) <= len(read) or pointed_letters(doc) != "arbitrate":
+        return []
+    neighbours = {i: pieces[i] for _, i in read}
+    pointed = {i for line, i in read if _pointed_letters(line.text) >= POINTED_PARTIAL_MARKS}
+    if len(pointed) < 2:
+        return []
+    indices = [i for i, piece in enumerate(pieces)
+               if i not in neighbours and _between_pointed_lines(piece, neighbours, pointed)]
+    if not indices or (reader := _fullypointed_reader(doc)) is None or reader.pointing_prior is not None:
+        return []
+    cuts = [found.cut(gray, pieces[i], found._near(pieces, i), paper)[0] for i in indices]
+    recovered = []
+    readings = reader.read_many(cuts, alternatives=False, **counted(doc, len(cuts)))
+    for i, reading in zip(indices, readings, strict=True):
+        if reading is None or reading.confidence is None or reading.confidence < _RECOVERY_CONFIDENCE:
+            continue
+        text = reading.text
+        letters, density = point_density(text)
+        if letters < 5 or density < 0.5 or any(c.isalnum() and not _HEBREW_LETTER.fullmatch(c) for c in text):
+            continue
+        parts = text.split()
+        if len(parts) < 2 or any(not _letters(part) for part in parts):
+            continue
+        box = pieces[i].bbox()
+        left, top, right, bottom = box
+        unit = (right - left) / (letters + len(parts) - 1)
+        sure = 100 * reading.confidence
+        words = []
+        for part in parts:
+            start = right - len(_letters(part)) * unit
+            words.append(OcrWord(part, [start, top, right, bottom], sure))
+            right = start - unit
+        recovered.append((OcrLine(" ".join(parts), box, [sure] * len(parts), (str(i), "0"), words), i))
+    return recovered
+
+
 def pointed_pieces(doc, image, pieces, read) -> tuple[list, dict | None]:
     """``pointed_page`` on a photo read piece by piece by Tesseract alone (the default model): the first reading is
     Tesseract's line. Each cut is the one ``read_pieces`` gives the line model: the piece straightened and level as
@@ -1369,6 +1439,12 @@ def pointed_pieces(doc, image, pieces, read) -> tuple[list, dict | None]:
                 right -= (len(a) + 1) * unit
             text = " ".join(parts)
         out.append((replace(line, text=text, confidences=[word.confidence for word in words], words=words), i))
+    if (doc.options.get("ocr") or {}).get("pointed_reader") == "fullypointed" and _pointed_pass_on(doc):
+        recovered = _recover_pointed_lines(doc, gray, paper, pieces, out)
+        if recovered:
+            out.extend(recovered)
+            out.sort(key=lambda pair: pair[1])
+            signal["lines_recovered"] = len(recovered)
     return out, signal
 
 
