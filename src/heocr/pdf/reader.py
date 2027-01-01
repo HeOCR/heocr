@@ -2092,7 +2092,12 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
                 found_flags.append("table_rejected_crosses_text")
         return in_tables, in_lines, line_ink, body_flags, selection_safe, unruled, all_tables, found_flags
 
+    first = len(doc.blocks)
     in_tables, in_lines, line_ink, body_flags, selection_safe, unruled, all_tables, found_flags = read_parts()
+    if field_boxes is not None and (field_boxes or text.symbol_pua) and not layer.sideways and not page.get_rotation():
+        from heocr.pdf.empty_choices import locate
+
+        locate(doc, page, doc.blocks[first:], field_boxes, text)
     # A page with a text layer keeps the rules' order: the order network joined two columns line by line on such
     # pages. It orders pages read by OCR only.
     table_flags += [f for f in found_flags if f not in table_flags]

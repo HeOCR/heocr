@@ -158,6 +158,7 @@ class Line:
     number_boxes: list[dict[str, Any]] | None = None
     flags: list[str] = field(default_factory=list)
     words: list[dict[str, Any]] | None = field(default=None, kw_only=True)
+    _pdf_choice: str | None = field(default=None, repr=False, compare=False, kw_only=True)
     _word_source: str | None = field(default=None, repr=False, compare=False, kw_only=True)
 
     def _align_words(self) -> None:

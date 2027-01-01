@@ -65,6 +65,7 @@ Each slice is its own PR from main. None is stacked.
 | **D3e1** | **Opt-in wrapped rows on scans.** Recover multiline cells when matching horizontal rules and aligned heading columns support a single body row. Keep the existing OCR words and check paired page results and controls on DEV. | D3e |
 | **D3h** | **Opt-in field label/value associations. Attach supported neighboring OCR or text-layer values to labels without consuming the source blocks, and check exact pairing on local calibration.** | D3c, D3g8 |
 | **D3h1** | **Opt-in hdoc_form.v1 export. Promote supported form fields, sections, groups and typed blank and marked values into a scorer-ready form tree.** | D3h |
+| **D3h9** | **Empty choices in Word.** Keep a visibly empty square beside its Hebrew label on native PDF forms. Leave the transcription and field values unchanged. | D3h |
 | **D3h2** | **Opt-in printed mark verification on scans. Use OCR word boxes and scan pixels to recover X-marked checkboxes and choices in the form export.** | D3h1 |
 | **D3h3** | **Opt-in grid recovery and continued form sections. Recover OCR label/value rows with corroborated geometry and join explicitly continued sections across adjacent pages.** | D3h1 |
 | **D3h4** | **Opt-in whole-document profile. Compose the fast-mix-v3 readers with local TableFormer, page roles, cross-page tables and structured forms.** | D3h3, D3g8 |

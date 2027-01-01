@@ -707,9 +707,35 @@ _DOCUMENT_RELS = (
 )
 
 
+def _choices(block: "Block") -> "Block":
+    """Place confirmed empty squares on the printed side before paragraph joining."""
+    if (block.role != "body" or block.source != "text_layer" or not block.lines or block.note_refs
+            or not any(line._pdf_choice for line in block.lines)):
+        return block
+    if block.text != "\n".join(line.text for line in block.lines):
+        return block
+    if block.kind == "list_item" and block.label == "•" and block.lines[0]._pdf_choice == "bullet":
+        return replace(block, label="☐")
+    if block.kind != "text" or block.label:
+        return block
+    shown = []
+    for line in block.lines:
+        text = line.text
+        if line._pdf_choice == "bullet" and text.startswith("• "):
+            text = "☐" + text[1:]
+        elif line._pdf_choice == "right":
+            text = "☐ " + text
+        elif line._pdf_choice == "left":
+            text += " ☐"
+        shown.append(text)
+    return replace(block, text="\n".join(shown))
+
+
 def parts(doc: "Document") -> dict[str, str]:
     """The package's parts, by name, in the order they are written."""
     stories = Stories()
+    if doc.format == "pdf":
+        doc = replace(doc, blocks=[_choices(block) for block in doc.blocks])
     main = _body(doc, stories)
     return {
         "[Content_Types].xml": _CONTENT_TYPES.replace("</Types>", "".join(stories.overrides) + "</Types>"),
