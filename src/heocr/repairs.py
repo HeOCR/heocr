@@ -465,6 +465,17 @@ CP1255_SHIFTED_FONT = Rule(
     ),
 )
 
+LEGACY_HEBREW = Rule(
+    rule_id="legacy_hebrew_by_ocr",
+    reason="A Western character map gives accented letters or symbols for printed Hebrew.",
+    example=("˘ÏÂÌ", "שלום"),
+    formats=("pdf",),
+    evidence=(
+        "An individual PDF font uses a Hebrew byte alphabet in place of Latin words. Common words and "
+        "final letters agree in printed order, and OCR independently confirms distinct word crops."
+    ),
+)
+
 FONT_DIGIT_GLYPHS = Rule(
     rule_id="font_digit_glyphs",
     reason=(
@@ -529,7 +540,7 @@ RULES: dict[str, Rule] = {
                  OCR_DETACHED_HEH, OCR_LATIN_PARENTHESES, OCR_PAIRED_QUOTES, OCR_REPEATED_HEADING, OCR_HEADING_LETTERS,
                  OCR_HEADER_GRAPHIC, OCR_STAMP_BORDER, OCR_SMALL_HEADING, OCR_CELL_FINAL_NUN,
                  OCR_SCAN_WORD_BOUNDARIES, OCR_RTL_NUMBER_COMMAS, OCR_FALLING_LIST_NUMBERS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, OCR_RAISED_NUMBER, OCR_PERCENTAGE_RANGE_STOP, OCR_RANGE_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
-                 PDF_CELL_AMOUNT_ORDER, REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT, FONT_DIGIT_GLYPHS, FONT_DIGITS_BY_OCR)
+                 PDF_CELL_AMOUNT_ORDER, REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT, LEGACY_HEBREW, FONT_DIGIT_GLYPHS, FONT_DIGITS_BY_OCR)
 }
 
 

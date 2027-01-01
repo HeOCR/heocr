@@ -1245,7 +1245,7 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
         flags = sorted({flag for line in group for flag in line.flags})
         digits = Counter(
             (atom.repaired, atom.layer_text, atom.text) for line in group for atom in line.atoms
-            if atom.repaired in (repairs.FONT_DIGIT_GLYPHS.rule_id, repairs.FONT_DIGITS_BY_OCR.rule_id)
+            if atom.repaired in (repairs.FONT_DIGIT_GLYPHS.rule_id, repairs.FONT_DIGITS_BY_OCR.rule_id, repairs.LEGACY_HEBREW.rule_id)
         )
         block_repairs = _logged(bullets, eths, by_ocr, shifted, digits)
         block_repairs += repairs.record(repairs.PDF_INLINE_BRACKETS, inline_brackets)
@@ -1276,8 +1276,8 @@ def read_t1(doc: Document, page_index: int, built: PageLines) -> int:
 
 def _logged(bullets: Counter, eths: int, by_ocr: Counter, shifted: Counter | None = None, digits: Counter | None = None) -> list[dict]:
     """The repair log of a block read from the layer: bullets, ð per font, codes learned by OCR,
-    cp1255-shifted fonts, and digits of fonts that contradict their text map (``digits``: (rule, layer
-    digit, digit shown) counts)."""
+    cp1255-shifted fonts, and substitutions evidenced by the glyph or print
+    (``digits``: counts by rule, original cluster and restored cluster)."""
     out = repairs.record(repairs.SYMBOL_FONT_BULLET, bullets)
     if eths:
         out += repairs.record(repairs.LATIN1_ETH_NUN, Counter({("U+00F0", "נ"): eths}))
@@ -1285,7 +1285,7 @@ def _logged(bullets: Counter, eths: int, by_ocr: Counter, shifted: Counter | Non
         out += repairs.record(repairs.FONT_PRIVATE_USE_BY_OCR, by_ocr)
     if shifted:
         out += repairs.record(repairs.CP1255_SHIFTED_FONT, shifted)
-    for rule in (repairs.FONT_DIGIT_GLYPHS, repairs.FONT_DIGITS_BY_OCR):
+    for rule in (repairs.FONT_DIGIT_GLYPHS, repairs.FONT_DIGITS_BY_OCR, repairs.LEGACY_HEBREW):
         changes = Counter({(layer, shown): n for (rule_id, layer, shown), n in (digits or {}).items() if rule_id == rule.rule_id})
         if changes:
             out += repairs.record(rule, changes)
@@ -1826,7 +1826,8 @@ def _rotated_blocks(doc: Document, index: int, rotated) -> tuple[list[Block], in
         for atom, angle in rotated:
             if min(abs(angle - target), 360 - abs(angle - target)) <= ROTATED_SNAP_DEG:
                 x0, y0, x1, y1 = _turn((atom.x0, atom.y0, atom.x1, atom.y1), target)
-                atoms.append(Atom(atom.text, x0, y0, x1, y1, atom.size, atom.index, run=atom.run))
+                atoms.append(Atom(atom.text, x0, y0, x1, y1, atom.size, atom.index, run=atom.run,
+                                  repaired=atom.repaired, layer_text=atom.layer_text))
         if not atoms:
             continue
         built = build_lines(atoms, rtl=doc._rtl)
@@ -1835,8 +1836,9 @@ def _rotated_blocks(doc: Document, index: int, rotated) -> tuple[list[Block], in
             bbox = [min(l.bbox[0] for l in lines), min(l.bbox[1] for l in lines), max(l.bbox[2] for l in lines), max(l.bbox[3] for l in lines)]
             text = "\n".join(line.text for line in lines)
             placed += sum(1 for line in group for a in line.atoms if not a.is_space)
+            legacy = Counter((a.layer_text, a.text) for line in group for a in line.atoms if a.repaired == repairs.LEGACY_HEBREW.rule_id)
             blocks.append(Block(kind="text", text=text, page=index, bbox=bbox, source="text_layer", tool=TOOL,
-                                direction=group[0].direction, lines=lines,
+                                direction=group[0].direction, lines=lines, repairs=repairs.record(repairs.LEGACY_HEBREW, legacy),
                                 flags=["rotated_text", f"rotated_{target}", "reading_order_rotated_appended"] + text_flags(text)))
     return blocks, placed
 
@@ -1862,6 +1864,37 @@ def _report_side_losses(doc: Document, index: int, text: PageText, flags: list[s
         )
 
 
+def _legacy_layer(doc, page, text):
+    from pypdfium2 import PdfiumError
+
+    from heocr.pdf.legacy import check
+
+    rendered = None
+
+    def read_word(word):
+        nonlocal rendered
+        if time_up(doc) or (engine := engine_for(doc)) is None:
+            return None
+        try:
+            if rendered is None:
+                rendered = _render(page, frame_of(page))
+            image, scale = rendered
+            pad = round(1.5 * scale)
+            crop = (max(0, round(min(a.x0 for a in word) * scale) - pad),
+                    max(0, round(min(a.y0 for a in word) * scale) - pad),
+                    min(image.width, round(max(a.x1 for a in word) * scale) + pad),
+                    min(image.height, round(max(a.y1 for a in word) * scale) + pad))
+            if crop[0] >= crop[2] or crop[1] >= crop[3]:
+                return ""
+            result = engine.recognize(image.crop(crop), dpi=round(scale * 72), psm=8)
+            return " ".join(line.text for line in result.lines)
+        except (OcrUnavailable, PdfiumError):
+            return None
+
+    sideways = (a for a, angle in text.rotated_atoms if min(abs(angle - 90), abs(angle - 270)) <= ROTATED_SNAP_DEG)
+    return check(text.atoms, read_word, visible=not text.invisible, rotated=sideways)
+
+
 def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | None = None, shifted: dict | None = None,
                digit_fonts: DigitFonts | None = None) -> None:
     digit_fonts = digit_fonts if digit_fonts is not None else DigitFonts()
@@ -1871,10 +1904,13 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
 
         if read_layer(doc, index, page):
             return
+    legacy = {}
+    if doc.options.get("repairs", True) and not doc.options.get("force_ocr"):
+        legacy = _legacy_layer(doc, page, text)
     settled = _settle_unsure_digits(doc, page, text, digit_fonts) if text.misdrawn_digits else {}
     width, height = page.get_size()  # after the frame: a page whose CropBox shows nothing has its MediaBox by now
     stats = object_stats(page)
-    built = build_lines(text.atoms, ltr_document=not doc._rtl)
+    built = build_lines(text.atoms, ltr_document=not (doc._rtl or legacy.get("legacy_chars")))
     chars = "".join(a.text for a in text.atoms)
     signals = text_signals(chars, built.lines, text.invisible, text.chars_total, text.symbol_pua - text.other_pua)
     signals.update(stream_signals(stats.stream_text))
@@ -1900,6 +1936,21 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     if shifted_chars:
         signals["cp1255_shifted_chars"] = shifted_chars
     page_class, flags = classify(signals)
+    if legacy:
+        if boxes := legacy.pop("legacy_unread_boxes", ()):
+            flags.append("legacy_hebrew_font_unverified")
+            for box in boxes:
+                doc.unread.append(Unread(scope="block", page=index, bbox=box, reason="legacy_hebrew_font_unverified",
+                                         detail="Kept the original codes of an unverified font. Check this region against the page."))
+        signals.update(legacy)
+        if legacy.get("legacy_layer_unusable"):
+            page_class = "T3"
+            flags.append("legacy_hebrew_layer_unusable")
+            doc.unread.append(Unread(scope="page", page=index, reason="legacy_hebrew_layer_unusable",
+                                     detail="Possible Hebrew in a Western character map. The layer could not be verified. "
+                                            "Reading the page image requires OCR."))
+        else:
+            flags.append("legacy_hebrew_by_ocr")
     if text.collapsed_mapping:
         signals["text_layer_collapsed_glyphs"] = text.collapsed_mapping
     if text.misdrawn_digits:

@@ -1117,6 +1117,14 @@ def extract(
         _progress.stage(doc, "open")
         with _temporary_models():  # only a temporary model copy (the cache unusable) needs it
             reader(body, doc)
+        if kind.format in ("doc", "rtf", "html"):
+            from heocr.legacy_hebrew import suspect_declaration
+
+            if any(suspect_declaration(block.text) for block in doc.blocks):
+                doc.flags.append("suspect_hebrew_encoding")
+                doc.unread.append(Unread(scope="document", reason="suspect_hebrew_encoding",
+                                         detail="The declared encoding may show Hebrew as accented Latin. Text kept as decoded. "
+                                                "Open the original with its Hebrew encoding and save as UTF-8 HTML or DOCX."))
         _progress.stage(doc, "finish")
         routes.finish(doc)
     except _progress.CallbackError as error:
