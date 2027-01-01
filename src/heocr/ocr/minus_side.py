@@ -9,7 +9,6 @@ from heocr.ocr.plusminus import _components
 _SIGNED = re.compile(r"(?P<left>[-−–—] *)?"
                      r"(?P<number>(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:[.][0-9]+)?(?: *%)?)"
                      r"(?P<right> *[-−–—])?")
-FLAG = "table_cell_sign_unconfirmed"
 
 
 def printed(image, match):
@@ -64,27 +63,17 @@ def printed(image, match):
     return sign + gap + number if r <= left else number + gap + sign
 
 
-def check(doc, block, cell, i, j, image, scale) -> bool:
-    """Remember ink evidence only for the reading that produced this crop."""
-    from heocr.contract import Unread
-
-    if not cell.bbox or "redaction_box" in cell.flags or "table_cell_garbled" in cell.flags:
-        return False
+def remember(cell, image, scale) -> None:
+    """Keep evidence for this exact reading until the sign-order repair."""
+    if not cell.bbox or cell.number_boxes or "redaction_box" in cell.flags or "table_cell_garbled" in cell.flags:
+        return
     text = cell.text.strip()
     match = _SIGNED.fullmatch(text)
     if not match or bool(match["left"]) == bool(match["right"]):
-        return False
+        return
     x, y, r, b = (round(v * scale) for v in cell.bbox)
-    target = None
-    if (not cell.number_boxes and 0 <= x < r <= image.width and 0 <= y < b <= image.height
-            and (r - x) * (b - y) <= 250_000):
-        target = printed(image.crop((x, y, r, b)), match)
+    if not (0 <= x < r <= image.width and 0 <= y < b <= image.height and (r - x) * (b - y) <= 250_000):
+        return
+    target = printed(image.crop((x, y, r, b)), match)
     if target is not None:
         cell._scan_minus = (cell.text, cell.text.replace(text, target, 1))
-        return False
-    if FLAG in cell.flags or "table_cell_amount_unsure" in cell.flags:
-        return False
-    cell.flags.append(FLAG)
-    doc.unread.append(Unread(scope="block", reason=FLAG, page=block.page, bbox=cell.bbox.copy(),
-                             detail=f"row {i}, column {j}: check the side of the minus against the scan"))
-    return True

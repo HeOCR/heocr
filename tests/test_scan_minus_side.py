@@ -5,7 +5,7 @@ import unittest
 from PIL import ImageDraw
 
 from heocr.contract import Block, Cell, Document
-from heocr.ocr import amount_marks, minus_side
+from heocr.ocr import amount_marks
 from heocr.repairs import repair_ocr_sign_order
 from tests.test_plusminus import cell
 
@@ -45,17 +45,18 @@ class ScanMinusTest(unittest.TestCase):
     def test_keep_the_glyph_and_space(self):
         self.assertEqual(self.read(cell("-", "lead"), " 7.84 — ").text, " — 7.84 ")
 
-    def test_unclear_sign_warns_once_and_does_not_move(self):
+    def test_unclear_sign_leaves_reading_and_warnings_alone(self):
         both = cell("-", "lead")
         ImageDraw.Draw(both).rectangle((166, 52, 190, 56), fill=0)
         for image in (both, cell(), cell("-", "trail", digits=4)):
             entry = self.read(image, "7.84-")
             self.assertEqual(entry.text, "7.84-")
-            self.assertIn(minus_side.FLAG, entry.flags)
-            self.assertEqual([u.reason for u in self.unread], [minus_side.FLAG])
-            self.assertEqual(self.unread[0].bbox, entry.bbox)
-            self.assertEqual(self.signals[amount_marks.PAGE], 1)
-            self.read(image, "7.84-", flags=[minus_side.FLAG])
+            self.assertEqual(entry.flags, [])
+            self.assertEqual(self.unread, [])
+            self.assertEqual(self.signals, {})
+            prior = ["table_cell_sign_unconfirmed"]
+            entry = self.read(image, "7.84-", flags=prior)
+            self.assertEqual(entry.flags, prior)
             self.assertEqual(self.unread, [])
 
     def test_existing_cross_warning_survives(self):
@@ -67,7 +68,7 @@ class ScanMinusTest(unittest.TestCase):
         for text in ("7.84+", "7–84", "7.84)", "–", "-784-", "סך 784-"):
             entry = self.read(cell("-", "lead"), text)
             self.assertEqual(entry.text, text)
-            self.assertNotIn(minus_side.FLAG, entry.flags)
+            self.assertNotIn("table_cell_sign_unconfirmed", entry.flags)
         for options in ({"enabled": False}, {"source": "pdf"}, {"grid": "other"}, {"flags": ["redaction_box"]}):
             entry = self.read(cell("-", "lead"), "7.84-", **options)
             self.assertEqual(entry.text, "7.84-")
