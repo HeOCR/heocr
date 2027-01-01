@@ -10,17 +10,18 @@ heocr needs Python 3.11 or later and, for OCR, [Tesseract](#tesseract) with its 
 pip install heocr
 ```
 
-Upgrade with `pip install -U heocr`. The CLI and Python extraction API share one optional, anonymous check for a newer stable GitHub release every 24 hours. The check sends no document, path, user ID or installed version. GitHub can see the connection IP. A notice goes to stderr. Nothing installs automatically. Set `HEOCR_NO_UPDATE_CHECK=1` before running either interface to disable the request entirely. Imports and OCR work offline.
+Upgrade with `pip install -U heocr`. The CLI and Python extraction API share one optional, anonymous check for a newer stable GitHub release every 24 hours. The check sends no document, path, user ID or installed version. GitHub can see the connection IP. A notice goes to stderr. The check never installs updates. Set `HEOCR_NO_UPDATE_CHECK=1` before running either interface to disable the request entirely. To run offline after installation, set both `HEOCR_NO_UPDATE_CHECK=1` and `HF_HUB_OFFLINE=1`. The second setting prevents model downloads. For example, the first modern scanned table can otherwise fetch a [cell reader](#the-line-reader-of-scans).
 
-The release wheel is about 97 MB and includes ten model files for offline reading: the default Hebrew recognizer (`heocr-tess-modern-v1.0`), the recognizers of old print, modern literature and pointed print (`heocr-tess-oldprint-v1.2`, `heocr-tess-literature-v1.1`, `heocr-tess-pointed-v1.0`), the text detector that reads photographs (PP-OCRv5 mobile, `ppocrv5_mobile_det`), the network that flattens photographed sheets (`heocr-flatten-uvdoc-v1.0`), the [line reader of scans](#the-line-reader-of-scans) (`heocr-reader-modern-v1.1`), the line reader of old, pointed and literary print (`heocr-reader-print-v1.1`), the handwriting line reader and the [numeric lattice classifier](#dense-numerical-scans). HeOCR checks the pinned SHA-256 before loading a model. A copy in the model cache (`HEOCR_MODELS`, or the user cache folder) is used first, then the packaged one; a wrong file in the cache does not hide a good packaged copy. Other models are downloads: `heocr --download-model NAME` (it also accepts a packaged model or a named print kind).
+The release wheel is about 97 MB and includes ten model files for offline reading: the default Hebrew recognizer (`heocr-tess-modern-v1.0`), the recognizers of old print, modern literature and pointed print (`heocr-tess-oldprint-v1.2`, `heocr-tess-literature-v1.1`, `heocr-tess-pointed-v1.0`), the text detector that reads photographs (PP-OCRv5 mobile, `ppocrv5_mobile_det`), the network that flattens photographed sheets (`heocr-flatten-uvdoc-v1.0`), the [line reader of scans](#the-line-reader-of-scans) (`heocr-reader-modern-v1.1`), the line reader of old, pointed and literary print (`heocr-reader-print-v1.1`), the handwriting line reader and the [numeric lattice classifier](#dense-numerical-scans). HeOCR checks the pinned SHA-256 before loading a model. A copy in the model cache (`HEOCR_MODELS`, or the user cache folder) is used first, then the packaged one; a wrong file in the cache does not hide a good packaged copy. Use `heocr --download-model NAME` to cache a model before going offline. It also accepts a packaged model or a named print kind.
 
 An install from GitHub (`pip install git+https://github.com/HeOCR/heocr`) has none of these files, because the repository does not hold them. The CLI then warns, uses installed stock Tesseract and records `routed_model_unavailable`; photos are read the ordinary way and flagged `photo_detector_unavailable`. `heocr --download-model` with `heocr-tess-modern-v1.0`, `ppocrv5_mobile_det` and `heocr-reader-modern-v1.1` adds the files one by one. With the recognizer but without the line reader, Tesseract reads scans alone, and the document is flagged `line_reader_unavailable`.
 
 The Python API has the same defaults as the command line. `heocr.extract()` reads with Modern MEASURED (`ocr_model="modern-documents"`, the model `heocr-tess-modern-v1.0`) from `HEOCR_MODELS` or the user model cache, then the copy in the wheel. If that file is unavailable, it falls back to installed stock `heb` and records `routed_model_unavailable`. Use `--ocr-model heb` or `ocr_model="heb"` for explicit stock OCR. Before 0.4.0 the Python default was `heocr_modern_v1`; pass `ocr_model="heocr_modern_v1"` for it, after `heocr --download-model heocr_modern_v1`.
 
-To build a release wheel and source distribution from a clean checkout, fetch the ten bundled files first. The script downloads them at their pinned revisions and stops if a size or SHA-256 differs; the files are git-ignored, never committed:
+To build a release wheel and source distribution from a clean checkout, install the build tool and fetch the bundled files first. The script downloads them at their pinned revisions and stops if a size or SHA-256 differs; the files are git-ignored, never committed:
 
 ```sh
+python -m pip install build
 python scripts/fetch_models.py             # or: --from /path/to/files, for local copies
 python -m build
 python scripts/fetch_models.py --check-wheel dist/heocr-*.whl
@@ -29,7 +30,7 @@ python scripts/fetch_models.py --check-sdist dist/heocr-*.tar.gz
 
 Install the verified wheel in a fresh environment. On an inked OCR page, check `ocr.model_route.model` and `producer.components["tesseract:heocr_modern_measured.traineddata"]` in the JSON record. The SHA-256 pins are in [the registry](../src/heocr/models.py).
 
-The core needs only pypdfium2, Pillow and defusedxml. It reads text-layer PDFs, DOCX, XLSX, PPTX and HTML on its own. Two optional programs add the rest:
+Pip installs the [core dependencies](../pyproject.toml) along with heocr. It reads text-layer PDFs, DOCX, XLSX, PPTX and HTML on its own. Two optional programs add the rest:
 - **Tesseract,** for scans, images and image regions;
 - **LibreOffice,** for DOC, RTF, ODT, ODS, XLS, ODP and PPT.
 
@@ -44,8 +45,23 @@ Word paragraphs and tables follow the document flow. PowerPoint follows the
 slide list, then positions text shapes within each slide. Excel follows the
 workbook's sheet order and the sheet's start column. Word footnotes, slide
 speaker notes and spreadsheet comments have separate roles in the record.
+In both text and Markdown, each Excel comment starts with its sheet and cell
+address, for example `[Budget!B3]`.
+In plain text, Word, PowerPoint and Excel tables use empty fields between
+bars to keep values after a merged cell in their logical columns. A merged
+heading at the end of a row needs no extra bars. For a rectangular grid or
+values containing literal bars, use the CSV export.
 The record retains explicit bidi directions and logical signed numbers.
 See [Office text direction](record.md#office-text-direction) for the fields.
+
+Excel text and Markdown include hidden values by default. Look for the bilingual
+label on a hidden sheet's title and the hidden row and column counts above each
+affected table. For a copy of the visible cells, use
+`heocr book.xlsx --xlsx-visible-only -f markdown` or
+`heocr.extract(path, xlsx_visible_only=True).text`. The copy reports omissions.
+JSON and other exports still include the hidden data. See
+[Excel visibility](record.md#excel-visibility) before sharing a copy.
+In PowerPoint, a tall picture beside stacked text boxes can overlap both rows. When consecutive text boxes share a column and are vertically separate, their text runs from the top box down. A nested bullet carries its extra depth in `level`. Word indents the label and its text together, up to eight additional steps.
 
 ### Tesseract
 
@@ -97,6 +113,10 @@ sudo apt install libreoffice-writer libreoffice-calc libreoffice-impress
 **Windows:** install LibreOffice from [libreoffice.org](https://www.libreoffice.org/download/). If `soffice.exe` is not on the `PATH`, set `HEOCR_SOFFICE` to its path, or pass `soffice=` / `--soffice`.
 
 Each conversion runs with a throwaway profile and stops after 180 seconds (`convert_timeout` / `--convert-timeout`).
+
+### Saved web pages
+
+For lists in a saved web page, a nested item carries its extra depth in `level`. The outer items omit it. Text and Markdown show indentation and Word indents from the paragraph’s starting edge. An otherwise empty link or button can use the first nonempty `alt` label of an external image. The document flag `html_image_label` records this. The image stays unread and no network request is made.
 
 ## Which flags for which document
 
@@ -182,13 +202,22 @@ when the two readings disagree on its punctuation or similar-looking characters.
 
 ### Capture router v2
 
+The phone and scanner examples below use two optional models. Download
+both once while online if you plan to try both routes. The phone model
+here differs from the default recognizer in the wheel.
+
+```sh
+heocr --download-model heocr_modern_v1
+heocr --download-model heb_rivok
+```
+
 Use `heocr scan.pdf --ocr-router v2` or `heocr.extract("scan.pdf", ocr_router="v2")` to enable capture routing. PDF pages and regions that need OCR use the pinned Rivok Full v2.0 int8 model. JPEGs with camera exposure or focal-length EXIF use `heocr_modern_v1`. When that metadata is absent, router v2 also checks for a strongly foreshortened paper outline in RGB JPEG or PNG images. Inputs without a capture signal use the usual model route.
 
 You can override classification with `--ocr-capture-type` or `ocr_capture_type=`. For example, use `heocr scan.png --ocr-router v2 --ocr-capture-type scanner` for a known scanner image. `phone`, `iphone` and `pixel` pick modern_v1, and `scanner` and `issuer-render` pick Rivok. The capture declaration applies to the whole input and also works on its own. Keep the model, language and alternate-backend options at their defaults. The OCR record includes the capture signal and chosen model. When the classifier or declaration picks a pinned model, a missing or mismatched local file is reported as unavailable.
 
 The PDF reader still uses readable text layers. Use `--force-ocr` to read a rendered PDF page in place of its text layer. Declare phone captures wrapped in PDF to select modern_v1.
 
-Install the optional Rivok Labs model with `heocr --download-model heb_rivok`. HeOCR checks the download before keeping it in the model cache (`HEOCR_MODELS` when set). OCR reads the local file. The router stays opt-in while carrier-matched DEV validation is pending.
+HeOCR checks the download before keeping it in the model cache (`HEOCR_MODELS` when set). OCR reads the local file. The router stays opt-in while carrier-matched DEV validation is pending.
 
 ### Specialist routing
 
@@ -472,6 +501,24 @@ a drawn rule or a line of underscores, when the body cites the first note with a
 small raised number. Each note is its own block with role `footnote` and the flag
 `footnote_zone`. This step is on by default with the page roles;
 `--no-footnote-zones` (Python `footnote_zones=False`) turns only it off.
+
+### Word and PowerPoint in Markdown
+
+A short Hebrew title can be a heading even when the author used a regular
+paragraph or a text box. In Word, look for a centred bold line with larger
+letters or extra space above the following text. On a slide, look for one
+larger box of text above the rest. The record marks inferred headings with
+`office_visual_title`. Explicit headings keep their original levels.
+
+Markdown uses standard bullets and indents children under their parent.
+It uses automatic numbering only for consecutive decimal labels ending
+in a period. Hebrew letters, gaps and special markers stay literal.
+Plain text and the record keep the source labels.
+
+For the previous Markdown view, use `--literal-labels` or
+`heocr.extract(path, literal_labels=True).markdown`. This keeps literal
+labels and limits Markdown headings to the ones the author marked.
+It leaves the record and plain text unchanged.
 
 ### Lists in a PDF
 
@@ -952,8 +999,11 @@ print(doc.text)
 - `doc.text`: the plain text in reading order. Pages are separated by a form feed (`\f`). Headers, footers, notes and navigation follow the body, in their own sections. Text read by OCR or from a PDF's text layer comes in paragraphs, with an empty line between them (below).
 - `doc.markdown`: headings, numbered sections and tables kept, with a comment marking each page. OCR and PDF text-layer text comes in paragraphs, as in `doc.text`.
 - `doc.to_json()` / `doc.to_dict()`: the `heocr_document.v1` record.
-- `doc.to_xlsx()` (bytes) / `heocr.write_xlsx(doc, path)`, and `doc.tables_csv()` (one CSV text per table): the tables as data, 1 to 1 (`heocr.table_export`). Every position is written in logical order, column 0 first (the rightmost one in a right-to-left table). A spanning cell's text sits at its first position: in XLSX the span is a merge, and in CSV the positions it covers are empty. Text is written as read, always as a string, so "007" or "12.3.1980" stays as printed. A right-to-left table gets a right-to-left sheet. There is one sheet per table, named "Table N pP".
-- `doc.to_docx()` (bytes) / `heocr.write_docx(doc, path)`: a Word file. Paragraphs are right to left, with Hebrew runs marked right to left, in Arial (which has Hebrew letters in Word, LibreOffice and Google Docs). Headings use Word's Heading 1–6 styles. List items keep their labels as read, written as text. Tables are Word tables, right to left when the table is. Each new page starts on a new page. Notes, comments, headers and footers follow the body in their own sections, as in `doc.text`, under Hebrew titles when most of the body is Hebrew. Footnote references are not marked in the body (as in `doc.text`). Figures that were not read leave no trace, as in `doc.text`.
+- `heocr file.pdf -o tables.xlsx`, `doc.to_xlsx()` (bytes) and `heocr.write_xlsx(doc, path)` write one sheet per table. Column A is on the right for right-to-left tables. The tab gives the table number and the page (`p`) or slide (`s`) when known. Select A1 for a note about omitted non-table text, an adjacent recorded heading where available, and orange review cells. Word documents can lack page numbers. A merged cell keeps its value at its first position. Long text wraps.
+- Excel can calculate with recognized whole numbers, decimal amounts, percentages and currency values. For example, `12.50%` stores `0.125`. The format retains the printed decimal places, grouping and sign. Excel can localize separators. Dates, codes such as `007`, ranges, ambiguous values and flagged readings stay as text. A cell beginning with a formula-like expression is always literal. Check orange cells before using totals because Excel sums skip text. A number alone cannot always distinguish a code from a quantity. Check the column labels and original before relying on the data.
+- `doc.tables_csv()` gives one CSV text per table. It keeps the original strings and leaves positions covered by a span empty. Use the XLSX export when opening untrusted content in a spreadsheet. CSV readers can interpret strings as formulas.
+- `heocr scan.pdf -o scan.searchable.pdf` or `heocr.write_searchable_pdf(doc, source, path)` saves a separate searchable copy of a PDF or picture. Pass the same source you gave to `extract`. HeOCR uses PDFium and an embedded inkless font, so no external OCR program is needed. Usable PDF text stays in place. On OCR pages, invisible text follows recorded word, line or cell positions. Search for words with their Hebrew points. PDF.js normally also finds them without points. PDFium and Preview may require the points. Select a line or a short paragraph within one column to copy it. Check punctuation, mixed Hebrew and English, and table cells after pasting. Selections can pick up nearby text or invisible direction marks. Whole-page copying can interleave columns depending on the viewer. Signed, encrypted and restricted PDFs are refused. Keep the original private if needed. The copy retains the original PDF bytes, including any replaced hidden text in the earlier revision.
+- `doc.to_docx()` (bytes) / `heocr.write_docx(doc, path)`: a Word file. Paragraphs are right to left, with Hebrew runs marked right to left, in Arial (which has Hebrew letters in Word, LibreOffice and Google Docs). Headings use Word's Heading 1–6 styles. List items keep their labels as read, written as text. Tables are Word tables, right to left when the table is. Recorded cell widths guide the columns, with room for numbers and dates. A very wide table gets a landscape section, then the page returns to portrait. If needed, the table alone uses smaller type, down to 7 pt. Source page boundaries start new Word pages. A header or footer with a known source page appears once in that page’s Word section. A single number stays literal. Consecutive verified page numbers use PAGE fields starting at the printed number. An explicit footnote reference in a paragraph or table cell and its matching note become an editable Word footnote. A raised digit by itself is insufficient to link a note. Unassigned material, unlinked notes and comments follow the body under Hebrew titles when most of the body is Hebrew. Figures that were not read leave no trace, as in `doc.text`.
 - `doc.blocks`, `doc.pages`, `doc.unread`, `doc.flags`: the same record as Python objects.
 
 **Paragraphs from OCR and PDF text layers.** Tesseract often reads each printed line as a paragraph of its own, or a whole column as one, so the record's blocks and lines follow the printed lines. A PDF's text layer has no paragraphs either: the reader starts a new block only at a wider gap, so a column whose paragraphs are set apart by an indent alone is one block. The text, Markdown and Word views join the lines of running text into paragraphs, from the boxes the record keeps (`heocr.paragraphs`). The record itself is the same either way. Plain text sets a joined paragraph apart with an empty line; Word writes it as one paragraph.
@@ -1107,13 +1157,17 @@ heocr reads ordinary scans by default with its own line reader, `heocr-reader-mo
 
 On a Hebrew line that opens with a dash in Tesseract's reading, heocr checks for a horizontal stroke at the right edge of the scan line. If both readers agree on the opening word, the dash can replace a stray quote or fill a gap. An ellipsis can also come back between matching words or where the line reader left one or two dots after the same final word.
 
+A full-page scan with unusable invisible text can use the line reader even if the hidden text looks like garbled Latin words. Such pages keep the usual page model for locating lines. The pointed line reader can still add vowel marks. On such a scan the modern line reader can leave a line as the page reader read it. Numbers can still be misread. When the page sample shows pointed print, the pointed reader uses the confidence of the retained reading. Otherwise it only adds marks to lines the page reader left bare on these scans. For prose and table cells, heocr keeps extra vowel points from the page reading only when they fit the letters and leave the other reading’s text and existing points intact.
+
+When a damaged hidden layer agrees closely with the sampled print, heocr keeps its usual page reading for deciding whether to replace the layer. Both readings can still be wrong.
+
 It reads eligible full-page OCR on image files and PDFs with the default modern model. On a phone photo it reads each piece of a line that the photo reader found; Tesseract keeps a photo's order, and keeps the whole-page reading that a doubtful photo also gets. A photo of pointed print is read by the pointed line reader as before. `--ocr-model auto` uses the matching reader after selecting a page model. Text already supplied by a PDF text layer remains on the text-layer route.
 
 **Old, pointed and literary print** has a line reader of its own, `heocr-reader-print-v1.1` (16.6 MB, an int8 copy of v1.0 that reads the same), in the release wheel since 0.4.10. `heocr --download-model old-print` (or `modern-literature`, `pointed`) fetches the kind's 5.7 MB Tesseract model. In Python: `for name in heocr.models.files_for("old-print"): heocr.models.download(name)`. It then reads the lines whenever you name the kind of print with `--ocr-model old-print`, `modern-literature` or `pointed`, and the Tesseract model of that kind keeps the lines the reader is unsure of. It also reads pages that look like photos, because scans of yellowed paper do. Without it (an install from the GitHub repository), the bundled modern line reader reads old print in its place (document flag `modern_line_reader_for_print`; better than Tesseract alone, not as good as its own reader), and Tesseract reads literary and pointed print alone (the modern reader writes no vowel marks). The command line then says once how to get the reader (`heocr --download-model heocr_lines_print`), and the document is flagged `print_line_reader_unavailable`.
 
 **Modern table cells** use [heocr-reader-table v1.2](https://huggingface.co/HeOCR/heocr-reader-table) by default on ruled tables, row tables and dense numeric sheets. On the first eligible table, HeOCR requests the 16.9 MB model from Hugging Face if it is missing from the cache. Only the pinned model is requested. Document content and paths stay local. HeOCR checks the size and SHA-256 before caching the file. Run `heocr --download-model heocr-reader-table-v1.2` to prepare the cache in advance, and again after an upgrade that brings a newer version. Offline (`HF_HUB_OFFLINE=1`) and under a time limit nothing is downloaded: the page's own reader then reads the cells, the document has the flag `table_line_reader_unavailable`, `producer.missing_readers` gives the command, and the command line prints it.
 
-Set `HF_HUB_OFFLINE=1` to prevent automatic model downloads. A document time limit also prevents the automatic request. If no verified local file is available and the download fails or is disabled, HeOCR keeps the usual table reading. A custom line model or `ocr_line_reader=False` bypasses the specialist. Text outside tables keeps its page reader.
+Set `HF_HUB_OFFLINE=1` to prevent automatic model downloads. A document time limit also prevents the automatic request. If HeOCR cannot obtain the table reader or cannot open it, the page reader reads the cells instead. Both cases set `table_line_reader_unavailable`. The download command can replace a missing or damaged file. If the verified model is already installed, check that ONNX Runtime and NumPy are available. A custom line model or `ocr_line_reader=False` bypasses the specialist. Text outside tables keeps its page reader.
 
 **Pointed print** uses a line reader that distinguishes modern, biblical and liturgical print. It infers the convention from accent marks when none is specified. `heocr --download-model pointed` fetches `heocr-reader-pointed-v2.0` (18.3 MB) together with the pointed Tesseract model. On first use the pointed route also fetches v2.0 from Hugging Face if its verified file is missing, even if v1.0 or v1.1 is installed. Only the model request leaves the machine. Set `HF_HUB_OFFLINE=1` or use a document time limit to prevent automatic downloads. The engine checks the SHA-256 before using the reader. The older v1.0 and v1.1 are no longer used, also offline. Without v2.0 the engine uses `heocr-reader-print` and records `pointed_line_reader_unavailable`.
 
@@ -1211,9 +1265,9 @@ safetensors, ONNX and ONNX Runtime installed, run
 prints. The optional prior runs offline. The export credits DICTA, The Israel
 Center for Text Analysis, under CC BY 4.0.
 
-Some lines keep Tesseract's text because the model cannot write them: lines with niqqud (three marks or more) or with a letter outside the model's alphabet. Lines where Tesseract read `<`, `>`, `≤` or `≥` beside a number and the model has other signs keep it too. So do lines with a sign or a number that another step put in. Their block says `crnn_characters_missing`. A zero the model reads between two Hebrew letters is written as a samekh, which it resembles in small print. Where its word differs from Tesseract's only in look-alikes, a 0 or a capital I is taken from Tesseract ("ltem-o1" for "Item-01"). Characters that stand one and a third line heights apart or more have a space between them, as two fields of a form do.
+Some lines keep Tesseract's text because the model cannot write them: lines with niqqud (three marks or more; one on a scan with hidden text) or with a letter outside the model's alphabet. Lines where Tesseract read `<`, `>`, `≤` or `≥` beside a number and the model has other signs keep it too. So do lines with a sign or a number that another step put in. Their block says `crnn_characters_missing`. A zero the model reads between two Hebrew letters is written as a samekh, which it resembles in small print. Where its word differs from Tesseract's only in look-alikes, a 0 or a capital I is taken from Tesseract ("ltem-o1" for "Item-01"). Characters that stand one and a third line heights apart or more have a space between them, as two fields of a form do.
 
-Where the figures of the two readings differ, the output has the model's. The block, or the table cell, gets the flag `number_readers_differ`, and `checks.number_readings` of the block or table gives both: `first` is Tesseract's, `second` the model's (`second_model` is `crnn`), each with the confidence of its least sure part from 0 to 100, and the line's `bbox`. Only the figures that differ are listed, and a side that has none is an empty string. Two readings that agree can still both be wrong.
+Where the figures of the two readings differ and the line reader replaces the line, the output has the model's. The block, or the table cell, gets the flag `number_readers_differ`, and `checks.number_readings` of the block or table gives both: `first` is Tesseract's, `second` the model's (`second_model` is `crnn`), each with the confidence of its least sure part from 0 to 100, and the line's `bbox`. Only the figures that differ are listed, and a side that has none is an empty string. Two readings that agree can still both be wrong.
 
 A line that holds only one figure with a sign before it ("+17°C", "-3.5%", "± 0.4") gets its sign from the ink on the page, and the model reads the figure without it. A plus or minus before a bare whole number is left as it was read: "18+" and "+18" look the same in a Hebrew line. Signs inside a sentence are not checked this way.
 
@@ -1293,7 +1347,12 @@ the whole image again as one line when:
 Its reading replaces the print reading only when it holds more Hebrew words, or as many words and more Hebrew
 letters. The block then carries `tool: heocr-reader-handwriting v1.2`, `ocr.engine: heocr-reader-handwriting` and the
 flag `handwriting_reader`, and its box is the whole image. The page's `signals.handwriting_lines` records why the image
-was read again, the words and letters of both readings, and whether the handwriting reading was kept. A printed line
+was read again, the words and letters of both readings, and whether the handwriting reading was kept. `veto` there says
+why a reading was refused: `form` (print OCR found number boxes, or a table with print in it) or `no_writing` (the image
+holds rules, boxes or specks, but no ink that can be handwriting). The line is then listed in `unread`
+(`ocr_line_unread`), unless print reads it surely. Where the image leaves in doubt whether it holds handwriting, the
+reading is kept: its block and page carry the flag `handwriting_line_unsure`, and `unread` has an entry of that name with
+the place, so check that text against the image. A printed line
 the print reader reads well, and a page of several lines, never reach the handwriting reader.
 
 Turn it off with `--no-handwriting-lines` or `handwriting_lines=False`; the record then shows
@@ -1422,7 +1481,9 @@ handwriting collections where printed prompts can win the first reading. To repl
 lines must each produce four or more characters with reader confidence of 0.85 or higher. Those lines
 must account for at least 70% of the page's weight. A detection weighs its character count, with a
 minimum of four even for a failed or empty detection and a maximum of 64. This keeps short fragments
-from outvoting whole lines. This is a heuristic, and a confident
+from outvoting whole lines. A line whose picture can't hold handwriting never counts as confident, but its
+weight still counts against the page. The lines of a ruled sheet are judged together, so most of them decide for
+a line that is in doubt. This is a heuristic, and a confident
 reading can still be wrong. If the check fails, print stays. The page signals record `gate="confident"`,
 `routed` and, when readings were available, `confident_lines`, `confident_weight` and `total_weight`. Both readers can run, so this costs more CPU.
 The Python equivalent is `heocr.extract(path, handwriting=heocr.HandwritingPageConfig("ruled", mode="confident"))`.
@@ -1433,8 +1494,9 @@ Explicit `force`, `auto` and `confident` modes keep their own routing rules.
 
 * The geometry score must reach 2.0 for manuscripts or 1.75 for ruled responses. The scanner examines
   the entire input raster before handwriting crops or rectification. A detected code, a surviving QR
-  finder pattern or an unavailable check keeps the whole page on ordinary OCR. No payload is recorded.
-* Print must be weak by the `auto` rule. Tables, turned print, text without confidence and pages where
+  finder pattern or an unavailable check keeps the whole page on ordinary OCR. A GS1 DataBar (the small code on
+  fruit and coupons) doesn't count, because the scanner often sees one in ordinary handwriting. No payload is recorded.
+* Print must be weak by the `auto` rule. Tables with text, turned print, text without confidence and pages where
   at least 60% of characters come from blocks scoring 80 or above stay on ordinary OCR. The character-weighted
   mean must be below 50 for manuscripts or below 75 for response sheets with printed prompts.
 * At least five lines must read confidently using the weights above. Require 90% support for ruled responses
@@ -1537,9 +1599,9 @@ line's. The page's `signals.handwriting_page` holds the counts: `lines_detected`
 `lines_read`, `lines_unread`, and of those `lines_empty`, `lines_skipped` (no usable polygon), `lines_failed` and
 `lines_unread_time_limit`, and `chars`. It behaves as forced handwriting does above: a line read as nothing is left
 out and counted (page flag `handwriting_lines_unread`, `signals.handwriting_lines_unread`) and never voids the page.
-In force mode a page where no line reads, or whose segmenter cannot be loaded, is reported unread
-(`handwriting_forced_unread`, with the route's status: `hw_page_no_lines`, `hw_page_no_text`,
-`hw_page_segmenter_unavailable`, ...), never read by print OCR instead, and the command exits with 1. In auto mode such
+In force mode the command exits with 1 and reports the page as unread (`handwriting_forced_unread`) if it finds
+no lines (`hw_page_no_lines`), reads no text (`hw_page_no_text`), or cannot load the segmenter
+(`hw_page_segmenter_unavailable`) or the line reader (`handwriting_reader_unavailable`). It never tries print OCR instead. In auto mode such
 a page takes the ordinary OCR, flagged with the same status. The segmenter's and the reader's checksums are in
 `producer.components`; no path is recorded.
 
@@ -1855,7 +1917,7 @@ It applies to image files that look like photos: the paper is lighter here and d
 
 Each piece is made level along its own ink, its leaning letters are stood up, its light is evened out and its edges sharpened before it is read; doubtful pieces, and photos that read badly as a whole, are read again from another preparation. A photo that stays hard to read carries the `ocr_short_for_ink` warning: check its figures against the photo.
 
-The page has the flag `ocr_photo_pieces` and the signal `ocr_pieces`, and `ocr_sheet_flattened` when the reading of the flat sheet stayed. All boxes are those on the photo as it was taken; the box of a line on a curled sheet goes around the whole line. Without the flattener's file the photo is read as the sheet lies, and the document has the flag `sheet_flattener_unavailable` (`heocr --download-model uvdoc_flat_int8` adds it). An install without the detector's file (one from the GitHub repository) reads a photo the ordinary way, and the document has the flag `photo_detector_unavailable`; `heocr --download-model ppocrv5_mobile_det` adds the file. `--no-ocr-photo-pieces` (`ocr_photo_pieces=False`) turns the photo reader off. Opt-in readers and layouts, and the fixed profiles, are not replaced by it.
+The page has the flag `ocr_photo_pieces` and the signal `ocr_pieces`, and `ocr_sheet_flattened` when the reading of the flat sheet stayed. All boxes are those on the photo as it was taken; the box of a line on a curled sheet goes around the whole line. Without the flattener's file the photo is read as the sheet lies, and the document has the flag `sheet_flattener_unavailable` (`heocr --download-model uvdoc_flat_int8` adds it). If the photo detector is missing or cannot be opened, HeOCR reads the photo the ordinary way and flags the document `photo_detector_unavailable`. To add a missing file, run `heocr --download-model ppocrv5_mobile_det`. `--no-ocr-photo-pieces` (`ocr_photo_pieces=False`) turns the photo reader off. Opt-in readers and layouts, and the fixed profiles, are not replaced by it.
 
 Text may be missing when at least a tenth of the text found on the photo, by its length along the lines, gave no words or only doubtful ones (averaging under 60 confidence). The page then has the flag `ocr_short_for_ink`, the status `partial` and an `unread` entry with that share; `coverage.pieces_unread_share` has it on every such page. Other OCR pages measure the ink outside the lines that were read (`coverage.ink_outside_ocr_share`), which on a photo would count the desk and the shadows. Text the detector did not find is not in the share, nor are words that were read wrongly but with confidence.
 

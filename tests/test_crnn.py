@@ -143,7 +143,7 @@ class CrnnTest(unittest.TestCase):
         reader = Mock(alphabet=tuple("0123456789 ,."), convention_aware=False)
         reader.read_many.side_effect = lambda crops, **options: [
             LineReading(logical_with_order(text)[0], (), logical_left_to_right(text), confidence=0.99) for text in self.seen]
-        doc = SimpleNamespace(_crnn=reader, _deadline=None)
+        doc = SimpleNamespace(_crnn=reader, _deadline=None, _keep_points=False)
 
         def last(*lines, cells=None, gap=6):
             self.seen = lines
@@ -166,7 +166,7 @@ class CrnnTest(unittest.TestCase):
         self.assertTrue(figures_differ("סעיף", "סעיף 5"))
         self.assertFalse(figures_differ("2 מתוך 40, 15%", "15% מתוך 40 2"))
 
-    def read_lines(self, pairs, inserted=(), sure=80.0, checks=None, flags=(), image=None):
+    def read_lines(self, pairs, inserted=(), sure=80.0, checks=None, flags=(), image=None, keep_points=False):
         """A block of OCR lines, each Tesseract's reading with the line model's, after ``read_page_lines``."""
         lines = [Line(text, [10, 20 * i, 90, 20 * i + 12], _words=tuple((word, sure + i) for word in text.split()),
                       _inserted=i in inserted) for i, (text, _) in enumerate(pairs)]
@@ -175,7 +175,7 @@ class CrnnTest(unittest.TestCase):
         reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789.,:/-% "))
         reader.read_many.return_value = [reading if reading is None else LineReading(reading, tuple((f, 0.97) for f in figures(reading)))
                                          for _, reading in pairs]
-        doc = SimpleNamespace(_crnn=reader, _deadline=None, unread=[], options={})
+        doc = SimpleNamespace(_crnn=reader, _deadline=None, _keep_points=keep_points, unread=[], options={})
         read_page_lines(doc, [block], image or Image.new("L", (100, 220), 255), 1.0)
         return block, doc
 
@@ -252,6 +252,22 @@ class CrnnTest(unittest.TestCase):
         block, _ = self.read_lines([("שָׁלוֹם", "שלום")])
         self.assertEqual((block.ocr["engine"], block.flags), ("tesseract", ["crnn_characters_missing"]))
 
+    def test_on_a_scan_with_hidden_text_one_point_keeps_tesseracts_line(self):
+        lines = [("זוֹ אבן", "זו אבן"), ("שורה", "שורת")]
+        self.assertEqual(self.read_lines(lines)[0].text, "זו אבן\nשורת")
+        block, _ = self.read_lines(lines, keep_points=True)
+        self.assertEqual(block.text, "זוֹ אבן\nשורת")
+
+    def test_hidden_scan_keeps_figures_in_place_and_keeps_speech_marks(self):
+        pairs = [("137 דבר", "37 דבר"), ("ספר 8", "ספר"), ("14 23", "23 14"), ("14 23", "23 23"), ("פרק", "פרק 8"),
+                 ("– מה אמר", "מה אמר"), ('–"מה אמר', '"מה אמר'), ("(– מה אמר", "(מה אמר"),
+                 ('הוא אמר"... אולי', 'הוא אמר".. אולי'),
+                 ("(שם) ... עוד", "(שם). עוד"), ("קץ…", "קץ..…")]
+        block, _ = self.read_lines(pairs + [("28 ספל", "28 ספר")], keep_points=True)
+        self.assertEqual([line.text for line in block.lines], [first for first, _ in pairs] + ["28 ספר"])
+        self.assertIsNone(block.checks)
+        self.assertEqual(self.read_lines(pairs[:2])[0].text, "37 דבר\nספר")
+
     def test_a_line_whose_comparison_sign_the_model_lost_keeps_tesseracts_text(self):
         block, _ = self.read_lines([("טווח T<49.1", "טווח T449.1"), ("שורה", "שורת")])
         self.assertEqual(block.text, "טווח T<49.1\nשורת")
@@ -284,7 +300,7 @@ class CrnnTest(unittest.TestCase):
         reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789.,:/-% "))
         texts = ["תפוח", "919", "אגס ירוק", "", None]
         reader.read_many.return_value = [None if text is None else LineReading(text, tuple((f, 0.97) for f in figures(text)), None, 0.9) for text in texts]
-        doc = SimpleNamespace(_crnn=reader, _deadline=None, _rtl=True, _photo=False, options={})
+        doc = SimpleNamespace(_crnn=reader, _deadline=None, _keep_points=False, _rtl=True, _photo=False, options={})
         engine = Mock(lang="heb", psm=3, version="t", route=None)
         blocks, count = _ocr_row_tables(doc, 0, engine, [table], 2.0, Image.new("L", (320, 100), 255))
         block, = blocks
@@ -312,7 +328,7 @@ class CrnnTest(unittest.TestCase):
         for others in ("read", "kept"):
             texts = ["Flat 17 unit", "5", "Total -17 NIS", "6", "Same 8", "7"]
             reader.read_many.return_value = [None if others == "kept" and len(text) == 1 else LineReading(text, tuple((f, 0.97) for f in figures(text)), None, 0.9) for text in texts]
-            doc = SimpleNamespace(_crnn=reader, _deadline=None, _rtl=True, _photo=False, options={})
+            doc = SimpleNamespace(_crnn=reader, _deadline=None, _keep_points=False, _rtl=True, _photo=False, options={})
             with self.subTest(others):
                 block = _ocr_row_tables(doc, 0, Mock(lang="heb", psm=3, version="t", route=None), [table], 2.0, Image.new("L", (320, 100), 255))[0][0]
                 self.assertEqual([row[0].text for row in block.cells], ["Flat 12 unit", "Total +17 NIS", "Same 8"])
@@ -334,7 +350,7 @@ class CrnnTest(unittest.TestCase):
             row[1][0].line.number_readings, row[1][0].line.numbers_replaced = [{**old, "second": number}], 1
         table = TableRows(rows, [c[0].line for row in rows for c in row])
         reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789 "))
-        doc = SimpleNamespace(_crnn=reader, _deadline=None, _rtl=True, _photo=False, options={})
+        doc = SimpleNamespace(_crnn=reader, _deadline=None, _keep_points=False, _rtl=True, _photo=False, options={})
         engine = Mock(lang="heb", psm=3, version="t", route=None)
 
         def read(texts):
@@ -365,7 +381,7 @@ class CrnnTest(unittest.TestCase):
         texts = ["סעיף 919", "שלום לך עולם", "כן", "T449.1", None, "חדש"]
         reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("אבגדהוזחטיךכלםמןנסעףפץצקרשת0123456789.,:/-%<T "))
         reader.read_many.return_value = [text and LineReading(text, tuple((f, 0.97) for f in figures(text)), None, 0.9) for text in texts]
-        doc = SimpleNamespace(_crnn=reader, _deadline=None)
+        doc = SimpleNamespace(_crnn=reader, _deadline=None, _keep_points=False)
         out = read_pieces(doc, Image.new("RGB", (120, 260), "white"), pieces, read, 2.0)
         self.assertEqual([(line.text, i) for line, i in out],
                          [("סעיף 919", 0), ("שלום לך עולם", 1), ("☐ כן", 2), ("T<49.1", 3), ("נשאר", 4), ("חדש", 5)])
@@ -394,7 +410,7 @@ class CrnnTest(unittest.TestCase):
             reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("נחם\u05b0\u05b4\u05b8 "), convention_aware=aware, pointing_prior=prior)
             reader.read_many.return_value = [text and LineReading(text, (), None, 0.9) for text in texts]
             reader.frames_many.return_value = ["good", "bad", "good", "good"]
-            doc = SimpleNamespace(_crnn=reader, _deadline=None, options={} if room is None else {"crnn": {"pointed_room": room}})
+            doc = SimpleNamespace(_crnn=reader, _deadline=None, _keep_points=False, options={} if room is None else {"crnn": {"pointed_room": room}})
             with self.subTest(room=room, aware=aware, prior=prior), patch.object(crnn, "constrained_marks", marks):
                 out = read_pieces(doc, Image.new("RGB", (120, 340), "white"), pieces, [], 1.0)
                 self.assertEqual([line.text for line, _ in out], expected)
@@ -417,7 +433,7 @@ class CrnnTest(unittest.TestCase):
             reader = Mock(sha256="0" * 64, version="test", alphabet=tuple("נחם\u05b0\u05b4\u05b8 "), convention_aware=True, pointing_prior=None)
             reader.read_many.return_value = [LineReading("נִחָם", (), None, 0.9)] * 3
             reader.frames_many.return_value = ["good"]
-            doc = SimpleNamespace(_crnn=reader, _deadline=None, options={"crnn": {"pointed_room": "cut"}})
+            doc = SimpleNamespace(_crnn=reader, _deadline=None, _keep_points=False, options={"crnn": {"pointed_room": "cut"}})
             with self.subTest(bar=bar), patch.object(crnn, "constrained_marks", lambda *a: crnn.MarkDecoding("נְחָם", 0.0, 2, True)):
                 out = read_pieces(doc, image, pieces, [], 1.0)
                 self.assertEqual([line.text for line, _ in out], expected)

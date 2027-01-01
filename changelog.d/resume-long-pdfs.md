@@ -1,0 +1,1 @@
+- **Resume interrupted long PDF reads.** Run the same command again to reuse finished pages in the private local cache. The CLI reports their location and removes them after successful output. Use `--no-resume` to turn this off.
