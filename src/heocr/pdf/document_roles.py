@@ -27,6 +27,12 @@ def _role(line: Line, page: Page, body_top: float, body_bottom: float) -> str:
     if y0 >= .945 * height and x1 - x0 <= .65 * page.width and y0 - body_bottom >= .022 * height:
         return "footer"
     if .86 * height <= y0 < .945 * height and y0 - body_bottom >= .032 * height and _NOTE_START.match(line.text):
+        # When counters move out of the body, their blank rows can look like
+        # the gap above a note. A line still on a counted baseline is body.
+        for mark in page.signals.get("margin_line_numbers", ()):
+            left, top, right, bottom = mark["bbox"]
+            if right < x0 and top <= (y0 + y1) / 2 <= bottom:
+                return "body"
         return "footnote"
     return "body"
 
