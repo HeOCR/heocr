@@ -191,6 +191,8 @@ def arrange(
         segments.append(Segment("lines", pending))
     if not ruled and not any(segment.kind in ("table", "flow") for segment in segments):
         segments = _compact_segments(atoms, built.lines, rtl, page_index, repairs_on) or segments
+    if rtl and not ruled and compact_table_hint(built.lines):
+        segments = _amount_rows(segments, rows, median_height, page_index, repairs_on)
     return segments, tables, moved
 
 
@@ -601,3 +603,124 @@ def _cells(group: list[tuple[_Row, list[int]]], count: int, rtl: bool, ledger: C
             if 0 <= band < count:
                 per_band[band].extend(line.atoms)
     return [ledger.cell(atoms, rtl) if atoms else Cell("", _lines=[]) for atoms in per_band]
+
+
+# In a native ledger a wider amount may close a gutter and end the run. Use
+# repeated right edges only for rows left in text. Never change a found table.
+_MAGNITUDE = r"(?:[0-9]{1,3}(?:,[0-9]{3})*|[0-9]{4})(?:\.[0-9]+)?"
+_FIGURE = re.compile(rf"[−-]?{_MAGNITUDE}|\({_MAGNITUDE}\)")
+_CODE = re.compile(r"[0-9]{1,12}")
+
+
+def _entry(row, height):
+    words = visual_words(row.atoms)
+    if len(words) < 5:
+        return None
+    texts = ["".join(a.text for a in word) for word in words]
+    # Words are still in physical left-to-right order here.
+    total = any(t[::-1] in ('סה"כ', 'סה״כ') for t in texts)
+    if not total and not _CODE.fullmatch(texts[-1]):
+        return None
+    k = 0
+    while k < len(words) and _FIGURE.fullmatch(texts[k]):
+        k += 1
+    if not 3 <= k <= min(12, len(words) - 2) or not any("," in t or "." in t for t in texts[:k]):
+        return None
+    if not re.search("[א-ת]{2}", texts[k]) or any(t in ("ח", "ז") for t in texts[k:]):
+        return None
+    if not total and not all(re.search("[א-ת]", t) for t in texts[k:-1]):
+        return None
+    if any(min(a.x0 for a in words[j + 1]) - max(a.x1 for a in words[j]) < height * .45 for j in range(k)):
+        return None
+    start = min(a.x0 for a in words[k])
+    label = [a for a in row.atoms if a.x0 >= start]
+    numeric = [a for w in words[:k] for a in w]
+    if sorted(id(a) for a in numeric + label if not a.is_space) != sorted(id(a) for a in row.atoms if not a.is_space):
+        return None
+    return words[:k], label, total
+
+
+def _ledger(rows, entries, page, repairs_on):
+    # A complete row must witness every lane. Require a second observation
+    # of each edge, clear gutters and no ambiguous assignment.
+    if sum(not total for _, _, total in entries) < MIN_TABLE_ROWS:
+        return None
+    reference = max(entries, key=lambda e: len(e[0]))[0]
+    edges = [max(a.x1 for a in word) for word in reference]
+    placed, support = [], [0] * len(edges)
+    for numbers, label, _ in entries:
+        slots = [[] for _ in edges]
+        if min(a.x0 for a in label if not a.is_space) <= edges[-1] + EDGE:
+            return None
+        for word in numbers:
+            end = max(a.x1 for a in word)
+            matches = [j for j, edge in enumerate(edges) if abs(edge - end) <= EDGE]
+            if len(matches) != 1:
+                return None
+            j = matches[0]
+            if slots[j] or j and min(a.x0 for a in word) <= edges[j - 1] + EDGE:
+                return None
+            slots[j] = word
+            support[j] += 1
+        placed.append([label, *reversed(slots)])
+    if min(support) < 2:
+        return None
+    ledger = CellRepairs(repairs_on)
+    cells = [[ledger.cell(word, True) if word else Cell("", _lines=[]) for word in row] for row in placed]
+    # Decline even a change in the position of a sign in logical order.
+    for values, cells_row in zip(placed, cells):
+        for word, cell in zip(values[1:], cells_row[1:]):
+            if word and cell.text != "".join(a.text for a in word):
+                return None
+    atoms = [a for row in rows for a in row.atoms]
+    ink = [a for a in atoms if not a.is_space]
+    bbox = [min(a.x0 for a in ink), min(a.y0 for a in ink), max(a.x1 for a in ink), max(a.y1 for a in ink)]
+    block = Block(kind="table", cells=cells, page=page, bbox=bbox, source="text_layer", tool=TOOL, direction="rtl",
+                  flags=["unruled_table", "aligned_amount_rows"], _cell_repairs=ledger)
+    return Segment("table", atoms, block=block, chars=len(ink))
+
+
+def _amount_rows(segments, rows, height, page, repairs_on):
+    """Retry only intact physical rows still in text, keeping their neighbours in their original segments."""
+    owner = {id(a): id(s) for s in segments if s.kind in ("lines", "rows") for a in s.atoms}
+    if not owner:
+        return segments
+    entries = []
+    for row in rows:
+        owners = {owner.get(id(a)) for a in row.atoms}
+        entries.append(_entry(row, height) if len(owners) == 1 and None not in owners else None)
+
+    replacements = {}
+    i = 0
+    while i < len(entries):
+        if not entries[i]:
+            i += 1
+            continue
+        j = i + 1
+        while j < len(entries) and entries[j] and rows[j].top - rows[j - 1].bottom <= NEAR * height:
+            j += 1
+        if j - i >= MIN_TABLE_ROWS:
+            table = _ledger(rows[i:j], entries[i:j], page, repairs_on)
+            if table:
+                replacements.update((id(a), table) for a in table.atoms)
+        i = j
+    if not replacements:
+        return segments
+
+    from itertools import groupby
+
+    output = []
+    for segment in segments:
+        if not any(id(a) in replacements for a in segment.atoms):
+            output.append(segment)
+            continue
+        for table, group in groupby(segment.atoms, lambda a: replacements.get(id(a))):
+            if table is not None:
+                if not output or output[-1] is not table:
+                    output.append(table)
+            else:
+                atoms = list(group)
+                remaining = {id(a) for a in atoms}
+                bands = [band for band in segment.bands if band and id(band[0]) in remaining]
+                output.append(Segment(segment.kind, atoms, bands=bands))
+    return output
