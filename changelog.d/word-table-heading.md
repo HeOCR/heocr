@@ -1,0 +1,1 @@
+- **Keep Word tables with their headings.** Wide tables can share their landscape section with the title, units and source note. Word repeats recognized column headings on continuation pages and gives narrow columns more room for words where the page allows.

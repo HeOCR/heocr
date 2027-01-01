@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape, quoteattr
 
 from heocr.contract import MAX_SPAN
+from heocr.docx.pagination import header_count, landscape_groups
 from heocr.docx.stories import Margins, Note, Stories, linked_notes, margins
 from heocr.docx.widths import Layout, layout, numeric
 from heocr.paragraphs import view_blocks
@@ -396,7 +397,8 @@ def _table(block: "Block", default_rtl: bool, around: bool | None = None, *, lan
              + fit.properties() + '<w:tblLook w:val="04A0"/>')
     grid = "".join(f'<w:gridCol w:w="{width}"/>' for width in fit.widths)
     body = []
-    for row in rows:
+    headers = header_count(block)
+    for index, row in enumerate(rows):
         cells = []
         used = 0
         for kind, cell, span in row:
@@ -406,7 +408,8 @@ def _table(block: "Block", default_rtl: bool, around: bool | None = None, *, lan
             used += span
         if used < columns:  # a short row: empty cells fill it, so every row has the grid's columns
             cells.append(_cell_xml("cell", None, columns - used, sum(fit.widths[used:]), rtl, False, False, fit, notes))
-        body.append(f"<w:tr>{''.join(cells)}</w:tr>")
+        props = "<w:trPr><w:tblHeader/></w:trPr>" if index < headers else ""
+        body.append(f"<w:tr>{props}{''.join(cells)}</w:tr>")
     return f"<w:tbl><w:tblPr>{tblpr}</w:tblPr><w:tblGrid>{grid}</w:tblGrid>{''.join(body)}</w:tbl>", fit.landscape
 
 
@@ -488,12 +491,15 @@ def _references(stories: Stories, page: Margins, rtl: bool) -> str:
     return "".join(refs)
 
 
-def _section(rtl: bool, wide: bool, stories: Stories, page: Margins | None) -> str:
+def _section(rtl: bool, wide: bool, stories: Stories, page: Margins | None, *, caption: bool = False) -> str:
     size = 'w:w="16838" w:h="11906" w:orient="landscape"' if wide else 'w:w="11906" w:h="16838"'
+    # Reserve one line for the caption in the top margin. Never encroach
+    # on a running head or change the layout of an ordinary portrait page.
+    top = 1080 if wide and caption and not page else 1440
     refs = _references(stories, page, rtl) if page else ""
     return (
         f'<w:sectPr>{refs}<w:pgSz {size}/>'
-        '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>'
+        f'<w:pgMar w:top="{top}" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>'
         + (f'<w:pgNumType w:start="{page.number}"/>' if page and page.number is not None else "")
         + ("<w:titlePg/>" if page else "")
         + ("<w:bidi/>" if rtl else "")
@@ -559,24 +565,33 @@ def _body(doc: "Document", stories: Stories) -> str:
     page_margins = margins(doc, body)
     current = None
     around = _around(body, [""] * len(body), rtl)
-    for block, near in zip(body, around):
+    tables = {i: _table(block, rtl, around[i], landscape=True, notes=notes)
+              for i, block in enumerate(body) if block.kind == "table"}
+    groups = landscape_groups(body, [i for i, (_, rotated) in tables.items() if rotated])
+    previous_group = None
+    caption = False
+    for i, (block, near) in enumerate(zip(body, around)):
         where = block.page if block.page is not None else block.slide
         if previous is not None and where is not None and where != previous:
             page_break = True
         previous = where if where is not None else previous
         if block.kind == "figure":
             continue
-        table, landscape = _table(block, rtl, near, landscape=True, notes=notes) if block.kind == "table" else ("", False)
+        table = tables[i][0] if i in tables else ""
         if not table and (block.kind == "table" or not (_labelled(block) or _calls(block, notes))):
             continue
         incoming = page_margins.pop(block.page, None)
-        if parts and (wide or landscape or incoming or (current and page_break)):
-            _finish_section(parts, _section(rtl, wide, stories, current))
+        group = groups.get(i)
+        if parts and (group != previous_group or incoming or (current and page_break)):
+            _finish_section(parts, _section(rtl, wide, stories, current, caption=caption))
             current = None
             page_break = False
         if incoming:
             current = incoming
-        wide = landscape
+        if group != previous_group:
+            caption = group is not None and i < group
+        previous_group = group
+        wide = group is not None
         if table:
             if page_break and parts:
                 parts.append(_paragraph("", rtl, page_break=True))
@@ -585,7 +600,7 @@ def _body(doc: "Document", stories: Stories) -> str:
             parts.extend(_block(block, rtl, page_break and bool(parts), around=near, notes=notes))
         page_break = False
     # Register the final page before collecting any still unplaced blocks.
-    section = _section(rtl, wide, stories, current)
+    section = _section(rtl, wide, stories, current, caption=caption)
     return _with_sections(doc, rtl, parts, stories, section, wide or bool(current))
 
 
