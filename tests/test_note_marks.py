@@ -498,6 +498,15 @@ class CarryTest(unittest.TestCase):
             self.assertIsNone(self.carry(f"הגן {figure} ראה", " " + number, before="הגן " + figure))
         self.assertEqual(self.carry("הגן 2001 ראה", " 1", before="הגן 2001"), "הגן 2001 1 ראה")
 
+    def test_an_adjacent_number_can_share_a_digit_with_a_separate_mark(self):
+        for figure in ("37", "73", "777", "12347", "72345"):
+            with self.subTest(figure=figure):
+                image, line = page([FIRST, (figure, 400, figure)], [("7", 381, 96)])
+                mark, = note_marks.look(image, with_note(line, "7"), Scripted("7"), Scripted(figure, lang="heb"))[0]
+                self.assertEqual(note_marks.carry(line.text, mark), line.text + " 7")
+                self.assertIsNone(note_marks.carry(line.text, mark._replace(separate=())))
+                self.assertIsNone(note_marks.carry(line.text + " 7", mark))
+
     def test_only_a_confirmed_year_split_can_pass_the_page_guard(self):
         image, line = page([FIRST, ("21993", 400, "1993")], [("2", 380, 96)])
         line.words[1].bbox[0] = 378.0
@@ -627,18 +636,47 @@ class PageOrderTest(unittest.TestCase):
         self.assertEqual(doc.pages[0].coverage["chars_ocr"], 62)
         self.assertEqual([b.lines[0].text for b in doc.blocks], [b.text for b in doc.blocks])
 
-    def test_two_new_openings_must_advance_or_the_whole_page_stays(self):
+    def assert_only_body_call(self, doc, unchanged):
+        self.assertEqual(doc.blocks[0].text, "הגן נפתח7")
+        self.assertEqual([b.text for b in doc.blocks[1:]], unchanged)
+        self.assertEqual(doc.pages[0].signals["ocr_note_marks_read"], 1)
+
+    def test_an_unrelated_restart_does_not_veto_a_note(self):
+        for next_column in (True, False):
+            doc = self.book()
+            last = doc.blocks[-1]
+            last.text = last.lines[0].text = "1) הפרק הבא"
+            if next_column:
+                last.lines[0].bbox = [10, 910, 150, 925]
+            else:
+                near = doc.blocks[3]
+                near.text = near.lines[0].text = "8) על עצי הגן"
+            note_marks.apply(doc)
+            self.assertEqual(doc.blocks[2].text, "7 ראו בספר")
+            self.assertEqual(doc.pages[0].signals["ocr_note_marks_read"], 2)
+
+    def test_a_list_or_a_number_in_a_continuation_keeps_the_call(self):
+        for index, text in ((1, "10. פריט"), (3, "2 שנים אחר כך")):
+            doc = self.book()
+            line = doc.blocks[index].lines[0]
+            doc.blocks[index].text = line.text = text
+            line.bbox = [80, 650 + 80 * index, 450, 665 + 80 * index]
+            before = [b.text for b in doc.blocks[1:]]
+            note_marks.apply(doc)
+            self.assert_only_body_call(doc, before)
+
+    def test_conflicting_openings_do_not_erase_a_body_call(self):
         for number in ("7", "6", "8"):
             with self.subTest(number=number):
                 doc = self.book()
                 doc.blocks[3].lines[0]._raised = (note_marks.Raised("", "עלעציהגן", number, opening=True),)
-                before = doc.to_dict(), doc.text
+                before = [b.text for b in doc.blocks[1:]]
                 note_marks.apply(doc)
                 if number == "8":
                     self.assertEqual(doc.blocks[3].text, "8 על עצי הגן")
                     self.assertEqual(doc.pages[0].signals["ocr_note_marks_read"], 3)
                 else:
-                    self.assertEqual((doc.to_dict(), doc.text), before)
+                    self.assert_only_body_call(doc, before)
 
     def test_an_existing_label_counts_even_without_a_raised_candidate(self):
         for label in ("7)", "[7]", "7", "(6)", "5) מראה מקום. 7)", "8) ראו גם. 7)", "\u200f7)"):
@@ -646,9 +684,9 @@ class PageOrderTest(unittest.TestCase):
                 doc = self.book()
                 last = doc.blocks[-1]
                 last.lines[0].text = last.text = label + " ועל השבילים."
-                before = doc.to_dict(), doc.text
+                before = [b.text for b in doc.blocks[1:]]
                 note_marks.apply(doc)
-                self.assertEqual((doc.to_dict(), doc.text), before)
+                self.assert_only_body_call(doc, before)
 
     def test_a_label_between_existing_notes_and_a_body_call_can_agree(self):
         doc = self.book()
@@ -678,9 +716,9 @@ class PageOrderTest(unittest.TestCase):
         last = doc.blocks[-1]
         last.text = last.lines[0].text = "7 הערה נוספת"
         last.lines[0].bbox = [10, 910, 150, 925]
-        before = doc.to_dict()
+        before = [b.text for b in doc.blocks[1:]]
         note_marks.apply(doc)
-        self.assertEqual(doc.to_dict(), before)
+        self.assert_only_body_call(doc, before)
 
     def test_a_second_note_in_the_same_line_counts_too(self):
         doc = self.book()
@@ -688,9 +726,9 @@ class PageOrderTest(unittest.TestCase):
         note.lines[0].text = note.text = "6) ראו בספר. 7) ראו גם"
         note.lines[0]._raised = ()
         doc.blocks[3].lines[0]._raised = (note_marks.Raised("", "עלעציהגן", "7", opening=True),)
-        before = doc.to_dict()
+        before = [b.text for b in doc.blocks[1:]]
         note_marks.apply(doc)
-        self.assertEqual(doc.to_dict(), before)
+        self.assert_only_body_call(doc, before)
 
     def test_a_label_after_the_first_word_cancels_the_whole_page(self):
         for opening in (True, False):

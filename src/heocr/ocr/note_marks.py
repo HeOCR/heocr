@@ -751,6 +751,7 @@ class Raised(NamedTuple):
     sure: bool = True  # whether it may stand in place of another number that the other reading has there
     opening: bool = False
     beside_four: bool = False
+    separate: tuple[str, ...] = ()  # adjacent digits in a word box entirely clear of the raised ink
 
 
 def look(gray, lines, numbers, engine, stop=lambda: False) -> dict[int, list[Raised]]:
@@ -771,9 +772,13 @@ def look(gray, lines, numbers, engine, stop=lambda: False) -> dict[int, list[Rai
         for start, end, mark in spans:
             before, after = [i for i in plain if i < start], [i for i in plain if i >= end]
             last = text.find(" ", end)
+            # An equal digit at either end of a nearby figure need not be the raised digit.
+            # Only trust the original word boxes, before any proposed changes to the line.
+            separate = tuple(w.text for w in lines[k].words if w.text.isdecimal()
+                             and 0 <= max(mark.box[0] - w.bbox[2], w.bbox[0] - mark.box[2]) <= mark.size)
             out.setdefault(k, []).append(Raised("".join(text[i] for i in before), "".join(text[i] for i in after),
                                                 text[before[-1] + 1 if before else 0:last if last >= 0 else len(text)], tuple(mark.box), mark.sure, mark.opening,
-                                                mark.beside_four and _hebrew(line)))
+                                                mark.beside_four and _hebrew(line), separate))
     return out
 
 
@@ -830,8 +835,8 @@ def carry(text: str, raised: Raised) -> str | None:
         # Check only the adjacent runs, never a matching number elsewhere on the line.
         previous = re.search(r"(\d+)[.,:;%)]*\Z", text[:start])
         following = re.match(r"\d+", text[end:])
-        if ((previous and _contains_note(previous[1], number))
-                or (following and _contains_note(following[0], number))):
+        if any(_contains_note(run, number) and run not in raised.separate
+               for run in (previous[1] if previous else "", following[0] if following else "")):
             return None
     if not re.fullmatch(r"[\u05d5\u05d9]{0,2}[^\u05d0-\u05eaA-Za-z]*", between):
         return None  # letters that the other reading has here
@@ -941,12 +946,10 @@ def _stage(blocks, edits):
     return proposed, delta
 
 
-def _ordered_openings(blocks, edits, openings, height):
-    """Check the final labels together in reading order, including ones the line reader already saw."""
-    last = 0
-    proposed = set(openings.values())
-    margins = [line.bbox[2] for block in blocks for line in block.lines or ()
-               if id(line) in openings and line.bbox]
+def _doubtful_openings(blocks, edits, openings, height):
+    """Check a proposed opening against its own neighbours. A list elsewhere is not evidence against it."""
+    labels = []
+    doubtful = set()
     for block in blocks:
         for line in block.lines or ():
             added = id(line) in openings
@@ -957,29 +960,36 @@ def _ordered_openings(blocks, edits, openings, height):
             text = edits.get(id(line), line.text).replace("\u200e", "").replace("\u200f", "")
             first = re.match(r"^\s*[(\[]?([1-9]\d{0,2})(?:[.)\]](?!\d)|(?=\s|$))", text)
             if added and (not first or first[1] != openings[id(line)]):
-                return False
+                doubtful.add(id(line))
             if not first:
-                continue
-            # A bare number in a different margin may be a folio. A matching
-            # label still vetoes a second copy, even across columns.
-            if (not added and first[0][-1].isdecimal() and first[1] not in proposed
-                    and not marked and line.bbox and margins
-                    and all(abs(edge - line.bbox[2]) > line.bbox[3] - line.bbox[1] for edge in margins)):
                 continue
             # Run-in notes can share a line. Exclude parenthesised citations
             # like "(page 4)" before looking for another numbered opening.
             rest = re.sub(r"\((?!\d{1,3}\))[^()]*\)", " ", text[first.end():])
             numbers = [first[1], *re.findall(r"(?<!\S)[(\[]?([1-9]\d{0,2})[)\]](?=\s|$)", rest)]
-            for number in numbers:
-                if int(number) <= last:
-                    return False
-                last = int(number)
-    return True
+            labels.extend((line, int(number)) for number in numbers)
+
+    for i, (line, number) in enumerate(labels):
+        if id(line) not in openings:
+            continue
+        # An already printed copy is evidence even across columns. For order,
+        # compare only the closest opening at the same margin in each direction.
+        if any(j != i and other == number for j, (_, other) in enumerate(labels)):
+            doubtful.add(id(line))
+        for step in (-1, 1):
+            for j in range(i + step, len(labels) if step > 0 else -1, step):
+                near, value = labels[j]
+                if line.bbox and near.bbox and abs(near.bbox[2] - line.bbox[2]) > line.bbox[3] - line.bbox[1]:
+                    continue
+                if (value - number) * step <= 0:
+                    doubtful.add(id(line))
+                break
+    return doubtful
 
 
 def _edits(blocks, height):
     openings = {}
-    edits, count = {}, 0
+    edits, counts = {}, defaultdict(int)
     for block in blocks:
         for line in block.lines or ():
             text = line.text
@@ -994,12 +1004,16 @@ def _edits(blocks, height):
                         return {}, 0
                     openings[id(line)] = _numbers(mark.text)
                 text = new
-                count += 1
+                counts[id(line)] += 1
             if text != line.text:
                 edits[id(line)] = text
-    if openings and not _ordered_openings(blocks, edits, openings, height):
-        return {}, 0
-    return edits, count
+    # Removing an opening can expose a different neighbour. Check the
+    # remaining proposals again before staging either copy of the page.
+    while openings and (doubtful := _doubtful_openings(blocks, edits, openings, height)):
+        for key in doubtful:
+            edits.pop(key, None)
+            del openings[key]
+    return edits, sum(counts[key] for key in edits)
 
 
 def apply(doc) -> None:
