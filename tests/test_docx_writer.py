@@ -64,6 +64,35 @@ def _body_xml(doc: Document):
     return ElementTree.fromstring(parts(doc)["word/document.xml"].encode()).find(W + "body")
 
 
+class AmountDirectionTest(unittest.TestCase):
+    def _table(self, *values, rtl=True):
+        doc = _doc()
+        doc.blocks = [Block(kind="table", direction="rtl" if rtl else "ltr", cells=[[Cell(v)] for v in values])]
+        return doc
+
+    def test_only_the_signed_number_gets_a_left_to_right_run(self):
+        values = ["-15", "1,250-", ".5", "7.0 %", "−2.5%", "+6", "-120 ₪", "₪ -1,250.00", "-.25"]
+        doc = self._table(*values)
+        table = _body_xml(doc).find(W + "tbl")
+        self.assertIsNotNone(table.find(f"{W}tblPr/{W}bidiVisual"))
+        for value, p in zip(values, table.findall(f".//{W}tc/{W}p"), strict=True):
+            with self.subTest(value=value):
+                self.assertIsNotNone(p.find(f"{W}pPr/{W}bidi"))
+                self.assertEqual("".join(t.text for t in p.iter(W + "t")), value)
+                self.assertEqual([s.get(W + "char") for s in p.iter(W + "sym")], ["200E", "200E"])
+                for run in p.findall(W + "r"):
+                    if (t := run.find(W + "t")) is not None:
+                        self.assertEqual(run.find(f"{W}rPr/{W}rtl") is not None, "₪" in t.text)
+        back = _read_back(doc.to_docx())
+        self.assertEqual([row[0].text for row in back.blocks[0].cells], values)
+
+    def test_other_cell_text_keeps_its_direction(self):
+        values = ["5.", "12.", "120 ₪", "₪ 1,000", "3-5", "12.3.1980", "12.50%", "(250)",
+                  "–", "03-1234567", "+972-3-1234567", "English", "סכום -15", "رصيد -15", "−1+2", "-12\nהערה"]
+        for doc in (self._table(*values), self._table("-15", rtl=False)):
+            self.assertIsNone(_body_xml(doc).find(f".//{W}sym"))
+
+
 class RoundTripTest(unittest.TestCase):
     def test_reads_back_to_the_same_body_text(self) -> None:
         doc = _sample()
