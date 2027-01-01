@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 
 from heocr.contract import Unread, time_up
+from heocr.ocr import minus_side
 from heocr.ocr.plusminus import _components, _cross
 
 _AMOUNT = re.compile(r"(?P<lead>[+−-]?) *[0-9]+(?:(?P<separator>[. ])[0-9]{1,2})? *(?P<trail>[+−-]?)")
@@ -90,6 +91,8 @@ def check(doc, blocks, image, scale, flags, signals):
             if time_up(doc):
                 break
             for j, cell in enumerate(row):
+                if doc.options.get("repairs", True):
+                    minus_side.remember(cell, image, scale)
                 if not cell.bbox or not _AMOUNT.fullmatch(cell.text.strip()) or any(
                         f in cell.flags for f in (FLAG, "table_cell_unconfirmed", "table_cell_sign_unconfirmed",
                                                   "table_cell_garbled", "redaction_box")):

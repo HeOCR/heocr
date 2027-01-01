@@ -106,6 +106,7 @@ class Cell:
     note_refs: list[NoteReference] | None = field(default=None, kw_only=True)
     list_label_spans: list[ListLabelSpan] | None = field(default=None, kw_only=True)
     _scan_box: list[float] | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _scan_minus: tuple[str, str] | None = field(default=None, repr=False, compare=False, kw_only=True)
     _scan_digits: tuple = field(default=(), repr=False, compare=False, kw_only=True)
 
     def to_dict(self) -> dict[str, Any]:
