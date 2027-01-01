@@ -1,0 +1,1 @@
+- Give figures at the edge of a scanned table crop a little more room when the adjoining paper is clear.
