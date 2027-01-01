@@ -463,6 +463,10 @@ def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = ""
             rtl = default_rtl if around is None else around
     else:
         rtl = _is_rtl(text, block.direction, default_rtl)
+    if marks := _emphasis(block):
+        shift = len(text) - len(block.text)
+        spans = [(a + shift, b + shift, style) for a, b, style in marks]
+        return [_paragraph(text, rtl, page_break=page_break, lead=lead, spans=spans)]
     if block.kind == "list_item" and block.level and block.tool in ("heocr.pptx", "heocr.html"):
         # The level counts extra steps below the outer list. Cap the inset
         # so a deep list still has room for text alongside its literal label.
@@ -472,9 +476,7 @@ def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = ""
         level = min(max(block.level or 1, 1), 6)
         return [_paragraph(text, rtl, style=f"Heading{level}", page_break=page_break, calls=calls, lead=lead)]
     indent = LIST_INDENT if block.kind == "list_item" else 0
-    shift = len(text) - len(block.text)
-    spans = [(a + shift, b + shift, style) for a, b, style in _emphasis(block)]
-    return [_paragraph(text, rtl, page_break=page_break, indent=indent, calls=calls, lead=lead, spans=spans)]
+    return [_paragraph(text, rtl, page_break=page_break, indent=indent, calls=calls, lead=lead)]
 
 
 def _document_rtl(doc: "Document") -> bool:
