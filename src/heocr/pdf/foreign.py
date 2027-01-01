@@ -63,6 +63,10 @@ def _confirmed(words, i, pair):
             or a[i].confidence < max(92, c + 25) or x[0].isupper() != y[0].isupper()
             or y.isupper() or SequenceMatcher(None, x, y).ratio() < 0.7):
         return None
+    # A worn final vowel can look like another vowel at both scales.
+    # Agreement alone cannot settle that spelling. Accent repairs still qualify.
+    if x[:-1] == y[:-1] and x[-1].lower() in "aeiou" and y[-1].lower() in "aeiou":
+        return None
     if not any(0 <= j < len(words) and words[j][0].isalpha() and words[j][0] == a[j].text == b[j].text
                for j in (i - 1, i + 1)):
         return None

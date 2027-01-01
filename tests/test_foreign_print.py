@@ -55,6 +55,25 @@ class ForeignPrint(unittest.TestCase):
         self.assertEqual(self.doc.components["tesseract:foreign:eng.traineddata"], "sha256:x")
         self.assertEqual(self.engine.recognize_line_batch.call_count, 1)
 
+    def test_final_vowel_alone_is_not_evidence(self):
+        # Both sizes can see the same damaged loop. The spelling of a
+        # different word on the line can still be confirmed independently.
+        line = self.add("The paste in the garden is brwn and blue", "paste")
+        line._words = tuple((w, 32 if w == "brwn" else c) for w, c in line._words)
+        reading = result("The pasta in the garden is brown and blue")
+        self.review(reading, reading)
+        self.assertEqual(line.text, "The paste in the garden is brown and blue")
+        self.assertEqual(line._words[1], ("paste", 32))
+        self.assertEqual(self.page.signals, {"ocr_foreign_word": 1})
+        self.assertEqual(self.page.coverage["chars_ocr"], 43)
+
+    def test_final_accent_can_still_be_confirmed(self):
+        self.engine.models["fra"] = "z"
+        line = self.add("Les amis de la ville sont dans le marche", "marche")
+        reading = result("Les amis de la ville sont dans le marché")
+        self.review(reading, reading)
+        self.assertTrue(line.text.endswith("marché"))
+
     def test_marks_and_other_words_stay(self):
         line = self.add("Die Farbe der Blatter ist im Herbst 2027 rot.", "Blatter")
         other = line.text.replace("Blatter", "Blätter").replace("2027", "2021")
