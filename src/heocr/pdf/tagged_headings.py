@@ -405,7 +405,7 @@ def _unlike(doc: Document, found: dict[int, tuple]) -> dict[tuple[int, int], str
     return out
 
 
-def _split(block: Block, marks: dict[int, tuple[int, int]], whole: set[int]) -> list[Block]:
+def _split(block: Block, marks: dict[int, tuple[int, int]], whole: set[int], *, flag: str = "pdf_tagged_heading") -> list[Block]:
     runs: list[tuple[tuple[int, int] | None, list[Line]]] = []
     for line in block.lines:
         mark = marks.get(id(line))
@@ -418,7 +418,7 @@ def _split(block: Block, marks: dict[int, tuple[int, int]], whole: set[int]) -> 
     if all(mark is None for mark, _ in runs):
         return [block]
     out = [_build(block, lines, ["pdf_heading_split"]) if mark is None else
-           _build(block, lines, ["pdf_tagged_heading"], kind="heading", level=mark[1]) for mark, lines in runs]
+           _build(block, lines, [flag], kind="heading", level=mark[1]) for mark, lines in runs]
     # A block-level log has no line offsets: keep it once, on the first piece.
     out[0].checks = block.checks
     out[0].repairs = block.repairs
