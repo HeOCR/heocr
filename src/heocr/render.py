@@ -7,6 +7,7 @@ under their own separators: they are never mixed into the body text.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -56,12 +57,49 @@ def _note_line(block: "Block", body: str) -> str:
     return f"[{block.note_id}] {body}" if block.note_id else body
 
 
-def to_text(doc: "Document") -> str:
+def _without_running_heads(doc, blocks):
+    """Match structured heads back to the original plain order, even after a block split or copy."""
+    def key(block, line):
+        return block.page, block.half, block.source, tuple(line.bbox), line.text
+
+    def safe(block):
+        return (block.kind == "text" and block.source in {"ocr", "text_layer"} and block.page is not None
+                and block.lines and not (block.label or block.note_id or block.note_refs)
+                and block.text == "\n".join(line.text for line in block.lines))
+
+    heads = {key(b, line) for b in doc.blocks
+             if b.role == "header" and "page_furniture" in b.flags and safe(b)
+             for line in b.lines}
+    if not heads:
+        return blocks
+
+    # A title can recur verbatim in the body. Only omit an unambiguous match in both views.
+    def counts(view):
+        return Counter(k for b in view for line in b.lines or () if (k := key(b, line)) in heads)
+
+    structured, plain = counts(doc.blocks), counts(blocks)
+    omit = {k for k in heads if structured[k] == plain[k] == 1}
+    result = []
+    for b in blocks:
+        if b.role not in {"body", "header"} or not safe(b):
+            result.append(b)
+            continue
+        kept = [line for line in b.lines if key(b, line) not in omit]
+        if len(kept) == len(b.lines):
+            result.append(b)
+        elif kept:
+            result.append(replace(b, text="\n".join(line.text for line in kept), lines=kept))
+    return result
+
+
+def to_text(doc: "Document", *, skip_running_heads: bool = False) -> str:
     parts: list[str] = []
     gaps: list[str] = []  # what comes before each part: a joined paragraph is set apart by an empty line
     previous_page: int | None = None
     previous_joined = False
     blocks = doc._plain_blocks if doc._plain_blocks is not None else doc.blocks
+    if skip_running_heads and len(doc.pages) > 1:
+        blocks = _without_running_heads(doc, blocks)
     for block, joined in view_blocks(doc, blocks):
         if block.role not in _INLINE_ROLES:
             continue

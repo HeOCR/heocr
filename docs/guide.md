@@ -960,6 +960,7 @@ print(doc.text)
 ```
 
 - `doc.text`: the plain text in reading order. Pages are separated by a form feed (`\f`). Headers, footers, notes and navigation follow the body, in their own sections. Text read by OCR or from a PDF's text layer comes in paragraphs, with an empty line between them (below).
+- For continuous reading, `doc.to_text(skip_running_heads=True)` skips lines already marked as running heads in a multipage scan or PDF. A page number in the head goes with it. Footers, notes and unclassified headings stay. HeOCR joins paragraphs on the remaining lines if paragraph joining is on. Use `doc.text` or `doc.to_text()` for the complete view. The structured header blocks still give the words, pages and boxes.
 - `doc.markdown`: headings, numbered sections and tables kept, with a comment marking each page. OCR and PDF text-layer text comes in paragraphs, as in `doc.text`.
 - `doc.to_json()` / `doc.to_dict()`: the `heocr_document.v1` record.
 - `heocr file.pdf -o tables.xlsx`, `doc.to_xlsx()` (bytes) and `heocr.write_xlsx(doc, path)` write one sheet per table. Column A is on the right for right-to-left tables. The tab gives the table number and the page (`p`) or slide (`s`) when known. Select A1 for a note about omitted non-table text, an adjacent recorded heading where available, and orange review cells. Word documents can lack page numbers. A merged cell keeps its value at its first position. Long text wraps.

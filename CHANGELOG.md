@@ -6,6 +6,8 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+- For continuous reading, `doc.to_text(skip_running_heads=True)` can leave repeated headers out of a multipage scan or PDF. The default text and the structured record keep them.
+
 ## 0.4.31
 
 - **A broad mark in a scanned table cell can be a tick, cross or scribble.** When OCR reads it as a short label and the line reader cannot confirm it, the cell keeps its text and carries `table_cell_unconfirmed` with an entry in `unread`. An upright stroke can also prompt review when the first reader is unsure. The check looks at the area of the mark and the white space between its strokes so that bold letters and printed plus signs can stay quiet.
