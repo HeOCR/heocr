@@ -67,6 +67,23 @@ class ProcessorTests(unittest.TestCase):
         self.assertTrue(report.is_valid, report.to_xml())
         return out.get_Page(), extract
 
+    def test_default_namespace_preserves_prefixed_input_and_literal_text(self):
+        from lxml import etree
+
+        source = OcrdPage(*parseEtree(BytesIO(to_xml(template()).encode()), silence=True))
+        text = "שלום pc:Page & <pc:Word>"
+        doc = document(Block("text", lines=[Line(text, [5, 10, 185, 30])]))
+        with patch("heocr.extract", return_value=doc):
+            result = self.processor.process_page_pcgts(source, page_id="p")
+        result.pcgts.set_pcGtsId("output")
+        data = to_xml(result.pcgts).encode()
+        self.assertTrue(XsdPageValidator.validate(data).is_valid)
+        root = etree.fromstring(data)
+        self.assertEqual(root.get("pcGtsId"), "output")
+        self.assertEqual(root.nsmap[None], "http://schema.primaresearch.org/PAGE/gts/pagecontent/2019-07-15")
+        self.assertTrue(all(node.prefix is None for node in root.iter()))
+        self.assertEqual(root.findtext(".//{*}TextLine/{*}TextEquiv/{*}Unicode"), text)
+
     def test_rtl_ink_boxes_and_reading_order(self):
         draw = ImageDraw.Draw(self.image)
         draw.rectangle((238, 24, 266, 54), fill=0)
