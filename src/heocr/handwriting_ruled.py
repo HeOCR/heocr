@@ -96,11 +96,39 @@ def _guides(gray):
     return x, np.asarray(kept), False
 
 
+def _response_right(gray, rows, pitch, edge):
+    """Include ink crossing the end of compact guides only up to a shared blank gutter."""
+    if len(rows) < 5 or not 12 <= pitch <= STEP:
+        return edge
+    # Use the middle of each response, clear of the rule above and below.
+    radius = round(pitch / 2)
+    cols = np.arange(edge - radius, edge + 2 * STEP)
+    band = rows[:, -1, None, None] - np.arange(4, round(.8 * pitch))[None, :, None]
+    strip = gray[:, cols]
+    ink = worksheet.extreme(strip, 13, axis=0) - strip
+    written = ink[np.rint(band).astype(int).clip(0, len(gray) - 1), np.arange(len(cols))] > 24
+    near = written[:, :, :radius].sum((1, 2)) >= 3
+    beyond = written[:, :, radius:radius + round(pitch)].sum((1, 2)) >= 3
+    if (near & beyond).sum() < max(3, len(rows) / 4):
+        return edge
+
+    # A few flecks must not bridge the gutter into a separate column.
+    empty = written[:, :, radius:].sum((0, 1)) <= max(1, len(rows) // 10)
+    width = round(pitch)
+    gutters = np.flatnonzero(np.convolve(empty, np.ones(width), mode="valid") == width)
+    if not len(gutters) or not 2 <= gutters[0] <= STEP:
+        return edge
+    return edge + int(gutters[0]) + min(5, width // 3)
+
+
 class RuledSegmenter:
     """Response-only route. The boundary stays in source coordinates."""
 
     name = "ruled"
     sha256 = None
+
+    def __init__(self, *, follow_gutter=False):
+        self.follow_gutter = follow_gutter
 
     def segment(self, image) -> list[TextLine]:
         height = round(image.height * WIDTH / image.width)
@@ -113,6 +141,9 @@ class RuledSegmenter:
         factor = image.width / WIDTH
         gaps = np.diff(rows[:, 3 if compact else 7])
         pitch = np.median(gaps)
+        right = WIDTH - 1 if not compact else xs[-1] + STEP // 3
+        if compact and self.follow_gutter:
+            right = _response_right(gray, rows, pitch, right)
         lines = []
         for i, row in enumerate(rows):
             # Local spacing changes with perspective. A skipped rule should
@@ -122,7 +153,6 @@ class RuledSegmenter:
             top = step * (1.02 if compact else .49)
             bottom = step * (.16 if compact else .14)
             left = 0 if not compact else xs[0]
-            right = WIDTH - 1 if not compact else xs[-1] + STEP // 3
             xx = np.unique(np.r_[left, xs, right])
             yy = np.interp(xx, xs, row)
 

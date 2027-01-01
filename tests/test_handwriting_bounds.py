@@ -5,7 +5,9 @@ import unittest
 from PIL import ImageDraw
 
 from heocr.handwriting_notebook import notebook_lines
+from heocr.handwriting_page import HandwritingPageConfig, load_segmenter
 from tests.synth.notebook import notebook
+from tests.test_handwriting_ruled import worksheet
 
 
 def faint_row(image, y, left, right, shade=210):
@@ -66,3 +68,35 @@ class NotebookBoundsTest(unittest.TestCase):
     def test_bottom_of_dark_paper_is_not_an_extra_row(self):
         paper = notebook().convert("L").point(lambda v: round(v * .7))
         self.assertEqual(len(notebook_lines(paper.crop((0, 0, 1100, 1418)))), 20)
+
+
+class ResponseBoundsTest(unittest.TestCase):
+    @staticmethod
+    def edge(sheet, mode="force"):
+        reader = load_segmenter(HandwritingPageConfig("ruled", mode=mode))
+        lines = reader.segment(sheet)
+        assert len(lines) == 11
+        return lines[0].bbox[2]
+
+    def test_follow_response_ink_to_the_gutter_only_in_declared_mode(self):
+        image = worksheet(compact=True, rows=11, slope=0)
+        old = self.edge(image)
+        draw = ImageDraw.Draw(image)
+        for i in range(11):
+            y = 120 + i * 37 + round(i * .002 * 585)
+            draw.line([(608, y - 11), (617, y - 19), (638, y - 10)], fill=43, width=3)
+            draw.rectangle((694, y - 20, 780, y - 8), fill=10)
+        self.assertEqual(self.edge(image, "competing"), old)
+        self.assertGreater(self.edge(image), 638)
+        self.assertLess(self.edge(image), 694)
+
+    def test_no_extension_into_a_neighbour_or_for_one_mark(self):
+        image = worksheet(compact=True, rows=11, slope=0)
+        old = self.edge(image)
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((611, 103, 628, 110), fill=32)
+        self.assertEqual(self.edge(image), old)
+        for i in range(11):
+            y = 120 + i * 37 + round(i * .002 * 585)
+            draw.rectangle((608, y - 22, 775, y - 9), fill=32)
+        self.assertEqual(self.edge(image), old)

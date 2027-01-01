@@ -549,7 +549,8 @@ def load_segmenter(config: HandwritingPageConfig) -> Segmenter:
     if config.segmenter == "ruled":
         from heocr.handwriting_ruled import RuledSegmenter
 
-        return RuledSegmenter()
+        # Only a declared response sheet asks us to follow writing beyond a guide.
+        return RuledSegmenter(follow_gutter=config.mode == "force")
     if config.segmenter == "kraken-blla":
         return KrakenBllaSegmenter()
     if config.segmenter == "kraken-own":
