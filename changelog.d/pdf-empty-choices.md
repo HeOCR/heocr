@@ -1,0 +1,1 @@
+- **Word preserves empty tick boxes beside Hebrew labels on digital forms.** A clearly empty square can appear as ☐ on the printed side of its label. This adds no answer and leaves the transcription unchanged.
