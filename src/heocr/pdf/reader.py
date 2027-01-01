@@ -7989,6 +7989,17 @@ def _ocr_regions(
                 counts["image_regions_text_below_figure_share"] = len(large)
     counts["image_regions_small"] = len(boxes) - len(large)
     rest_read: list[list[float]] = []  # the scans read around a partial layer: every image inside them was read too
+
+    def locate_entries(gray, scale, lines, rules=None):
+        # A whole-page warning gives no help finding a mark. Use the scan already in memory.
+        if len(boxes) != 1 or not lines or time_up(doc):
+            return
+        from heocr.pdf.form_ink import entries
+
+        for entry in entries(gray, scale, lines, rules):
+            doc.unread.append(Unread(scope="part_line", reason="form_entry_unread", page=index, bbox=entry,
+                                     detail="Ink beside a form answer is missing from the text layer. Check the scan."))
+
     if layer_is_ocr:
         scans = [b for b in large if (b[2] - b[0]) * (b[3] - b[1]) >= PAGE_IMAGE * width * height]
         counts["image_regions_no_ocr_needed"] += len(scans)
@@ -8072,6 +8083,8 @@ def _ocr_regions(
                 for box in scans if dense_loss else ([v / scale for v in b] for b in missed):
                     doc.unread.append(Unread(scope="page", reason="ocr_short_for_ink", page=index, bbox=box,
                                              detail="Visible body ink outside the OCR text layer"))
+                if dense_loss and not (recovered or rest_read or unconfirmed):
+                    locate_entries(grey, scale, lines, (horizontal, vertical))
     # The same image drawn again in the document (a letterhead, a logo, a stamp on every page) is read
     # once, where it first appears. Each later occurrence gets a copy of that reading, placed in its own
     # box and flagged repeated_image_text, with no OCR: every page keeps its text, as running headers do.
@@ -8174,6 +8187,8 @@ def _ocr_regions(
         if confidence is not None and confidence < REGION_MIN_CONFIDENCE:
             # Logos and drawings yield stray marks at low confidence; they are reported, not emitted.
             unread("image_region_ocr_low_confidence", box, f"mean confidence {confidence}")
+            if len(boxes) == 1 and masked and not tables and (box[2] - box[0]) * (box[3] - box[1]) >= PAGE_IMAGE * width * height:
+                locate_entries(image.convert("L"), scale, _layer_line_boxes(inside))
             return
         # Region text is placed among the page's text-layer blocks by its top edge (_place_region); where it
         # cannot be, it follows them, flagged.

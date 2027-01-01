@@ -1,0 +1,1 @@
+- **Check the ink beside a form answer.** On a scanned form read from its text layer, a broad page warning can now include a separate box for a short mark beside a typed answer. HeOCR leaves the text as it was.
