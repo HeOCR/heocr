@@ -751,6 +751,110 @@ def _rows_from_text(table: Table, inside: list[Atom]) -> Table:
     return Table(table.bbox, out, flags, table.xs, table.ink, {**kept, **points})
 
 
+def _figure_lines(lines: list[list[Atom]], xs: list[float], continuous: set[int]) -> list[int]:
+    """Find three consecutive columns of single figures that agree on every baseline."""
+    by_column: dict[int, list[int]] = {}
+    for col in continuous:
+        hits = []
+        has_digit = False
+        for j, line in enumerate(lines):
+            atoms = [a for a in line if xs[col] <= a.cx < xs[col + 1]]
+            if not atoms:
+                continue
+            words = visual_words(atoms)
+            if (len(words) != 1 or not _bare(words[0])
+                    or any(a.x0 < xs[col] - INSIDE or a.x1 > xs[col + 1] + INSIDE for a in atoms)):
+                break
+            hits.append(j)
+            has_digit |= any(a.text.isdigit() for a in atoms)
+        else:
+            if has_digit and len(hits) >= UNRULED_BODY_LINES:
+                by_column[col] = hits
+    # An isolated column of codes can line up with the first line of each name.
+    anchors = sorted({j for c, hits in by_column.items() if c - 1 in by_column or c + 1 in by_column for j in hits})
+    # Three adjacent columns must agree on every row. A sparse neighbour may leave blanks.
+    full = {col for col, hits in by_column.items() if hits == anchors}
+    return anchors if any(c - 1 in full and c + 1 in full for c in full) else []
+
+
+def _figure_groups(lines: list[list[Atom]], anchors: list[int], height: float, xs: list[float]) -> list[int]:
+    """Wrapped names can be centred on their figures, or end on them with a code starting each name."""
+    mid = [sum(a.cy for a in line) / len(line) for line in lines]
+
+    # A low combining mark can appear as a second copy of its letter just below the baseline.
+    def low_copy(i: int, j: int) -> bool:
+        if len(lines[j]) != 1 or mid[j] - mid[i] >= height:
+            return False
+        mark = lines[j][0]
+        return mark.text[0].isalpha() and any(a.text == mark.text and abs(a.cx - mark.cx) < INSIDE for a in lines[i])
+
+    stops = anchors[1:] + [len(lines)]
+    if anchors[0] == 0 and all(low_copy(i, j) for i, stop in zip(anchors, stops) for j in range(i + 1, stop)):
+        return anchors + [len(lines)]
+    starts = [0]
+    for i, stop in zip(anchors, stops):
+        # The first label line fixes the other end of a centred label. The next figure is off limits.
+        target = 2 * mid[i] - mid[starts[-1]]
+        end = min(range(i, stop), key=lambda j: abs(mid[j] - target))
+        if abs(mid[end] - target) > height / 4:
+            break
+        starts.append(end + 1)
+    if len(starts) == len(anchors) + 1 and starts[-1] == len(lines):
+        return starts
+    ends = [0] + [i + 1 for i in anchors]
+    if ends[-1] == len(lines):
+        for edge, label in ((0, 1), (len(xs) - 2, len(xs) - 3)):
+            if (all(any(xs[edge] <= a.cx < xs[edge + 1] and a.text.isalnum() for a in lines[i]) for i in ends[1:-1])
+                    and all(any(xs[label] <= a.cx < xs[label + 1] and a.text.isalpha() for a in line) for line in lines)):
+                return ends
+    return []
+
+
+def _stacked_rows(table: Table, inside: list[Atom]) -> Table:
+    """When label lines outnumber figures or only the labels are ruled, try the repeated figure columns."""
+    xs = table.xs
+    if len(xs) < 6 or table.ink is not None or "tableformer_proposed" in table.flags:
+        return table
+    for i, row in enumerate(table.rows[1:], 1):
+        if any(not c["box"] for c in row) or not any(c["rowspan"] > 1 or c["colspan"] > 1 for c in row):
+            continue
+        # Require uninterrupted figure columns down to the foot of the frame.
+        continuous = {col for c in row if i + c["rowspan"] == len(table.rows)
+                      for col in range(c["col"], c["col"] + c["colspan"])}
+        if len(continuous) < 3 or len(table.rows) - i >= UNRULED_BODY_LINES:
+            continue
+        top = row[0]["box"][1]
+        ink = [a for a in inside if not a.is_space and a.cy >= top]
+        if len(ink) < 3 * UNRULED_BODY_LINES:
+            continue
+        height = sorted(a.height for a in ink)[len(ink) // 2]
+        lines = _text_rows(ink, height)
+        if len(lines) < UNRULED_BODY_LINES:
+            continue
+        anchors = _figure_lines(lines, xs, continuous)
+        if not anchors or len(lines) == len(anchors) or any(not any(a.text.isdigit() for a in lines[j]) for j in anchors):
+            continue
+        groups = _figure_groups(lines, anchors, height, xs)
+        if not groups:
+            continue
+        if not all(any(a.text.isalpha() for line in lines[start:end] for a in line) for start, end in zip(groups, groups[1:])):
+            continue
+        cuts = [top] + [(max(a.cy for a in lines[j - 1]) + min(a.cy for a in lines[j])) / 2
+                        for j in groups[1:-1]] + [table.bbox[3]]
+        if any(lines[start][0].cy < y0 + INSIDE or lines[end - 1][-1].cy > y1 - INSIDE
+               for start, end, y0, y1 in zip(groups, groups[1:], cuts, cuts[1:])):
+            continue  # every character must remain inside its row
+        if any(lines[start][0].cy < c["box"][1] < lines[end - 1][-1].cy
+               for tail in table.rows[i + 1:] for c in tail if c["box"] for start, end in zip(groups, groups[1:])):
+            continue  # a printed label boundary cuts the proposed row
+        rows = table.rows[:i] + [[{"box": [x0, y0, x1, y1], "col": col, "colspan": 1, "rowspan": 1,
+                                   "placeholder": False, "unruled": True}
+                                  for col, (x0, x1) in enumerate(zip(xs, xs[1:]))] for y0, y1 in zip(cuts, cuts[1:])]
+        points = _words_whole(inside, [c["box"] for r in rows for c in r if c["box"]])
+        return Table(table.bbox, rows, [*table.flags, "table_body_unruled", "table_rows_unruled"], xs, table.ink, points)
+    return table
+
+
 def _words_whole(atoms: list[Atom], boxes: list[list[float]]) -> dict[int, tuple[float, float]]:
     """The place of a header's characters, by word: all of a word's in the cell with most of it, also one on a column line."""
     ink = sorted((a for a in atoms if not a.is_space), key=lambda a: a.height)
@@ -1083,7 +1187,10 @@ def table_blocks(page_index: int, atoms: list[Atom], tables: list[Table], rtl: b
         inside = [a for a in remaining if _within(a, table.bbox, 0.0)]
         if not any(not a.is_space for a in inside):
             continue  # a frame or a drawing, not a table of this layer's text
-        table = _release_unruled_body(_split_number_body(_rows_from_text(table, inside), inside), inside)
+        split = _split_number_body(_rows_from_text(table, inside), inside)
+        if split is table:
+            split = _stacked_rows(table, inside)
+        table = _release_unruled_body(split, inside)
         inside = [a for a in inside if _within(a, table.bbox, 0.0)]
         proposed = "tableformer_proposed" in table.flags
         if not proposed and _crosses_text(table, inside):
