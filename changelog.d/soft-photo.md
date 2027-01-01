@@ -1,1 +1,1 @@
-On a soft photo of Hebrew print, the reader can keep a fuller reading when it finds almost nothing the ordinary way. It warns that the text needs checking.
+- **A soft photo of Hebrew print can keep more text.** When the ordinary reading finds almost nothing, HeOCR can keep a fuller reading supported by the local Hebrew dictionary. It warns that the text needs checking.
