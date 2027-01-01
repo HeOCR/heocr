@@ -8201,9 +8201,19 @@ def _ocr_regions(
             if reread:
                 counts["number_words_reread"] = counts.get("number_words_reread", 0) + reread
                 counts["number_words_replaced"] = counts.get("number_words_replaced", 0) + replaced
+        removed = ""
+        if (doc._ocr_settings or {}).get("logo_marks") and box[3] <= .25 * height and len(result.lines) == 3:
+            from heocr.ocr.header_graphic import above_heading
+
+            # Masking layer text can break a stroke. Check the original ink.
+            if above_heading(image.crop(crop) if masked else region, result.lines):
+                removed = result.lines[0].text + "\n"
+                result = replace(result, lines=result.lines[1:])
         counts["chars_ocr"] += _ocr_blocks(
             doc, index, engine, result, scale, offset=(crop[0] / scale, crop[1] / scale), flags=flags, min_confidence=REGION_MIN_CONFIDENCE
         )
+        if removed and len(doc.blocks) > first:
+            doc.blocks[first].repairs.extend(repairs.record(repairs.OCR_LOGO_MARK, Counter({(removed, ""): 1})))
         for block in doc.blocks[first:]:
             block.ocr["ink_outside_share"] = share
         paragraphs = len({line.paragraph for line in result.lines})

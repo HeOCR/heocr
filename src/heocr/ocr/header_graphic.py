@@ -1,4 +1,4 @@
-"""Keep a decorative mark beside two Hebrew heading lines out of the text."""
+"""Keep graphic marks near headings out of the text."""
 
 from collections import Counter
 import re
@@ -87,3 +87,46 @@ def review(gray, blocks, sources):
     line._words = tuple((w.text, w.confidence) for w in rest)
     lower.repairs.extend(repairs.record(repairs.OCR_HEADER_GRAPHIC, Counter({(mark.text + " ", ""): 1})))
     return len(mark.text)
+
+
+def above_heading(image, lines):
+    """A wide, branching emblem over two centred rows in a letterhead image."""
+    if len(lines) != 3:
+        return False
+    mark, upper, lower = lines
+    if (len(mark.words) != 1 or not re.fullmatch("[0-9]", mark.text)
+            or mark.paragraph != upper.paragraph or mark.number_readings or mark.numbers_replaced):
+        return False
+    word = mark.words[0]
+    if (word.inserted or word.text != mark.text or word.bbox != mark.bbox
+            or not 0 <= word.confidence <= 35):
+        return False
+    x, y, right, bottom = map(round, word.bbox)
+    w, h = right - x, bottom - y
+    if not (0 <= x < right <= image.width and 0 <= y < bottom <= image.height
+            and 40 <= h <= 320 and 1.6 * h <= w <= 2.6 * h):
+        return False
+    last = bottom
+    for row, alphabet in ((upper, "[א-ת]+"), (lower, "[A-Za-z]+")):
+        a, b, c, d = row.bbox
+        if (len(row.words) < 2 or len(row.confidences) != len(row.words) or min(row.confidences) < 85
+                or not 0 < b - last <= h or c - a < 1.5 * w
+                or not .2 * h <= d - b <= .45 * h or abs(a + c - x - right) > .2 * w
+                or any(t.confidence < 85 or t.inserted or not re.fullmatch(alphabet, t.text) for t in row.words)):
+            return False
+        last = d
+
+    # A broad solid band branches into several separate feet, even at
+    # two ink thresholds. A large weak digit alone is never sufficient.
+    crop = image.crop((x, y, right, bottom)).convert("L")
+    for cutoff in (175, 205):
+        for level in (.55, .6, .8, .85):
+            at = int(level * h)
+            row = crop.crop((0, at, w, at + 1)).tobytes()
+            runs = re.findall("1+", "".join("1" if p < cutoff else "0" for p in row))
+            if level < .7:
+                if not any(len(run) >= .7 * w for run in runs):
+                    return False
+            elif sum(len(run) >= .08 * w for run in runs) < 3:
+                return False
+    return True
