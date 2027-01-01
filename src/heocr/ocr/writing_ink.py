@@ -6,8 +6,9 @@ a handwriting reading replaces what the print readers found (or did not find), t
 - ``NO``: nothing in it can be handwriting. It is a mere strip (``MIN_HEIGHT``), or no ink the size of a letter is left once
   straight rules and the sides of boxes are taken out. Even then a reading stays when the line router is ``CERTAIN`` of
   handwriting, or finds it likely and the reader is sure (``READ_WELL``). Or both doubt it: the router is not ``SURE`` of
-  handwriting, and the reader is not sure of its text (``READ_SURELY``), as with a blurred printed line; a row of number
-  boxes beside the writing is left out of that look (``without_boxes``). Where print OCR
+  handwriting, and the reader is not sure of its text (``READ_SURELY``), as with a blurred printed line. Or the router is
+  sure, but only just (under ``QUITE_SURE``), and the reader can hardly read it (under ``READ_POORLY``). A row of number
+  boxes beside the writing is left out of both looks (``without_boxes``). Where print OCR
   read the line fairly well and the router finds print likelier, the reader must be surer still (``READ_OVER_PRINT``). The
   router alone never refuses: it can take a hand it doesn't know for print.
 - ``YES``: the ink fills at least ``MIN_LETTERS`` letter places, or one when the router is ``SURE`` (a short word can run
@@ -26,8 +27,10 @@ from heocr.ocr import line_router
 NO, MAYBE, YES = "no", "maybe", "yes"
 LIKELY = 0.5  # the router's handwriting score: handwriting is at least as likely as not
 SURE = 0.9  # ... sure enough that one letter place will do
+QUITE_SURE = 0.95  # ... sure enough that a poor reading is a hard hand, not stained print or a grey drawing
 CERTAIN = 0.98  # ... so sure that writing too faint to measure may be there
 READ_WELL = 0.8  # the handwriting reader's confidence: letters made up for rules and boxes seldom reach it
+READ_POORLY = 0.75  # ... under this it can hardly read the line
 READ_SURELY = 0.9  # ... and letters made up for damaged print, where the router is not sure either, seldom reach this
 READ_OVER_PRINT = 0.97  # ... and those it makes up for clean print, against the router, haven't reached this
 MIN_LETTERS = 2  # letter places the ink must fill
@@ -229,7 +232,7 @@ def judge(image, confidence: float | None = None, *, over_print: bool = False) -
         return YES if places >= MIN_LETTERS else MAYBE if places else NO
     likely = found[0]
     needed = READ_OVER_PRINT if over_print and likely < LIKELY else READ_SURELY
-    if likely < SURE and confidence is not None and confidence < needed:
+    if confidence is not None and (likely < SURE and confidence < needed or likely < QUITE_SURE and confidence < READ_POORLY):
         # before the second look: a margin makes some damaged print look like handwriting. A row of number boxes beside
         # the writing looks like print: without it the router can be sure
         alone = without_boxes(image)

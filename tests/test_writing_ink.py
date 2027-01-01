@@ -231,6 +231,15 @@ class NumberBoxesTest(TestCase):
                   patch.object(line_router, "scores", side_effect=[(0.7, 0.0), (sure, 0.0)])):
                 self.assertEqual(writing_ink.judge(image, 0.8), judged)
 
+    def test_a_poor_reading_needs_a_router_that_is_quite_sure(self):
+        image = pen_strokes()
+        for likely, confidence, alone, judged in ((0.94, 0.74, None, writing_ink.NO), (0.95, 0.74, None, writing_ink.YES),
+                                                  (0.94, 0.75, None, writing_ink.YES), (0.94, 0.74, image, writing_ink.YES)):
+            with (self.subTest(likely=likely, confidence=confidence, alone=alone is not None),
+                  patch.object(writing_ink, "without_boxes", return_value=alone),
+                  patch.object(line_router, "scores", side_effect=[(likely, 0.0), (0.9, 0.0)])):
+                self.assertEqual(writing_ink.judge(image, confidence), judged)
+
 
 class GuardTest(TestCase):
     def test_a_reading_the_reader_is_not_sure_of_is_marked(self):
@@ -380,7 +389,8 @@ class GuardTest(TestCase):
             with self.subTest(picture=draw.__name__, router=router), patch.object(line_router, "scores", return_value=(router, 0.0)):
                 self.assertEqual(writing_ink.judge(draw()), judged)
         # a sure reading of ink too small for letters stays when the picture looks like handwriting
-        for router, confidence, judged in ((0.0, 0.89, no), (0.0, 0.9, maybe), (0.49, 0.9, maybe), (0.89, 0.89, no), (0.89, 0.9, yes), (0.9, 0.0, yes)):
+        for router, confidence, judged in ((0.0, 0.89, no), (0.0, 0.9, maybe), (0.49, 0.9, maybe), (0.89, 0.89, no), (0.89, 0.9, yes),
+                                           (0.9, 0.0, no), (0.95, 0.0, yes)):
             with (self.subTest(router=router, confidence=confidence, picture="pen strokes"),
                   patch.object(line_router, "scores", return_value=(router, 0.0))):
                 self.assertEqual(writing_ink.judge(pen_strokes(), confidence), judged)
