@@ -104,12 +104,16 @@ class AmountDirectionTest(unittest.TestCase):
 
 
 class RoundTripTest(unittest.TestCase):
-    def test_reads_back_to_the_same_body_text(self) -> None:
+    def test_readback_preserves_body_and_marks_the_covered_word_column(self) -> None:
         doc = _sample()
         back = _read_back(doc.to_docx())
         self.assertEqual(back.flags, [])
         self.assertEqual(back.unread, [])
         body, _, _ = doc.text.partition("\n\n--- ")
+        # The source PDF stays compact. The native Word reader leaves a
+        # field for the column covered by the first cell of the header.
+        self.assertEqual(body.count("שם | סכום"), 1)
+        body = body.replace("שם | סכום", "שם |  | סכום")
         # The page breaks (before page 2, and before the sections) read back as page
         # breaks, so the form feeds stay.
         self.assertEqual(back.text, body + "\fהערות שוליים\n[1] הערת שוליים\nכותרות עליונות\nכותרת הדף\nכותרות תחתונות\nעמוד\n")

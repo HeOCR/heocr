@@ -45,9 +45,22 @@ Word paragraphs and tables follow the document flow. PowerPoint follows the
 slide list, then positions text shapes within each slide. Excel follows the
 workbook's sheet order and the sheet's start column. Word footnotes, slide
 speaker notes and spreadsheet comments have separate roles in the record.
+In both text and Markdown, each Excel comment starts with its sheet and cell
+address, for example `[Budget!B3]`.
+In plain text, Word, PowerPoint and Excel tables use empty fields between
+bars to keep values after a merged cell in their logical columns. A merged
+heading at the end of a row needs no extra bars. For a rectangular grid or
+values containing literal bars, use the CSV export.
 The record retains explicit bidi directions and logical signed numbers.
 See [Office text direction](record.md#office-text-direction) for the fields.
 
+Excel text and Markdown include hidden values by default. Look for the bilingual
+label on a hidden sheet's title and the hidden row and column counts above each
+affected table. For a copy of the visible cells, use
+`heocr book.xlsx --xlsx-visible-only -f markdown` or
+`heocr.extract(path, xlsx_visible_only=True).text`. The copy reports omissions.
+JSON and other exports still include the hidden data. See
+[Excel visibility](record.md#excel-visibility) before sharing a copy.
 In PowerPoint, a tall picture beside stacked text boxes can overlap both rows. When consecutive text boxes share a column and are vertically separate, their text runs from the top box down. A nested bullet carries its extra depth in `level`. Word indents the label and its text together, up to eight additional steps.
 
 ### Tesseract

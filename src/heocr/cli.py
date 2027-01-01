@@ -268,6 +268,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="read PowerPoint slides hidden in the presentation too (by default each is one unread entry)")
     documents.add_argument("--xlsx-merge-spans", action="store_true",
                         help="preserve native Excel merge spans across otherwise empty rows and columns")
+    documents.add_argument("--xlsx-visible-only", action="store_true",
+                        help="omit hidden Excel sheets, rows and columns from text and Markdown only, with counts")
     documents.add_argument("--xlsx-split-tables", action="store_true",
                         help="read each block of rows between empty rows of an Excel sheet as a table of its own")
     reading.add_argument("--ocr-boundary-punctuation", action="store_true",
@@ -641,6 +643,7 @@ def _main(argv: list[str] | None = None) -> int:
                 pptx_hidden_slides=args.pptx_hidden_slides,
                 xlsx_merge_spans=args.xlsx_merge_spans,
                 xlsx_split_tables=args.xlsx_split_tables,
+                xlsx_visible_only=args.xlsx_visible_only,
                 text_form=args.text_form,
                 tables=args.tables,
                 tables_models=args.tables_models,
@@ -767,7 +770,7 @@ def _main(argv: list[str] | None = None) -> int:
                     target = CONVERSIONS[doc.format][1]
                     message = (f"format {doc.format}; LibreOffice not found. Install LibreOffice or use --soffice PATH "
                                f"to point to its executable. You can also save a copy as .{target} and read that copy.")
-                detail = f" ({message})" if message else ""
+                detail = f" ({message})" if message and not (doc._xlsx_visible_only and item._xlsx_hidden_sheet) else ""
                 print(f"heocr: unread: {where}{item.reason}{detail}", file=sys.stderr)
     return status
 
