@@ -1,0 +1,1 @@
+- **PAGE-XML opens in readers that expect unprefixed tags.** The OCR-D processor declares the PAGE namespace on the document root and keeps the reading order, coordinates and Unicode text.
