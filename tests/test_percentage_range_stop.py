@@ -34,6 +34,24 @@ class PercentageRangeStopTest(unittest.TestCase):
             self.assertEqual(doc.pages[0].signals.get("ocr_percentage_range_stop", 0), int(enabled))
             self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    def test_percentage_label_above_a_range(self):
+        from heocr.contract import Block, Line
+        from heocr.ocr.percentage_range_stop import review
+
+        for label, expected in (("אחוז ההשתתפות בחורף", True), ("אחוזי ההצלחה", True),
+                                ("אחוז ההשתתפות בחורף.", False), ("אחוז ההצלחה 12", False),
+                                ("נוסף אחוז אחד", False), ("תוצאות החורף", False)):
+            with self.subTest(label=label):
+                image, (lead, row) = sample()
+                line = Line(row.text, row.bbox)
+                lines = [Line(label, lead.bbox), line]
+                block = Block("text", label + "\n" + row.text, lines=lines, ocr={"engine": "crnn"},
+                              flags=["number_readers_differ"])
+                self.assertEqual(review(image, [block], {id(line): row}), int(expected))
+                self.assertEqual(line.text, "35%-42%." if expected else row.text)
+                self.assertEqual(block.text.splitlines(), [label, line.text])
+                self.assertEqual(block.flags, ["number_readers_differ"])
+
     def test_only_a_wrapped_range_with_a_separate_stop(self):
         from heocr.contract import Block, Line
         from heocr.ocr.percentage_range_stop import review

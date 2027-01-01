@@ -38,8 +38,11 @@ def _range_context(previous, line):
     if not previous or previous.direction != "rtl":
         return False
     introduction = re.search(r"[א-ת]\s+(?:[בל]?טווח(?: של)?|[בל]?שיעור של|בין)$", previous.text)
+    # A caption such as "participation percentage" can introduce the
+    # numbers without an explicit "between". Require a bare Hebrew label.
+    label = re.fullmatch(r"אחוזי? ה[א-ת]{2,}(?: [א-ת]+)*", previous.text)
     peer = re.fullmatch(r"בין [1-9][0-9]%[-–][1-9][0-9]%\.", previous.text)
-    if not (introduction or peer):
+    if not (introduction or label or peer):
         return False
     _, y, right, bottom = line.bbox
     h = bottom - y

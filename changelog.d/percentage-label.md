@@ -1,0 +1,1 @@
+- **Closing periods after percentage ranges.** When a scanned Hebrew percentage label wraps before the numbers, the reader can now put a separate printed stop at the end of the range. The numbers keep their original order.
