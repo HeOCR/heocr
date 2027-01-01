@@ -14,6 +14,9 @@ import numpy as np
 from heocr.handwriting_geometry import _find_boxes, _label8
 
 
+_MIN_BODY_WORDS = 20
+
+
 @dataclass(frozen=True)
 class _Word:
     index: int
@@ -160,12 +163,15 @@ def _structural_bar(gray, center, top, bottom, h, threshold):
     return min(a, b) >= .3 * h and abs(a - b) <= max(.5 * h, .12 * width)
 
 
-def mark(gray, blocks, sources, *, emphasis=True, underline=False):
+def mark(gray, blocks, sources, *, emphasis=True, underline=False, stop=None):
     """Attach transient spans while the OCR boxes still refer to the upright image."""
     lines = [(line, sources[id(line)]) for block in blocks if block.kind == "text" and block.source == "ocr"
              for line in block.lines or () if id(line) in sources]
-    if not lines or (not underline and not any(
-            1 <= line.text.find(":") <= 40 or line.text.endswith(":") for line, _ in lines)):
+    if not underline and not any(1 <= line.text.find(":") <= 40 or line.text.endswith(":") for line, _ in lines):
+        return
+    # A sparse page cannot meet the body threshold. Skip even the deadline
+    # check and image copy when the raw word count already rules it out.
+    if sum(len(source.words) for _, source in lines) < _MIN_BODY_WORDS or (stop and stop()):
         return
     pixels = np.asarray(gray)
     body, candidates = [], []
@@ -174,7 +180,7 @@ def mark(gray, blocks, sources, *, emphasis=True, underline=False):
         body.extend(w for w in words if w.letters >= 3 and not w.underlined and w.confidence >= 25)
         if (emphasis and ":" in line.text) or (underline and any(w.underlined for w in words)):
             candidates.append((line, words))
-    if len(body) < 20 or not candidates:
+    if len(body) < _MIN_BODY_WORDS or not candidates:
         return
     if emphasis:
         height = median(w.height for w in body)

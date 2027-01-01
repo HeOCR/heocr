@@ -6609,11 +6609,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         # The copy for reading prose has the ruled tables painted out.
         amount_marks.check(doc, doc.blocks[first:], image, scale, flags, signals)
-    if (doc._scan_emphasis or doc._scan_underline) and not (page_failed or time_up(doc)):
+    if (doc._scan_emphasis or doc._scan_underline) and not page_failed:
         from heocr.ocr.scan_emphasis import mark
 
         mark(gray, doc.blocks[first:], line_records.by_line,
-             emphasis=doc._scan_emphasis, underline=doc._scan_underline)
+             emphasis=doc._scan_emphasis, underline=doc._scan_underline, stop=lambda: time_up(doc))
     small_lists = [(table, given) for table in small_lists if (given := cells_from_text(doc.blocks, first, table, scale))]
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)
