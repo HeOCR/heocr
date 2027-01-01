@@ -71,6 +71,7 @@ def image_tables(page, render) -> tuple[list[Table], list[str]]:
     return mark_ink(gray, scale, found)
 
 
+ISOLATED_QUESTION_GRID = True
 GRID_DARK_SHARE = 0.25  # of the page, at most, is darker than a light grid's level: shaded header rows and page artwork included
 FILLED = 0.75  # of a light grid's cells, at least, hold text, or else ...
 EVERY_ROW = 0.9  # ... two of its columns hold text in this share of its rows, at least: a column for remarks is often blank
@@ -89,6 +90,13 @@ def text_grids(gray, scale: float, known: list[Table], atoms: list) -> tuple[lis
     counts = gray.histogram()
     if level <= INK_LEVEL or sum(counts[:level]) > GRID_DARK_SHARE * sum(counts):
         return [], False
+    found, unresolved = _light_grids(gray, scale, level, known, atoms)
+    if ISOLATED_QUESTION_GRID:
+        found.extend(_labelled_questions(gray, scale, level, known + found, atoms))
+    return found, unresolved
+
+
+def _light_grids(gray, scale: float, level: int, known: list[Table], atoms: list) -> tuple[list[Table], bool]:
     found, refused = [], []
     rules = image_rulings(gray, scale, level)
     for table in _tables_at(gray, scale, level, rules):
@@ -155,6 +163,54 @@ def _small_grids(gray, scale: float, level: int, taken: list[Table], atoms: list
     return found
 
 
+def _rtl_word(letters: list) -> str:
+    """Only a single Hebrew word, in reading order regardless of the PDF stream order."""
+    words = visual_words(letters)
+    return "".join(a.text for a in reversed(words[0])) if len(words) == 1 else ""
+
+
+def _answered(table: Table, letters: list) -> bool:
+    """A question at the right edge and a printed yes or no in the very next cell."""
+    if len(table.xs) not in (3, 4) or any(len(row) != len(table.xs) - 1 for row in table.rows):
+        return False
+
+    def inside(cell):
+        x, y, r, b = cell["box"]
+        return [a for a in letters if x < a.cx < r and y < a.cy < b]
+
+    if any(c["placeholder"] for row in table.rows for c in row):
+        return False
+    question = inside(table.rows[-1][-1])
+    if not any(a.text == "?" for a in question) or not any(a.text.isalpha() for a in question):
+        return False
+    if _rtl_word(inside(table.rows[-1][-2])) not in ("כן", "לא"):
+        return False
+    if len(table.rows) == 1:
+        return True
+    header = table.rows[0]
+    return _rtl_word(inside(header[-1])) == "שאלה" and _rtl_word(inside(header[-2])) == "תשובה"
+
+
+def _labelled_questions(gray, scale: float, level: int, known: list[Table], atoms: list) -> list[Table]:
+    """A header and one answer can be tall enough together, but each half of a divider
+    stops at the header rule. Only search for short strokes when the layer has both labels."""
+    if not any(a.text == "?" and not any(t.bbox[0] < a.cx < t.bbox[2] and t.bbox[1] < a.cy < t.bbox[3] for t in known)
+               for a in atoms):
+        return []
+    words = {"".join(a.text for a in reversed(w)) for w in visual_words(atoms)}
+    if not {"שאלה", "תשובה"} <= words or not words.intersection(("כן", "לא")):
+        return []
+    horizontal, _ = image_rulings(gray, scale, level)
+    short = short_verticals(gray, scale, level, (0, 0, *gray.size))
+    found = []
+    for table in _tables_at(gray, scale, level, (horizontal, short)):
+        if (len(table.rows) == 2 and not _overlaps(table, known + found)
+                and _answered(table, atoms) and _filled(table, atoms) and not _shaded(gray, scale, table, level)):
+            table.flags.append("table_light_grid")
+            found.append(table)
+    return found
+
+
 def _cuts_word(cells: list[dict], letters: list) -> bool:
     """Whether a word has at least two letters on either side of a line."""
     for word in visual_words(letters):
@@ -210,6 +266,9 @@ def _filled(table: Table, atoms: list, allow_two: bool = False) -> bool | None:
                 break
     if 2 * len(held) < len(cells) or not cells:
         return False
+    if (ISOLATED_QUESTION_GRID and len(table.rows) == 1 and "table_short_grid" in table.flags and not across
+            and _answered(table, letters) and not _cuts_word(cells, letters)):
+        return True
     columns = len(table.xs) - 1
     with_text = {id(cells[i]) for i in held}
     rows_filled = sum(sum(id(cell) in with_text for cell in row) >= 2 for row in table.rows)

@@ -1145,7 +1145,7 @@ Set `HF_HUB_OFFLINE=1` to prevent automatic model downloads. A document time lim
 
 `--ocr-boundary-punctuation` (`ocr_boundary_punctuation=True` in Python) enables experimental punctuation recovery on raster prose pages read by the bundled modern line reader. A period, comma, colon or semicolon is added or replaced only when detached ink and a reread of the same crop confirm its place between two words. Figures, signs and code characters stay as read. The option is off by default and honors `--no-repairs`. The record logs each edit as `ocr_boundary_punctuation`.
 
-On modern Hebrew scans, HeOCR can recover a missing clause marker, correct one character in a date, or restore a separator between words. A small crop must confirm the page OCR reading. When page OCR missed a partially read clause marker, both crop readers must agree on it. This repair honors `--no-repairs` and logs edits as `ocr_admin_marks`.
+On modern Hebrew scans, HeOCR can recover a missing clause marker, correct one character in a date, or restore a separator between words. A small crop must confirm the page OCR reading. When page OCR missed a partially read clause marker, both crop readers must agree on it. An isolated number in a list can also disappear or be mistaken for a symbol. Between two aligned items, the line and number readers must both recognize the complete missing marker, including its punctuation, on a crop of that row. The sequence alone never supplies a digit. This repair honors `--no-repairs` and logs edits as `ocr_admin_marks`.
 
 If both page readers missed a clause marker, HeOCR uses aligned markers on nearby clauses to find where to look for it. It checks for ink there and requires the two crop readers to agree on the digit and nearby words.
 
