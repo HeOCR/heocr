@@ -70,6 +70,8 @@ def _parser() -> argparse.ArgumentParser:
     common.add_argument("--force-ocr", action="store_true", help="read every PDF page by OCR, ignoring its text layer (a workaround for a text layer heocr reads badly)")
     documents.add_argument("--literal-labels", action="store_true",
                         help="keep literal list labels and only explicit headings in Word and PowerPoint Markdown")
+    documents.add_argument("--docx-review-numbers", action="store_true",
+                           help="also mark uncertain scan cells and disputed inline numbers in Word")
     documents.add_argument("--docx-fields", action=argparse.BooleanOptionalAction, default=True,
                         help="export cached PAGE and NUMPAGES fields from Word paragraphs (on by default; --no-docx-fields turns it off)")
     documents.add_argument("--document-roles", action=argparse.BooleanOptionalAction, default=True,
@@ -476,6 +478,8 @@ def _command(argv, checkpoints) -> int:
                else _BY_SUFFIX.get(args.output.suffix.lower(), "text"))
     if fmt == "pdf" and not args.output and sys.stdout.isatty():
         parser.error("give -o FILE.pdf or redirect the PDF output")
+    if args.docx_review_numbers and fmt != "docx":
+        parser.error("--docx-review-numbers requires Word output (-f docx or -o FILE.docx)")
     if fmt in ("docx", "xlsx") and not args.output and sys.stdout.isatty():
         parser.error(f"a {'Word' if fmt == 'docx' else 'workbook'} file is not shown on a terminal: give -o FILE.{fmt}, or redirect the output")
     if args.workers > 1:
@@ -706,7 +710,7 @@ def _command(argv, checkpoints) -> int:
                 text = _csv(doc, output, name, csv_written)
                 out = None if text is None else text.encode("utf-8")  # bytes: CRLF stays CRLF on every platform
             elif fmt == "docx":
-                out = doc.to_docx()
+                out = doc.to_docx(review_numbers=args.docx_review_numbers)
             elif fmt == "xlsx":
                 out = doc.to_xlsx()
             elif fmt == "json":

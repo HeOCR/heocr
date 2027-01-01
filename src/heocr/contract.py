@@ -462,11 +462,11 @@ class Document:
 
         return to_alto(self, source)
 
-    def to_docx(self) -> bytes:
-        """The document as a Word file (DOCX): its bytes. See :func:`heocr.write_docx`."""
+    def to_docx(self, *, review_numbers: bool = False) -> bytes:
+        """Return Word bytes. Set ``review_numbers`` to mark additional uncertain cells and inline numbers."""
         from heocr.docx.writer import to_docx
 
-        return to_docx(self)
+        return to_docx(self, review_numbers=review_numbers)
 
     def to_xlsx(self) -> bytes:
         """The document's tables as an Excel workbook (XLSX), one sheet per table: its bytes. See
