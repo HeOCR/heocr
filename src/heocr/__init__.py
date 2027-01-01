@@ -19,7 +19,9 @@ def write_docx(doc: Document, path) -> None:
     follow the body."""
     from pathlib import Path
 
-    Path(path).write_bytes(doc.to_docx())
+    from heocr._output import write_output
+
+    write_output(Path(path), doc.to_docx())
 
 
 def write_searchable_pdf(doc: Document, source, path) -> None:
@@ -36,7 +38,9 @@ def write_xlsx(doc: Document, path) -> None:
     Dates, codes, ambiguous values and flagged readings stay as text."""
     from pathlib import Path
 
-    Path(path).write_bytes(doc.to_xlsx())
+    from heocr._output import write_output
+
+    write_output(Path(path), doc.to_xlsx())
 
 
 __all__ = ["SCHEMA_ID", "Cancelled", "ContractError", "Document", "HandwritingConfig", "HandwritingPageConfig", "Progress", "VlmConfig", "VlmUnavailable", "__version__", "extract", "extract_images", "validate", "write_docx",

@@ -140,7 +140,7 @@ class ResumePDF(unittest.TestCase):
     def test_prefix_survives_output_failure(self):
         reference = self.invoke()
         destination = self.path.parent / "out.json"
-        with patch.object(Path, "write_text", side_effect=OSError("disk full")):
+        with patch.object(cli, "write_output", side_effect=OSError("disk full")):
             with redirect_stderr(io.StringIO()):
                 self.assertEqual(cli._main([str(self.path), "--no-ocr", "--format", "json",
                                             "--output", str(destination)]), 1)
