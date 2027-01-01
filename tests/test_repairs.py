@@ -121,6 +121,7 @@ class RuleListTest(unittest.TestCase):
                 repairs.OCR_BULLET_COLON,
                 repairs.OCR_UNDERLINED_COMMA,
                 repairs.OCR_CONTACT_FIELDS,
+                repairs.OCR_LAYER_FIGURES,
                 repairs.OCR_CONTACT_SEPARATORS,
                 repairs.OCR_DETACHED_HEH,
                 repairs.OCR_LATIN_PARENTHESES,
