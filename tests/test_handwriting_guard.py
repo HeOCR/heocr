@@ -27,6 +27,7 @@ class GuardedRouteTest(unittest.TestCase):
               patch("heocr.handwriting_page._contains_code", side_effect=[code]) as scan,
               patch("heocr.handwriting_page.load_segmenter", return_value=seg) as load,
               patch("heocr.handwriting_page.load_line_reader", return_value=reader),
+              patch("heocr.handwriting_page.can_be_handwriting", return_value=True),  # the strokes are placeholders
               patch("heocr.pdf.reader.engine_for", return_value=print_engine(printed)),
               patch("heocr.pdf.reader.number_engine_for", return_value=None)):
             doc = heocr.extract(png(invented_page()), handwriting=config, check_numbers=False)
@@ -55,7 +56,7 @@ class GuardedRouteTest(unittest.TestCase):
             return Block("text", "א" * n, ocr={"mean_confidence": confidence})
 
         page = SimpleNamespace(signals={})
-        for blocks in ([Block("table")], [Block("text", "דוגמה")], [text(100, 76)],
+        for blocks in ([Block("table", "דוגמה")], [Block("text", "דוגמה")], [text(100, 76)],
                        [text(60, 90), text(40, 5)]):
             self.assertTrue(_guarded_print(page, blocks, ruled=True))
         self.assertTrue(_guarded_print(page, [text(100, 51)], ruled=False))
@@ -81,7 +82,7 @@ class GuardedRouteTest(unittest.TestCase):
 
         self.assertFalse(has_finder_pattern(invented_page()))
         scanner = Mock()
-        scanner.read_barcodes.side_effect = [[], [SimpleNamespace(valid=True, text="private payload")]]
+        scanner.read_barcodes.side_effect = [[], [SimpleNamespace(valid=True, text="private payload", format=SimpleNamespace(name="QRCode"))]]
         with (patch.dict("sys.modules", zxingcpp=scanner),
               patch("heocr.handwriting_page._gate_score", return_value=(3, 1.7)),
               patch("heocr.handwriting_page.load_segmenter", return_value=FakeSegmenter([])) as load,
@@ -129,3 +130,16 @@ class GuardedRouteTest(unittest.TestCase):
             symbol = zxingcpp.write_barcode(fmt, "HEOCR123", width=280, height=160)
             page.paste(Image.fromarray(np.asarray(symbol)), (500, 320))
             self.assertTrue(_contains_code(page))
+
+    def test_a_databar_seen_in_writing_is_no_code_and_other_codes_are(self):
+        import heocr.handwriting_geometry  # noqa: F401  (before the scanner is replaced)
+
+        def symbol(name):
+            return SimpleNamespace(valid=True, format=SimpleNamespace(name=name, value=1))
+
+        for found, code in ((["DataBar"], False), (["DataBarLimited", "DataBar"], False), (["DataBar", "Code128"], True)):
+            scanner = SimpleNamespace(read_barcodes=lambda gray, return_errors: [symbol(name) for name in found],
+                                      BarcodeFormat=SimpleNamespace(LinearCodes=SimpleNamespace(value=1)))
+            with self.subTest(found=found), patch.dict("sys.modules", zxingcpp=scanner), \
+                    patch("heocr.handwriting_geometry.has_finder_pattern", return_value=False):
+                self.assertIs(_contains_code(invented_page()), code)

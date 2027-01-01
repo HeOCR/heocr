@@ -62,6 +62,17 @@ class PiecesOnScansTest(unittest.TestCase):
                 self.assertEqual(len(doc.pages), 1)
                 self.assertEqual([u.reason for u in doc.unread], [])  # what the replaced reading reported goes with it
 
+    def test_a_scan_with_hidden_text_is_not_read_by_pieces(self):
+        for share, kept in ((0.0, False), (1.0, True)):
+            def once(doc, index, page, width, height, page_class, signals, *rest, share=share, **options):
+                signals["invisible_share"] = share
+                ordinary("טקסט", ["table_cell_garbled"])(doc, index, page, width, height, page_class, signals, *rest, **options)
+
+            with self.subTest(share=share):
+                doc = self.extract(once, Reader(list(READ)))
+                self.assertEqual(doc.blocks[0].text == "טקסט", kept)
+                self.assertEqual("ocr_pieces_for_misread_tables" not in doc.pages[0].flags, kept)
+
     def test_photo_retry_keeps_signers_with_explicit_captions(self):
         self.found = [Piece((x, y), 140, 30, 0.0) for y in (250, 287) for x in (850, 350)]
         engine = Reader(["ליה נווה", "אדם ורדי", "חתימת המשכירה", "חתימת השוכר"])

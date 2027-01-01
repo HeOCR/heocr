@@ -151,6 +151,7 @@ class Line:
     _words: tuple[tuple[str, float], ...] = field(default=(), repr=False, compare=False)  # Tesseract's, with confidences, for a line model
     _scan_digits: tuple = field(default=(), repr=False, compare=False, kw_only=True)
     _inserted: bool = field(default=False, repr=False, compare=False)  # one of them was put in by another step (``OcrWord.inserted``)
+    _scan_folio: bool = field(default=False, repr=False, compare=False, kw_only=True)  # line with a possible Hebrew folio
     _scan_verified: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _raised: tuple = field(default=(), repr=False, compare=False)  # candidate raised numbers held until page order is final
     _before_note: str | None = field(default=None, repr=False, compare=False, kw_only=True)  # retain the reading for paragraph layout
@@ -221,6 +222,7 @@ class Block:
     _xlsx_hidden_comment: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _cell_repairs: Any = field(default=None, repr=False, compare=False)  # PDF tables: repairs made in cells, logged by the reader
     _scan_signature: Any = field(default=None, repr=False, compare=False)  # a scan table's ink, for heocr.pdf.scanlinks
+    _pptx_list_intro: bool = field(default=False, repr=False, compare=False, kw_only=True)
 
     def to_dict(self, index: int) -> dict[str, Any]:
         out: dict[str, Any] = {"id": f"b{index}", "kind": self.kind, "role": self.role}
@@ -375,6 +377,7 @@ class Document:
     # Layout roles can reorder the structured record. Keep the original
     # blocks for the plain text view, without adding an extra payload.
     _plain_blocks: tuple[Block, ...] | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _literal_labels: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _pptx_text_boxes: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _pptx_hidden_slides: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _xlsx_merge_spans: bool = field(default=False, repr=False, compare=False, kw_only=True)
@@ -392,6 +395,7 @@ class Document:
     _ocr_engines: dict = field(default_factory=dict, repr=False, compare=False)  # ocr_model="auto": model -> engine
     _ocr_numbers: bool | str = field(default=True, repr=False, compare=False)  # whether the numbers of OCR pages are read a second time ("scans": not a photo's)
     _photo: bool = field(default=False, repr=False, compare=False)  # the page being read is a photo
+    _keep_points: bool = field(default=False, repr=False, compare=False)  # preserve points, figures and speech punctuation on scans with hidden text
     _sheet_turn: int = field(default=0, repr=False, compare=False)  # the sure quarter turn of a page no number sheet was made of
     _order: str = field(default="", repr=False, compare=False)  # the order network's model file; empty: the rules order the page alone
     _route: Any = field(default=None, repr=False, compare=False)  # ocr_model="auto": the probe's state, then its decision
@@ -405,6 +409,7 @@ class Document:
     _hw_diagnostics: dict | None = field(default=None, repr=False, compare=False)  # numeric stderr diagnostics only
     _first_reading: tuple | None = field(default=None, repr=False, compare=False)  # one page's whole-page print reading, by its image and engine, so it is not made again before the page's other turns
     _hw_turned_by_words: bool = field(default=False, repr=False, compare=False)  # the page's turn is one ``_words_turn`` found
+    _layer_lines: Any = field(default=None, repr=False, compare=False)  # photo lines for a second reading of this scan only
     _hw_kept: dict | None = field(default=None, repr=False, compare=False)  # one page's whole-page handwriting readings, so none is made twice
     _hw_notebook: Any = field(default=None, repr=False, compare=False)  # full ruled notebook pages only
     _hw_manuscript: Any = field(default=None, repr=False, compare=False)  # default manuscript page route (guarded)
