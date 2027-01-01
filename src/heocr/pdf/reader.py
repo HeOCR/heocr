@@ -6604,6 +6604,10 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         if page_foot.order_blocks(doc.blocks, first):
             flags = flags + ["ocr_page_foot_last"]
+    if doc._rtl and not (page_failed or rectified or camera_jpeg or doc._photo):
+        from heocr.pdf import ruled_blanks
+
+        ruled_blanks.locate(doc, doc.blocks[first:], image, scale)
     if grids and not (page_failed or rectified):
         from heocr.ocr import amount_marks
 

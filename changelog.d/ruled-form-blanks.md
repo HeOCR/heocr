@@ -1,0 +1,1 @@
+- **Word keeps blank lines beside Hebrew form labels on scans.** A short prompt ending in a colon can now carry an editable line when the scan shows a continuous rule with clear writing space. The transcription stays unchanged.

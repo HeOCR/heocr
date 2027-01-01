@@ -532,16 +532,29 @@ def _footnotes(stories: Stories, notes: dict[str, Note], rtl: bool) -> None:
     stories.add("footnotes", "".join(items) + "</w:footnotes>")
 
 
+def _writing_lines(block: "Block") -> "Block":
+    """Show the slot before paragraph reflow discards the physical lines."""
+    if (block.kind == "text" and block.role == "body" and block.source == "ocr"
+            and not (block.label or block.note_refs) and block.lines
+            and any("ocr_ruled_blank" in line.flags for line in block.lines)
+            and block.text == "\n".join(line.text for line in block.lines)):
+        text = "\n".join(line.text + (" __________" if "ocr_ruled_blank" in line.flags else "")
+                         for line in block.lines)
+        return replace(block, text=text)
+    return block
+
+
 def _word_blocks(doc: "Document"):
     # Paragraph joining can remove or move an offset. Keep an anchored
     # paragraph intact and join the surrounding prose independently.
+    blocks = [_writing_lines(block) for block in doc.blocks]
     start = 0
-    for i, block in enumerate(doc.blocks):
+    for i, block in enumerate(blocks):
         if block.note_refs:
-            yield from (b for b, _ in view_blocks(doc, doc.blocks[start:i]))
+            yield from (b for b, _ in view_blocks(doc, blocks[start:i]))
             yield block
             start = i + 1
-    yield from (b for b, _ in view_blocks(doc, doc.blocks[start:]))
+    yield from (b for b, _ in view_blocks(doc, blocks[start:]))
 
 
 def _body(doc: "Document", stories: Stories) -> str:
