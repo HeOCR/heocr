@@ -32,6 +32,19 @@ Each page has:
 - `coverage`: what was read (`chars_total`, `chars_read`, `chars_ocr`, `status`, image region counts, number checks). An OCR page also has `ink_outside_ocr_share`, the share of its ink outside every line read, or, for a photo read piece by piece, `pieces_unread_share`, the share of the text found, by its length, that gave no words or only doubtful ones;
 - `flags`.
 
+### Unreadable PDF font codes
+
+When the page's own font repairs leave an unreadable alphabet,
+`text_layer_unreadable_codes` explains the T3 route. The reader uses page OCR.
+With OCR off the page is unread and `ocr_route_unavailable` explains why.
+An occasional symbol or a number-only layer is insufficient evidence.
+
+If the bad codes occupy isolated lines beside usable text,
+`text_layer_unreadable_lines` marks the page. Its `signals.unreadable_font_lines`
+counts those lines. Successful crops produce OCR blocks marked
+`from_font_code_line`, counted in `coverage.font_lines_ocr`. Other lines
+keep their native text. Check the order and spelling of the inserted blocks.
+
 ### PDF coordinates
 
 A PDF page's `width`, `height` and boxes use the same frame. Coordinates are
@@ -435,6 +448,7 @@ Reasons are an open list. Those in use:
 
 | Reason | When |
 |---|---|
+| `font_code_line_unread` | A line of private font codes could not be read from its picture. The box locates the missing line on the partially read page. |
 | `format_not_supported` | A format with no route (EPUB, email, archives). For recognised email (`eml`, `msg`), the detail suggests printing to PDF and opening attachments separately. |
 | `pdf_encrypted`, `pdf_unreadable`, `docx_unreadable`, `xlsx_unreadable`, `pptx_unreadable`, `html_unreadable`, `image_unreadable` | A file that does not open or parse |
 | `converter_unavailable`, `conversion_failed`, `conversion_timeout` | LibreOffice missing, refusing the file, or stopped at its time limit |

@@ -303,6 +303,8 @@ def classify(signals: dict) -> tuple[str, list[str]]:
         flags.append("possible_spread")
     if signals.get("painted_whitespace"):
         return "T3", flags + ["broken_font_mapping", "text_layer_whitespace_draws_ink"]
+    if signals.get("unreadable_font_codes"):
+        return "T3", flags + ["broken_font_mapping", "text_layer_unreadable_codes"]
     if chars == 0:
         if signals["images"] and coverage > 0:
             return "T5", flags
