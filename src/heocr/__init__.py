@@ -11,13 +11,14 @@ from heocr.ocr.vlm_vllm import VlmUnavailable  # noqa: E402
 from heocr.progress import Cancelled, Progress  # noqa: E402
 
 
-def write_docx(doc: Document, path) -> None:
+def write_docx(doc: Document, path, *, review_numbers: bool = False) -> None:
     """Write ``doc`` as a Word file (DOCX) at ``path``: right-to-left paragraphs, headings in Word's
     heading styles, list labels as read, real tables, a page break between pages, and the notes,
-    comments, headers and footers in their own sections at the end."""
+    comments, headers and footers in their own sections at the end.
+    Set ``review_numbers`` to mark additional uncertain cells and inline numbers."""
     from pathlib import Path
 
-    Path(path).write_bytes(doc.to_docx())
+    Path(path).write_bytes(doc.to_docx(review_numbers=review_numbers))
 
 
 def write_xlsx(doc: Document, path) -> None:

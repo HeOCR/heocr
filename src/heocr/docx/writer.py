@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape, quoteattr
 
 from heocr.contract import MAX_SPAN
-from heocr.docx.review import CELL_WARNINGS, disputed, pieces
+from heocr.docx.review import CELL_WARNINGS, DEFAULT_CELL_WARNINGS, disputed, pieces
 from heocr.paragraphs import view_blocks
 # The roles in the body flow, and the sections after it with their titles, as ``Document.text`` has them.
 from heocr.render import _INLINE_ROLES, _SECTIONS, with_redactions
@@ -288,7 +288,8 @@ def _grid(rows: list[list["Cell"]]) -> list[list[tuple[str, "Cell | None", int]]
     return out
 
 
-def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, restart: bool, ocr: bool = False) -> str:
+def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, restart: bool, ocr: bool = False,
+              warnings: frozenset[str] = DEFAULT_CELL_WARNINGS) -> str:
     tcpr = [f'<w:tcW w:w="{width * span}" w:type="dxa"/>']
     if span > 1:
         tcpr.append(f'<w:gridSpan w:val="{span}"/>')
@@ -296,7 +297,7 @@ def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, 
         tcpr.append("<w:vMerge/>")
     elif restart:
         tcpr.append('<w:vMerge w:val="restart"/>')
-    if ocr and kind == "cell" and cell is not None and not CELL_WARNINGS.isdisjoint(cell.flags):
+    if ocr and kind == "cell" and cell is not None and not warnings.isdisjoint(cell.flags):
         tcpr.append('<w:shd w:val="clear" w:fill="FFF2CC"/>')
     text = cell.text if cell is not None and kind == "cell" else ""
     if ocr:
@@ -306,7 +307,8 @@ def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, 
     return f"<w:tc><w:tcPr>{''.join(tcpr)}</w:tcPr>{paragraphs}</w:tc>"
 
 
-def _table(block: "Block", default_rtl: bool, around: bool | None = None) -> str:
+def _table(block: "Block", default_rtl: bool, around: bool | None = None, *,
+           warnings: frozenset[str] = DEFAULT_CELL_WARNINGS) -> str:
     rows = _grid(with_redactions(block).cells or [])
     if not rows or not any(rows):
         return ""
@@ -327,7 +329,7 @@ def _table(block: "Block", default_rtl: bool, around: bool | None = None) -> str
         used = 0
         for kind, cell, span in row:
             restart = kind == "cell" and cell is not None and min(max(cell.rowspan, 1), MAX_SPAN) > 1
-            cells.append(_cell_xml(kind, cell, span, width, rtl, restart, block.source == "ocr"))
+            cells.append(_cell_xml(kind, cell, span, width, rtl, restart, block.source == "ocr", warnings))
             used += span
         if used < columns:  # a short row: empty cells fill it, so every row has the grid's columns
             cells.append(_cell_xml("cell", None, columns - used, width, rtl, False))
@@ -346,12 +348,12 @@ def _labelled(block: "Block") -> str:
 
 
 def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = "", around: bool | None = None,
-           review: frozenset[str] = frozenset()) -> list[str]:
+           review: frozenset[str] = frozenset(), warnings: frozenset[str] = DEFAULT_CELL_WARNINGS) -> list[str]:
     """The block's XML; a page break before it, if asked, on its first paragraph."""
     if block.kind == "figure":
         return []
     if block.kind == "table":
-        table = _table(block, default_rtl, around)
+        table = _table(block, default_rtl, around, warnings=warnings)
         if not table:
             return []
         # A table cannot carry the break: an empty paragraph does (heocr's reader drops empty paragraphs).
@@ -381,7 +383,7 @@ def _document_rtl(doc: "Document") -> bool:
     return bool(_RTL_LETTER.search(joined)) or not _LTR_LETTER.search(joined)
 
 
-def _body(doc: "Document") -> str:
+def _body(doc: "Document", review_numbers: bool) -> str:
     from heocr.table_export import joined_tables  # it imports this module
 
     rtl = _document_rtl(doc)
@@ -390,7 +392,8 @@ def _body(doc: "Document") -> str:
     page_break = False
     joined = joined_tables(doc)  # a table that goes on over the page is written once, where it starts
     body = [whole for block, _ in view_blocks(doc, doc.blocks) if block.role in _INLINE_ROLES and (whole := joined.get(id(block), block)) is not None]
-    review = disputed(doc.blocks, body)
+    review = disputed(doc.blocks, body) if review_numbers else frozenset()
+    warnings = CELL_WARNINGS if review_numbers else DEFAULT_CELL_WARNINGS
     around = _around(body, [""] * len(body), rtl)
     for block, near in zip(body, around):
         where = block.page if block.page is not None else block.slide
@@ -398,11 +401,11 @@ def _body(doc: "Document") -> str:
             page_break = True
         previous = where if where is not None else previous
         # The break waits for a block that writes something: a figure or an empty block does not take it.
-        xml = _block(block, rtl, page_break and bool(parts), around=near, review=review)
+        xml = _block(block, rtl, page_break and bool(parts), around=near, review=review, warnings=warnings)
         if xml:
             parts.extend(xml)
             page_break = False
-    return _with_sections(doc, rtl, parts)
+    return _with_sections(doc, rtl, parts, warnings)
 
 
 def _mostly_hebrew(doc: "Document") -> bool:
@@ -417,7 +420,7 @@ def _mostly_hebrew(doc: "Document") -> bool:
     return hebrew > 0 and hebrew * 2 > hebrew + len(_LTR_LETTER.findall(joined))
 
 
-def _with_sections(doc: "Document", rtl: bool, parts: list[str]) -> str:
+def _with_sections(doc: "Document", rtl: bool, parts: list[str], warnings: frozenset[str]) -> str:
     first = True
     hebrew = _mostly_hebrew(doc)
     for role, title in _SECTIONS:
@@ -427,7 +430,7 @@ def _with_sections(doc: "Document", rtl: bool, parts: list[str]) -> str:
         written: list[str] = []
         prefixes = [f"[{b.note_id}] " if b.note_id and b.kind != "table" else "" for b in items]
         for block, prefix, near in zip(items, prefixes, _around(items, prefixes, rtl)):
-            written.extend(_block(block, rtl, False, prefix, near))
+            written.extend(_block(block, rtl, False, prefix, near, warnings=warnings))
         if written:
             # The sections start on a page of their own, after the body, and follow one another on it.
             parts.append(_paragraph(title, rtl, style="heocrSection", page_break=first and bool(parts)))
@@ -521,23 +524,23 @@ _DOCUMENT_RELS = (
 )
 
 
-def parts(doc: "Document") -> dict[str, str]:
+def parts(doc: "Document", *, review_numbers: bool = False) -> dict[str, str]:
     """The package's parts, by name, in the order they are written."""
     return {
         "[Content_Types].xml": _CONTENT_TYPES,
         "_rels/.rels": _ROOT_RELS,
-        "word/document.xml": _body(doc),
+        "word/document.xml": _body(doc, review_numbers),
         "word/_rels/document.xml.rels": _DOCUMENT_RELS,
         "word/styles.xml": _styles(),
         "word/settings.xml": _settings(),
     }
 
 
-def to_docx(doc: "Document") -> bytes:
+def to_docx(doc: "Document", *, review_numbers: bool = False) -> bytes:
     """The document as the bytes of a DOCX file."""
     out = BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as package:
-        for name, xml in parts(doc).items():
+        for name, xml in parts(doc, review_numbers=review_numbers).items():
             info = zipfile.ZipInfo(name, date_time=_FIXED_TIME)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o644 << 16

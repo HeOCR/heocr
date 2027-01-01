@@ -9,9 +9,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from heocr.contract import Block
 
-CELL_WARNINGS = frozenset({
+DEFAULT_CELL_WARNINGS = frozenset({"table_cell_figures_differ"})
+CELL_WARNINGS = DEFAULT_CELL_WARNINGS | frozenset({
     "number_disagreement", "number_readers_differ", "ocr_empty_with_ink",
-    "table_cell_figures_differ", "table_cell_garbled",
+    "table_cell_garbled",
     "table_cell_sign_unconfirmed", "table_cell_unconfirmed",
 })
 

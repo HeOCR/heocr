@@ -132,7 +132,7 @@ Preserve the table's cell text, spans and order.
 
 ## D4q — Review marks in Word exports of scans
 
-Show disputed numbers and uncertain table cells in the editable Word file.
+Shade conflicting table figures by default. Offer broader cell and inline number checks on request.
 Preserve the text, reading order, direction and other exports.
 
 ## D4m — Keep Word headings with their text across page breaks
