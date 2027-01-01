@@ -64,6 +64,7 @@ from heocr.pdf.classify import (
     FIGURE_IMAGE, INVISIBLE_SHARE, PAGE_IMAGE, classify, damaged_words, object_stats, stream_signals, text_signals,
 )
 from heocr.pdf.clip import hidden
+from heocr.pdf.overpaint import covered_pass
 from heocr.pdf.fontdigits import DigitFont, DigitFonts, char_shape
 from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
@@ -152,6 +153,7 @@ class PageText:
     chars_total: int = 0  # non-space characters drawn by the page's own text objects
     outside: int = 0  # non-space characters drawn outside the page's visible box (not read)
     clipped: int = 0  # non-space characters hidden by the page's clipping paths (not read)
+    repainted: list[dict] = field(default_factory=list)
     controls: int = 0
     unmapped: int = 0
     collapsed_mapping: int = 0
@@ -250,6 +252,7 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
     frame = frame_of(page)
     try:
         count = raw.FPDFText_CountChars(textpage)
+        covered, out.repainted = covered_pass(page, textpage, frame, count)
         digit_fonts_here = _contradicted_fonts(raw, textpage, count, digit_fonts) if digit_fonts is not None else {}
         skip_next = False
         skip = 0
@@ -269,6 +272,9 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
                 after_space = raw.FPDFText_GetUnicode(textpage, index) == 0x20
                 if after_space and out.atoms and out.atoms[-1].index == index - 1:
                     out.atoms[-1].before_space = True
+                continue
+            if covered and ctypes.cast(obj, ctypes.c_void_p).value in covered:
+                after_space = False
                 continue
             follows_space, after_space = after_space, False
             code = raw.FPDFText_GetUnicode(textpage, index)
@@ -1900,6 +1906,9 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     if shifted_chars:
         signals["cp1255_shifted_chars"] = shifted_chars
     page_class, flags = classify(signals)
+    if text.repainted:
+        signals["text_repainted"] = text.repainted
+        flags.append("text_repainted")
     if text.collapsed_mapping:
         signals["text_layer_collapsed_glyphs"] = text.collapsed_mapping
     if text.misdrawn_digits:
@@ -2073,7 +2082,7 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
             pieces += [(half, part, None) for part in cut] if cut else [(half, Part(atoms, region_tables), built if half is None else None)]
         for half, part, lines_built in pieces:
             first = len(doc.blocks)
-            region = _read_region(doc, index, part.atoms, part.tables, lines_built, repairs_on, height)
+            region = _read_region(doc, index, part.atoms, part.tables, lines_built, repairs_on, height, text.repainted)
             if part.column:
                 region["selection_safe"] = False
                 if COLUMN_MAJOR not in body_flags:
@@ -2209,7 +2218,7 @@ def _ocr_table_proposals(doc: Document, index: int, image, scale: float, grids, 
 
 
 def _read_region(doc: Document, index: int, atoms: list[Atom], tables, built: PageLines | None, repairs_on: bool,
-                 page_height: float | None = None) -> dict:
+                 page_height: float | None = None, repainted=()) -> dict:
     """Read one region of a text-layer page (the page, or one half of a spread): ruled tables,
     side-by-side rows, then lines. Blocks are appended in reading order, tables by their top edge."""
     t_blocks, body_atoms, in_tables, rejected, grids = table_blocks(index, atoms, tables, doc._rtl, repairs_on)
@@ -2229,6 +2238,11 @@ def _read_region(doc: Document, index: int, atoms: list[Atom], tables, built: Pa
     selection_safe = True
     unruled = False
     for segment in segments:
+        if segment.kind == "table" and repainted:
+            from heocr.pdf.overpaint import paragraph_with_notes
+
+            if paragraph_with_notes(segment.block, repainted):
+                segment = Segment("lines", segment.atoms)
         if segment.kind == "table":
             _log_cell_repairs(doc, segment.block)
             doc.blocks.append(segment.block)

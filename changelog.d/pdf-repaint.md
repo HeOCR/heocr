@@ -1,0 +1,1 @@
+- **Keep the visible copy of repainted PDF text.** When a native PDF covers a passage in white and draws it again at a different horizontal position, skip the covered copy. The page record gives the area and counts of the skipped copy.
