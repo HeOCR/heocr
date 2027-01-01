@@ -44,8 +44,11 @@ def _band(gray, xs, guide, pitch, factor, previous, current):
     start = previous + (1 if previous else 3) - round(pitch)
     stop = current if current else -2
     offsets = np.arange(start, stop)
-    band = worksheet.sample_rows(gray, base + offsets[:, None]).astype(np.float32)
-    paper = band.max(axis=0)
+    pos = base + offsets[:, None]
+    band = worksheet.sample_rows(gray, pos).astype(np.float32)
+    # sample_rows pads with white. Outside the photo that white cannot be
+    # evidence of brighter paper beside the last strip of shadow.
+    paper = np.where((pos >= 0) & (pos <= len(gray) - 1), band, 0).max(axis=0)
     ink = (paper - band > 60) & (paper > .65 * np.median(paper))
     return _ink_line(ink, xs, base, offsets, len(gray), pitch, factor)
 
