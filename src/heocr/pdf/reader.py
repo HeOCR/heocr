@@ -64,6 +64,7 @@ from heocr.pdf.classify import (
     FIGURE_IMAGE, INVISIBLE_SHARE, PAGE_IMAGE, classify, damaged_words, object_stats, stream_signals, text_signals,
 )
 from heocr.pdf.clip import hidden
+from heocr.pdf.fontcodes import unreadable_codes
 from heocr.pdf.fontdigits import DigitFont, DigitFonts, char_shape
 from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
@@ -1033,6 +1034,11 @@ def _replace_damaged_layer(doc: Document, index: int, page, width, height, signa
     return False
 
 
+def _layer_crop(box, scale):
+    return (max(0, int((box[0] - 2) * scale)), max(0, int((box[1] - 2) * scale)),
+            int((box[2] + 2) * scale), int((box[3] + 2) * scale))
+
+
 def _layer_readings(engine, image, scale, lines):
     """One independent PSM 7 reading per crop, in sample order, on the same engine.
 
@@ -1042,11 +1048,7 @@ def _layer_readings(engine, image, scale, lines):
     """
     dpi = round(scale * 72)
     for start in range(0, len(lines), AHEAD_BATCH):
-        crops = []
-        for line in lines[start:start + AHEAD_BATCH]:
-            box = line.bbox
-            crops.append(image.crop((max(0, int((box[0] - 2) * scale)), max(0, int((box[1] - 2) * scale)),
-                                     int((box[2] + 2) * scale), int((box[3] + 2) * scale))))
+        crops = [image.crop(_layer_crop(line.bbox, scale)) for line in lines[start:start + AHEAD_BATCH]]
         if len(crops) > 1 and isinstance(engine, Tesseract):
             try:
                 results = engine.recognize_line_batch(crops, dpi)
@@ -1899,6 +1901,9 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
     shifted_chars = sum(1 for a in text.atoms if a.repaired == repairs.CP1255_SHIFTED_FONT.rule_id)
     if shifted_chars:
         signals["cp1255_shifted_chars"] = shifted_chars
+    opaque, code_lines = unreadable_codes(chars, built.lines, signals, text.symbol_pua - text.other_pua, stats.image_boxes)
+    if opaque:
+        signals["unreadable_font_codes"] = True
     page_class, flags = classify(signals)
     if text.collapsed_mapping:
         signals["text_layer_collapsed_glyphs"] = text.collapsed_mapping
@@ -2005,6 +2010,13 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
         )
         doc.unread.append(Unread(scope="page", reason=f"class_{page_class}_no_route", page=index, detail=_NO_ROUTE[page_class]))
         return
+    if code_lines:
+        # Keep the original boxes in drawn_boxes: region OCR must not duplicate these crops.
+        ignored = {id(a) for line in code_lines for a in line.atoms}
+        text.atoms = [a for a in text.atoms if id(a) not in ignored]
+        built = build_lines(text.atoms, ltr_document=not doc._rtl)
+        flags.append("text_layer_unreadable_lines")
+        signals["unreadable_font_lines"] = len(code_lines)
     # Ruled tables first: their characters go to cells, the rest to lines (D3b).
     rules = rulings(page, text.atoms) if stats.paths else ([], [])
     field_boxes = [] if not text.invisible and "text_layer_is_ocr" not in flags else None
@@ -2135,10 +2147,14 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
                 if "layer_empty_with_ink" in cell.flags:
                     doc.unread.append(Unread(scope="block", reason="table_cell_ink_unread", page=index, bbox=list(cell.bbox or block.bbox),
                                              detail=f"row {r}, cell {c}: ink the text layer has no text for"))
+    if code_lines:
+        restored = _read_code_lines(doc, index, page, code_lines, regions)
+        read += restored
+        selection_safe = False
     incomplete = (text.unmapped or headings or regions["image_regions_unread"]
                   or regions.get("image_regions_partial") or read < text.chars_total)
     status = "partial" if incomplete else "read"
-    route = "text_layer+ocr_regions" if regions["image_regions_ocr"] else "text_layer"
+    route = "text_layer+ocr_regions" if regions["image_regions_ocr"] or regions.get("font_lines_ocr") else "text_layer"
     doc.pages.append(
         Page(
             index,
@@ -2162,6 +2178,41 @@ def _read_page(doc: Document, index: int, page, eth_fonts: frozenset[str] = froz
             + (["image_region_tables"] if regions.get("image_region_tables") else []),
         )
     )
+
+
+def _read_code_lines(doc: Document, index: int, page, lines, counts: dict) -> int:
+    """Use the layer check's single-line crops. Keep failed lines located and out of the text."""
+    engine = engine_for(doc)
+    image = None
+    restored = 0
+    for line in lines:
+        reason = "unreadable font codes"
+        if engine is None:
+            reason += ": " + unavailable_reason(doc)
+        elif time_up(doc):
+            reason += ": document time limit reached"
+        else:
+            if image is None:
+                image, scale = _render(page, frame_of(page))
+            try:
+                result = next(_layer_readings(engine, image, scale, [line]))
+            except OcrUnavailable as exc:
+                reason += ": " + str(exc)
+            else:
+                if (len(result.lines) == 1 and (result.mean_confidence or 0) >= REGION_MIN_CONFIDENCE
+                        and any(c.isalnum() for c in result.lines[0].text)):
+                    mark = len(doc.blocks)
+                    offset = tuple(v / scale for v in _layer_crop(line.bbox, scale)[:2])
+                    counts["chars_ocr"] += _ocr_blocks(doc, index, engine, result, scale, offset=offset,
+                                                       flags=("from_font_code_line", "reading_order_region_appended"))
+                    doc.blocks[mark].ocr["psm"] = 7
+                    _place_region(doc, index, mark, line.bbox)
+                    counts["font_lines_ocr"] = counts.get("font_lines_ocr", 0) + 1
+                    restored += sum(not a.is_space for a in line.atoms)
+                    continue
+                reason += ": no reliable OCR line"
+        doc.unread.append(Unread(scope="line", reason="font_code_line_unread", page=index, bbox=line.bbox, detail=reason))
+    return restored
 
 
 def _table_proposals(doc: Document, index: int, tables, width: float, height: float, sideways: bool, ink=None):
@@ -5563,6 +5614,8 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
             Page(index, width, height, page_class, "none", signals,
                  {"chars_total": text.chars_total, "chars_read": 0, "status": "unread"}, flags + ["route_unavailable"])
         )
+        if signals.get("unreadable_font_codes"):
+            reason = f"unreadable text layer (font codes); {reason}"
         doc.unread.append(Unread(scope="page", reason="ocr_route_unavailable", page=index, detail=f"class {page_class}; {reason}"))
         return
     engine.hebrew_page = None
