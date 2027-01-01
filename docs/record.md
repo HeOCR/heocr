@@ -106,9 +106,17 @@ Each block has an `id` (`b0`, `b1`, …), a `kind`, a `role`, a `source`, a `too
 
 | `kind` | |
 |---|---|
-| `text`, `heading`, `list_item` | Running text, a heading (with `level`), a list item (with `label`) |
+| `text`, `heading`, `list_item` | Running text, a heading (with `level`), a list item (with `label` when separate) |
 | `table` | `cells`: rows of cells, each with `text`, and optionally `colspan`, `rowspan` (capped at 1,000), `flags`, `readings` (each model's reading of an OCR'd number) and `bbox` (the cell's box, see [Table cells](#table-cells)) |
 | `figure` | A picture's text |
+
+For single-page OCR, a letter subject or opening title can be a `heading` with `level` 1.
+A `list_item` inferred from neighbouring dotted clauses keeps its complete
+marker in both block and line text. It has no separate `label`. Its `level`
+counts the steps below the outermost number, so `3.2.1` has level 2. Word
+scores, number boxes and offsets still refer to the original line. Single-page
+folio and numbered running-head blocks carry `page_furniture` and stay in
+their original slots. All these inferences require document roles.
 
 | `role` | |
 |---|---|

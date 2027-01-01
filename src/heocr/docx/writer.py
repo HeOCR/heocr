@@ -450,6 +450,8 @@ def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = ""
         level = min(max(block.level or 1, 1), 6)
         return [_paragraph(text, rtl, style=f"Heading{level}", page_break=page_break, calls=calls, lead=lead)]
     indent = LIST_INDENT if block.kind == "list_item" else 0
+    if indent and block.source == "ocr" and block.level:
+        indent += LIST_INDENT * min(8, max(0, block.level))
     return [_paragraph(text, rtl, page_break=page_break, indent=indent, calls=calls, lead=lead)]
 
 

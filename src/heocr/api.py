@@ -1213,6 +1213,11 @@ def extract(
         from heocr.ocr import note_marks
 
         note_marks.apply(doc)
+    if document_roles and ocr and len(doc.pages) == 1 and (kind.format == "pdf" or kind.format in IMAGE_FORMATS):
+        from heocr.ocr.single_page_roles import mark as mark_scan_roles
+
+        if mark_scan_roles(doc):
+            doc.options["document_roles"] = True
     if doc._hw_diagnostics is not None:
         from heocr.handwriting_notebook import report
 

@@ -489,12 +489,23 @@ With Python, use `extract(..., profile="fast-mix-doc-v1")` and
 Page roles are on by default (`--no-document-roles`, Python `document_roles=False`,
 turn them off) for paginated PDFs
 and scanner images with reliable line geometry. Supported margin lines
-receive header, footnote or footer roles. JSON follows header, body,
+receive header, footnote or footer roles. When lines are reordered, JSON follows header, body,
 footnotes and footer on each affected page. The body retains its previous
 order and every literal line stays in the output. Plain text keeps its
 original reading; the role and order changes are in the structured record. The rule
 uses isolated page bands and a numbered or marked line for footnotes.
 Declared phone captures stay on their usual route.
+
+On a single portrait scan with Hebrew prose, page roles can also identify
+a centred letter subject beginning with `הנדון:`, a large opening title
+above a centred byline, numbered clauses and isolated page numbers.
+Consecutive clauses such as `3.2` and `3.3` need matching edges
+and indented continuation lines. Their numbers stay in the text. Markdown and
+Word show the heading and indent the clauses. A short title and outer page
+number sharing a wide line can become a header when the number agrees with
+the page reader and the gap is clear from the surrounding type. A lone title
+stays in the body. These guesses can be wrong. They change whole blocks in
+place and leave plain text as read. Turn off page roles to skip them.
 
 On PDF pages with a text layer, footnotes are also found below their separator,
 a drawn rule or a line of underscores, when the body cites the first note with a
