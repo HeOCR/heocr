@@ -60,6 +60,7 @@ _URI_TABLE = "/drawingml/2006/table"
 _URI_CHART = "/drawingml/2006/chart"
 _URI_DIAGRAM = "/drawingml/2006/diagram"
 MAX_GROUP_DEPTH = 100  # nested groups kept as structure; deeper shapes are read flat, with the last transform
+COLUMN_OVERLAP = 0.65  # share of the wider text box covered by the narrower one
 ROW_OVERLAP = 0.5  # shapes are on one row when their vertical extents overlap by this share of the smaller one
 TITLE_TYPES = ("title", "ctrTitle")
 FOOTER_TYPES = ("ftr", "dt", "sldNum")
@@ -389,8 +390,47 @@ def reading_order(items: list[_Item], rtl: bool) -> list[_Item]:
         rows.append([item])
     ordered = list(titles)
     for row in rows:
-        ordered += sorted(row, key=lambda i: -i.box[2] if rtl else i.box[0])
+        across = sorted(row, key=lambda i: -i.box[2] if rtl else i.box[0])
+        ordered.extend(_stacked_text(across))
     return ordered + unplaced
+
+
+def _stacked_text(row: list[_Item]) -> list[_Item]:
+    """A tall picture can put separate lines into the same row.
+
+    Keep the horizontal order between columns. Within an uninterrupted
+    stack of text boxes sharing a column, read from the top down.
+    """
+    if len(row) < 2 or len(row) > 256:
+        return row
+    result = []
+    stack: list[_Item] = []
+    for item in row:
+        if not _stack_candidate(item):
+            result.extend(sorted(stack, key=lambda i: i.box[1]))
+            stack.clear()
+            result.append(item)
+            continue
+        if any(_ranges_overlap(other.box, item.box, 1) > 0
+               or _ranges_overlap(other.box, item.box, 0) < COLUMN_OVERLAP * max(
+                   other.box[2] - other.box[0], item.box[2] - item.box[0]
+               ) for other in stack):
+            result.extend(sorted(stack, key=lambda i: i.box[1]))
+            stack.clear()
+        stack.append(item)
+    result.extend(sorted(stack, key=lambda i: i.box[1]))
+    return result
+
+
+def _stack_candidate(item: _Item) -> bool:
+    if item.element is None or item.kind != "sp" or item.placeholder in FOOTER_TYPES or not _positive_box(item):
+        return False
+    visual, _ = _nv(item.element)
+    transform = item.element.find(P + "spPr/" + A + "xfrm")
+    body = item.element.find(P + "txBody")
+    return ((visual is None or visual.get("hidden") not in ("1", "true"))
+            and (transform is None or transform.get("rot", "0") == "0")
+            and body is not None and any((t.text or "").strip() for t in body.iter(A + "t")))
 
 
 def _positive_box(item: _Item) -> bool:
