@@ -64,7 +64,7 @@ from heocr.pdf.classify import (
     FIGURE_IMAGE, INVISIBLE_SHARE, PAGE_IMAGE, classify, damaged_words, object_stats, stream_signals, text_signals,
 )
 from heocr.pdf.clip import hidden
-from heocr.pdf.fontdigits import DigitFont, DigitFonts, char_shape, letters_mapped_to_spaces
+from heocr.pdf.fontdigits import MIN_SPACE_HEIGHT_EM, DigitFont, DigitFonts, char_shape, letters_mapped_to_spaces
 from heocr.pdf.frame import char_angle, frame_of
 from heocr.pdf.outlines import outlined_headings
 from heocr.pdf.tall_rows import split_tall_rows, widen_figure_columns
@@ -251,6 +251,10 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
     glyphless_objects = {}
     question_marks = {}
     spaces: dict[int, list[int]] = defaultdict(list)
+    # Reuse the tight-box buffers. The loose advance box above the baseline
+    # can be a full em high even when the page draws no ink at all.
+    space_box = tuple(ctypes.c_double() for _ in range(4))
+    space_args = tuple(ctypes.byref(v) for v in space_box)
     textpage = page.get_textpage()
     frame = frame_of(page)
     try:
@@ -377,9 +381,13 @@ def page_text(page, eth_fonts: frozenset[str] = frozenset(), font_maps: dict | N
             if place != scaled:
                 scaled, scale = place, _upright_scale(raw, textpage, index)
                 run = (place, ctypes.cast(raw.FPDFTextObj_GetFont(obj), ctypes.c_void_p).value or 0)
-            if ch == " " and mode in (0, 1, 2) and run[1] and not unmapped:
-                spaces[run[1]].append(index)
             em = size * scale
+            if ch == " " and mode in (0, 1, 2) and run[1] and not unmapped:
+                # An upright glyph has the same vertical scale throughout the text object.
+                # Reject only clear blanks here. Leave borderline boxes to char_shape.
+                if (raw.FPDFText_GetCharBox(textpage, index, *space_args)
+                        and space_box[3].value - space_box[2].value >= .9 * MIN_SPACE_HEIGHT_EM * em):
+                    spaces[run[1]].append(index)
             tall = not rotated and TALL_BOX_EM * em < box[3] - box[1] <= WRONG_SIZE_EM * em
             tight = not rotated and 0 < box[3] - box[1] < TIGHT_BOX_EM * em
             # Keep the ligature letters at the same position, as PDFium does for mapped ligatures.

@@ -63,6 +63,20 @@ class SpaceLettersTest(unittest.TestCase):
         self.assertIn("789", doc.text)
         self.assertIn("text_layer_whitespace_draws_ink", doc.pages[0].flags)
 
+    def test_blank_spaces_skip_shape_analysis_even_before_late_damage(self):
+        from heocr.pdf import fontdigits
+
+        blanks = ["ד ד ד ד ד ד ד ד"] * 12
+        letters = {ch: i for i, ch in enumerate("אבגד", 1)}
+        mapping = {1: " ", 2: " ", 3: " ", 4: "ד"}
+        with patch.object(fontdigits, "char_shape", wraps=fontdigits.char_shape) as shape:
+            for lines, expected in [(blanks, 0), (blanks + ["דאדבדגד"], 3)]:
+                shape.reset_mock()
+                body = digit_pdf(lines, glyphs=letters, tounicode=mapping, hebrew=True)
+                page = heocr.extract(body, ocr=False).pages[0]
+                self.assertEqual(page.signals.get("letters_mapped_to_spaces", 0), expected)
+                self.assertEqual(shape.call_count, expected)
+
     def test_no_alarm_for_hidden_ambiguous_or_ordinary_spaces(self):
         for body in (sample(invisible=True), sample(same=True), sample(broken="א"), sample(broken="")):
             doc = heocr.extract(body, ocr=False)
