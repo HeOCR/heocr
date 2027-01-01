@@ -27,25 +27,6 @@ def _subject(block: Block, page: Page) -> bool:
     return True
 
 
-def _byline_title(block: Block, lines: list[Line], page: Page) -> bool:
-    """A large opening line over a separate, centred 'by' and author."""
-    if len(block.lines) != 1 or block.lines[0] is not lines[0] or len(lines) < 7 or lines[1].text.strip() != "מאת":
-        return False
-    title, by, author = lines[:3]
-    if (not re.fullmatch(r"[א-ת\u0591-\u05c7 ]+", title.text)
-            or len(re.findall("[א-ת]", title.text)) < 4 or not re.search("[א-ת]", author.text)):
-        return False
-    left, top, right, bottom = title.bbox
-    centre = (left + right) / 2
-    h = bottom - top
-    prose = [row for row in lines[3:] if row.bbox[2] - row.bbox[0] > .5 * page.width and len(row.text) >= 25]
-    return (len(prose) >= 4 and .1 * page.height < top < .5 * page.height
-            and h > 1.4 * median(row.bbox[3] - row.bbox[1] for row in prose)
-            and abs(centre - page.width / 2) < .1 * page.width
-            and all(abs((row.bbox[0] + row.bbox[2]) / 2 - centre) < .04 * page.width for row in (by, author))
-            and 0 < by.bbox[1] - bottom < 2 * h and 0 < author.bbox[1] - by.bbox[3] < 2 * h)
-
-
 def _clause(block: Block, page: Page) -> tuple[int, ...] | None:
     """A numbered paragraph, not an amount or a short numbered heading."""
     first, *rest = block.lines
@@ -152,7 +133,7 @@ def mark(doc: Document) -> bool:
             role = "header"
         if role:
             found[i] = replace(block, role=role, flags=[*block.flags, "page_furniture"])
-        elif _subject(block, page) or _byline_title(block, lines, page):
+        elif _subject(block, page):
             found[i] = replace(block, kind="heading", level=1)
         path = _clause(block, page)
         if path and previous and path[:-1] == previous[:-1] and path[-1] == previous[-1] + 1:

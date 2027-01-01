@@ -497,8 +497,8 @@ uses isolated page bands and a numbered or marked line for footnotes.
 Declared phone captures stay on their usual route.
 
 On a single portrait scan with Hebrew prose, page roles can also identify
-a centred letter subject beginning with `הנדון:`, a large opening title
-above a centred byline, numbered clauses and isolated page numbers.
+a centred letter subject beginning with `הנדון:` or `הנידון:`, numbered
+clauses and isolated page numbers. A byline alone leaves the title in the body.
 Consecutive clauses such as `3.2` and `3.3` need matching edges
 and indented continuation lines. Their numbers stay in the text. Markdown and
 Word show the heading and indent the clauses. A short title and outer page

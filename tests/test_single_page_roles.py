@@ -123,17 +123,17 @@ class SinglePageRolesTest(unittest.TestCase):
         self.assertTrue(mark(doc))
         self.assertEqual(doc.text, before)
 
-    def test_large_heading_needs_byline_and_prose(self):
+    def test_opening_above_a_byline_stays_in_the_body(self):
         title = block("שִׁיר הַבֹּקֶר", 142, 211, 389)
         title.lines[0].bbox[3] = title.bbox[3] = 167
         by = block("מאת", 184, 280, 320)
         author = block("ענן ירוק", 215, 240, 360)
         doc = scan(title, by, author)
-        self.assertTrue(mark(doc))
-        self.assertEqual([b.kind for b in doc.blocks[:3]], ["heading", "text", "text"])
-        self.assertEqual(doc.blocks[0].text, title.text)
-        self.assertFalse(mark(scan(title, author)))
-        self.assertFalse(mark(scan(title, by, block("ענן ירוק", 215, 420, 510))))
-        cover = scan(title, by, author)
-        cover.blocks = cover.blocks[:3]
-        self.assertFalse(mark(cover))
+        self.assertFalse(mark(doc))
+        self.assertTrue(all(b.kind == "text" and b.role == "body" for b in doc.blocks))
+
+    def test_only_recognised_subject_introducers_make_headings(self):
+        for text in ("הנדון - ערב בגינה", "בעניין: ערב בגינה", "נושא: ערב בגינה", "Re: ערב בגינה",
+                     "ערב בגינה", "הנדון: ערב"):
+            with self.subTest(text=text):
+                self.assertFalse(mark(scan(block(text, 142, 180, 420))))
