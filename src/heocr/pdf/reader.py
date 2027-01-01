@@ -3687,6 +3687,42 @@ def _mostly_unread(record: Page, unread) -> bool:
             or "ocr_short_for_ink" in reasons and round(record.coverage.get("ink_outside_ocr_share", 0), 2) >= PLAIN_REREAD_INK)
 
 
+@dataclass
+class _LayerLines:
+    """Raw photo line batches from the first reading of a scan. A second layout can ask for exactly the same cuts.
+    Keep only successful predictions, before either reading combines them with the text and boxes it found."""
+    batches: dict = field(default_factory=dict)
+    retry: bool = False
+
+    def read(self, reader, images, settings, recognize):
+        from heocr.handwriting_page import _image_key
+
+        key = settings, tuple(_image_key(image) for image in images)
+        if self.retry:
+            saved = self.batches.get(key)
+            if saved is not None and saved[0] is reader:
+                return copy.deepcopy(saved[1])
+            return recognize()
+        result = recognize()
+        self.batches[key] = reader, copy.deepcopy(result)
+        return result
+
+
+@dataclass
+class _PhotoBatches:
+    """The batch reader used by hardphoto. Neither single-line mode sets the engine's page language."""
+    engine: Tesseract
+    lines: _LayerLines
+
+    def recognize_batch(self, images, dpi, *, psm):
+        engine = self.engine
+        if psm not in (7, 13):
+            return engine.recognize_batch(images, dpi, psm=psm)
+        settings = (dpi, psm, engine.lang, engine.hebrew_page, engine.photo_gray_otsu, engine.read_marks,
+                    tuple(engine.cmd), engine.tessdata, engine.timeout)
+        return self.lines.read(engine, images, settings, lambda: engine.recognize_batch(images, dpi, psm=psm))
+
+
 def _ocr_over_layer(doc: Document, index: int, page, width, height, page_class, signals, text: PageText, flags) -> None:
     """Read a page by OCR whose own text is not used. A scan is the same picture whatever hidden text lies behind it: it is read
     as one with none (T5), and its record keeps the page's own class."""
@@ -3695,7 +3731,17 @@ def _ocr_over_layer(doc: Document, index: int, page, width, height, page_class, 
     starts = [len(items) for items in lists]
     first = starts[2]
     before = copy.deepcopy(signals) if scan else None
-    _ocr_page(doc, index, page, width, height, "T5" if scan else page_class, signals, text, flags)
+    lines = (_LayerLines() if scan and page_class != "T5" and doc._default_model and doc._deadline is None
+             and doc._progress is None and doc._crnn is None else None)
+
+    def read_as(kind, found, notes):
+        doc._layer_lines = lines
+        try:
+            _ocr_page(doc, index, page, width, height, kind, found, text, notes)
+        finally:
+            doc._layer_lines = None
+
+    read_as("T5" if scan else page_class, signals, flags)
     if (scan and page_class != "T5" and len(doc.pages) == first + 1 and not time_up(doc)
             and (_left_unread(doc.pages[-1]) or _mostly_unread(doc.pages[-1], doc.unread[starts[1]:]))):
         # The page is left with little text. Read it the way any other page with a text layer is read, and take that reading when
@@ -3703,7 +3749,9 @@ def _ocr_over_layer(doc: Document, index: int, page, width, height, page_class, 
         kept = [items[start:] for items, start in zip(lists, starts)]
         for items, start in zip(lists, starts):
             del items[start:]
-        _ocr_page(doc, index, page, width, height, page_class, before, text, list(flags))
+        if lines is not None:
+            lines.retry = True
+        read_as(page_class, before, list(flags))
         if (len(doc.pages) != first + 1 or doc.pages[-1].route != "ocr" or _sure_letters(doc.blocks[starts[0]:])
                 < max(PLAIN_REREAD_MIN, PLAIN_REREAD_TIMES * _sure_letters(kept[0]))):
             for items, start, reading in zip(lists, starts, kept):
@@ -4541,6 +4589,9 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
         if not pieces or not found.upright(pieces):
             return None, turn
         count = _photo_count(doc)
+        batches = engine
+        if doc._photo and doc._layer_lines is not None and type(engine) is Tesseract:
+            batches = _PhotoBatches(engine, doc._layer_lines)
 
         def reading(image, pieces):
             ruled = ruledcells.find(image.convert("L"), pieces) if OCR_TABLE_ROWS else None
@@ -4553,7 +4604,7 @@ def _ocr_photo_pieces(doc: Document, index: int, width, height, page_class, sign
             pieces = found.cut_apart(image, pieces)
             # Keep the leans with the reading. A flattened page has its own pieces and leans.
             slopes = hardphoto.leans(image.convert("L"), pieces)
-            read = hardphoto.read(engine, image, pieces, RENDER_DPI, more=lambda: not time_up(doc), count=count, slopes=slopes)
+            read = hardphoto.read(batches, image, pieces, RENDER_DPI, more=lambda: not time_up(doc), count=count, slopes=slopes)
             return ruled, pieces, read, slopes
 
         ruled, pieces, read, slopes = reading(image, pieces)

@@ -1698,7 +1698,11 @@ def read_pieces(doc, image, pieces, read, scale: float) -> list:
         return [found.cut(gray, piece, found._near(pieces, i), paper, below)[0] for i, piece in enumerate(pieces)]
 
     own, room = cuts(), pointed_room(doc)
-    readings = reader.read_many(own, **options, **counted(doc, len(pieces)))
+    saved = getattr(doc, "_layer_lines", None)
+    if saved is not None and doc._photo and not pointed and type(reader) is CrnnReader:
+        readings = saved.read(reader, own, (reader.min_confidence, reader.canonical_marks), lambda: reader.read_many(own))
+    else:
+        readings = reader.read_many(own, **options, **counted(doc, len(pieces)))
     if pointed and room and getattr(reader, "pointing_prior", None) is None:  # as in ``pointed_pieces``
         more = cuts(found.POINTED_BELOW)
         again = [i for i, piece in enumerate(pieces) if room is True or found.cut_through(more[i], own[i].height, piece)]
