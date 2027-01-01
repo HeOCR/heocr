@@ -774,7 +774,7 @@ def table_document(doc, engine):
     settings = getattr(doc, "_ocr_settings", None) or {}
     if (not settings.get("line_reader") or settings.get("crnn_model")
             or getattr(engine, "lang", None) != "heocr_modern_measured"
-            or (doc._crnn is not None and getattr(doc._crnn, "sha256", None) != models.LINE_READER.sha256)):
+            or (doc._crnn is not None and getattr(doc._crnn, "sha256", None) not in models.MODERN_READERS)):
         return doc
     model = models.TABLE_LINE_READER
     key = ("line_reader", model.name)
@@ -801,10 +801,10 @@ def _load_line_reader(doc, model) -> CrnnReader:
     """The pinned reader; the pointed one is downloaded on its first use. An older pointed reader never stands in for it."""
     from http.client import HTTPException
 
-    from heocr.models import FULLYPOINTED_LINE_READER, POINTED_LINE_READER, ModelError, locate
+    from heocr.models import FULLYPOINTED_LINE_READER, PHONE_LINE_READER, POINTED_LINE_READER, ModelError, locate
 
     try:
-        path = _specialist_path(doc, model) if model in (POINTED_LINE_READER, FULLYPOINTED_LINE_READER) else locate(model)
+        path = _specialist_path(doc, model) if model in (POINTED_LINE_READER, FULLYPOINTED_LINE_READER, PHONE_LINE_READER) else locate(model)
     except HTTPException as exc:
         raise ModelError(f"the download of {model.public_id} failed") from exc
     return CrnnReader(path, model.sha256)
@@ -838,6 +838,26 @@ def _fullypointed_reader(doc):
             doc.flags.append("fullypointed_line_reader_unavailable")
             reader = None
         doc._ocr_engines[key] = reader
+    return doc._ocr_engines[key]
+
+
+def phone_reader(doc) -> CrnnReader | None:
+    """The optional reader for the lines of a phone photo, only when the caller asked for it (``ocr_phone_reader``). Tried once
+    per document. Where it cannot run, None and a flag: the usual reader then reads the photo."""
+    if not (getattr(doc, "options", {}).get("ocr") or {}).get("phone_reader"):
+        return None
+    from heocr.models import PHONE_LINE_READER as model, ModelError
+
+    key = ("line_reader", model.name)
+    if key not in doc._ocr_engines:
+        doc._ocr_engines[key] = None
+        try:
+            reader = _load_line_reader(doc, model)
+            reader.settles_words = True  # as the usual reader of modern documents
+            doc._ocr_engines[key] = reader
+            doc.components[f"line_reader:{model.name}"] = f"sha256:{reader.sha256}"
+        except (ModelError, OSError, ValueError):
+            doc.flags.append("phone_line_reader_unavailable")
     return doc._ocr_engines[key]
 
 
@@ -1212,9 +1232,9 @@ def pointed_lines(doc, reader, readings):
     (``routes.detect_pointed``), and the modern reader misses lone marks. Where ``POINTED_PAGE_LINES`` lines show marks every
     line of the page is read again, else only those lines. Returns the pointed reader and the lines, or None (not this reader,
     turned off, no marked line, or the pointed model not here)."""
-    from heocr.models import LINE_READER
+    from heocr.models import MODERN_READERS
 
-    if (getattr(reader, "sha256", None) != LINE_READER.sha256 or getattr(reader, "convention_aware", False) is True
+    if (getattr(reader, "sha256", None) not in MODERN_READERS or getattr(reader, "convention_aware", False) is True
             or (doc.options.get("crnn") or {}).get("pointed_lines") is False):
         return None
     marked = [i for i, reading in enumerate(readings)
@@ -1612,9 +1632,9 @@ def _pointed_plan(doc, reader, image, boxes, lines, readings):
     where the modern reader saw niqqud (``pointed_lines``). Return the reader, line indices, probe
     signal, first confidences and modern readings (the last three None for the older rule), or None.
     """
-    from heocr.models import LINE_READER
+    from heocr.models import MODERN_READERS
 
-    if getattr(reader, "sha256", None) != LINE_READER.sha256 or getattr(reader, "convention_aware", False) is True:
+    if getattr(reader, "sha256", None) not in MODERN_READERS or getattr(reader, "convention_aware", False) is True:
         return None
     # On a scan with a hidden layer, Tesseract's pointed lines stay. A rejected
     # reading's confidence must not veto the pointed reader's correction of those lines.

@@ -71,6 +71,7 @@ MODEL_IDENTITIES = {
     "heocr_pointed": ("heocr-tess-pointed", "v1.0", "heocr-pointed-measured"),
     "heocr_lines_table": ("heocr-reader-table", "v1.2", "heocr-lines-table"),
     "heocr_lines_modern": ("heocr-reader-modern", "v1.1", "heocr-lines-modern"),
+    "heocr_lines_phone": ("heocr-reader-phone", "v1.0", "heocr-lines-phone"),
     "heocr_lines_print": ("heocr-reader-print", "v1.1", "heocr-lines-print"),
     "heocr_lines_n2": ("heocr-reader-literature", "v1.0", "heocr-lines-n2"),
     "uvdoc_flat_int8": ("heocr-flatten-uvdoc", "v1.0", "heocr-uvdoc-int8"),
@@ -158,6 +159,14 @@ LINE_READER = ReleasedModel(
     name="heocr_lines_modern", sha256="e046c16fda0c3e34742eb8c97c26761621a1771e260a321ff3771068a0fe0a87", size=16_933_302,
     url=f"https://huggingface.co/HeOCR/heocr-reader-modern/resolve/{LINE_READER_REVISION}/heocr-reader-modern-v1.1.onnx",
     doi=None, licence="Apache-2.0", bundled=True, hf_revision=LINE_READER_REVISION, suffix=".onnx")
+
+# Optional alternative for the lines of phone photos, only when the caller asks for it (``ocr_phone_reader``). Never chosen by itself.
+# TODO before this leaves draft: the file is not on Hugging Face yet. Put the commit of its v1.0 tag here.
+PHONE_READER_REVISION = "0000000000000000000000000000000000000000"
+PHONE_LINE_READER = ReleasedModel(
+    name="heocr_lines_phone", sha256="ceebd4f6784eb260cce86c7946223dea252059f6428dcac7019f972a573d8496", size=16_933_302,
+    url=f"https://huggingface.co/HeOCR/heocr-reader-phone/resolve/{PHONE_READER_REVISION}/heocr-reader-phone-v1.0.onnx",
+    doi=None, licence="Apache-2.0", hf_revision=PHONE_READER_REVISION, suffix=".onnx")
 
 # Cell-only companion for modern tables. The page reader remains the bundled scan model.
 # v1.2 is on Hugging Face at tag v1.2; this is its commit.
@@ -309,6 +318,7 @@ MODELS: dict[str, ReleasedModel] = {
 
 
 # The line reader that goes with each Tesseract model, and the confidence under which Tesseract's line stays (None: the reader's own).
+MODERN_READERS = frozenset((LINE_READER.sha256, PHONE_LINE_READER.sha256))  # they share the pointed and table steps
 LINE_READERS: dict[str, tuple[ReleasedModel, float | None]] = {
     "heocr_modern_measured": (LINE_READER, None),
     "heocr_phist_measured": (PRINT_LINE_READER, None),
@@ -321,13 +331,14 @@ _MAX_BYTES = 200_000_000
 def other_files() -> dict[str, ReleasedModel]:
     """The files that are no Tesseract models but are downloaded and bundled like them, by name."""
     return {model.name: model for model in (PHOTO_DETECTOR, SHEET_FLATTENER, LINE_READER, PRINT_LINE_READER, POINTED_LINE_READER,
-                                                 FULLYPOINTED_LINE_READER, HANDWRITING_READER, NUMERIC_LATTICE, TABLE_LINE_READER,
+                                                 FULLYPOINTED_LINE_READER, HANDWRITING_READER, NUMERIC_LATTICE, TABLE_LINE_READER, PHONE_LINE_READER,
                                                  HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX)}
 
 
 # Readers that are downloads of their own, by the document flag that says one was needed but unavailable.
 _READERS_BY_FLAG = {
     "table_line_reader_unavailable": (TABLE_LINE_READER, TABLE_LINE_READER.public_id),
+    "phone_line_reader_unavailable": (PHONE_LINE_READER, PHONE_LINE_READER.public_id),
     "fullypointed_line_reader_unavailable": (FULLYPOINTED_LINE_READER, "fullypointed"),
     "pointed_line_reader_unavailable": (POINTED_LINE_READER, "pointed"),
     "pointed_line_reader_outdated": (POINTED_LINE_READER, "pointed"),
@@ -491,7 +502,7 @@ def download(name: str, *, timeout: float = 120.0) -> Path:
     with tempfile.NamedTemporaryFile(dir=target.parent, prefix=f".{name}-", suffix=".part", delete=False) as part:
         try:
             url = model.url
-            specialist = model in (TABLE_LINE_READER, POINTED_LINE_READER, FULLYPOINTED_LINE_READER,
+            specialist = model in (TABLE_LINE_READER, PHONE_LINE_READER, POINTED_LINE_READER, FULLYPOINTED_LINE_READER,
                                    HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX)
             if specialist:
                 url = urllib.request.Request(url, headers={"User-Agent": "research-crawler/1.0"})

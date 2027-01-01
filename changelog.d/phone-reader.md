@@ -1,0 +1,1 @@
+- **An optional reader for the lines of phone photos.** Choose heocr-reader-phone v1.0 with `--ocr-phone-reader` or `ocr_phone_reader=True`. The default reader stays as it was.

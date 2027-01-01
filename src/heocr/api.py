@@ -97,6 +97,7 @@ def extract(
     tesseract: str | Sequence[str] | None = None,
     ocr_model: str | None = DEFAULT_MODEL,
     ocr_pointed: bool | Literal["fullypointed"] = True,
+    ocr_phone_reader: bool = False,
     handwriting_lines: bool = True,
     handwriting_auto_page: bool = True,
     handwriting_auto_line: bool = False,
@@ -218,6 +219,7 @@ def extract(
     pointed model's frames, aligned to the letters as first read, or the pointed reader's whole reading where that is
     clearly surer (document flag ``pointed_lines_reread``, page signal ``ocr_pointed_lines``). With neither installed,
     the route record suggests installing the pointed model.
+    ``ocr_phone_reader`` reads the lines of phone photos with the optional heocr-reader-phone. It is never chosen by itself.
     Set ``ocr_pointed="fullypointed"`` to use heocr-reader-fullypointed where the pointed reader would read.
     For scans of pages that are pointed throughout. On partly pointed pages it can leave marks out.
     For those, and for phone photos, keep the default reader.
@@ -928,6 +930,8 @@ def extract(
         doc.options["ocr"]["handwriting_nc_half_char_lm"] = True
     if ocr and ocr_pointed == "fullypointed":
         doc.options["ocr"]["pointed_reader"] = ocr_pointed
+    if ocr and ocr_phone_reader:
+        doc.options["ocr"]["phone_reader"] = True
     if ocr and _ocr_fallback_to_stock:
         doc._ocr_settings["fallback_to_stock"] = True
     if ocr_layout is not None:

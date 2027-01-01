@@ -201,6 +201,9 @@ def _parser() -> argparse.ArgumentParser:
                               "For those, and for phone photos, keep the default reader.")
     pointed.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
                          help="read pointed print with the default model too: no pointed sample, no switch, no suggestion")
+    reading.add_argument("--ocr-phone-reader", action="store_true",
+                         help="read the lines of phone photos with the optional reader heocr-reader-phone. "
+                              "Scans keep the usual reader.")
     reading.add_argument("--text-form", choices=("as_read", "nfc", "unicode"), default="as_read",
                         help="how the output text is spelled: as_read (default) keeps it exactly as read; nfc applies "
                              "Unicode NFC and writes Hebrew presentation forms and Yiddish ligatures as plain letters and "
@@ -417,13 +420,13 @@ def _command(argv, checkpoints) -> int:
         if args.ocr_hybrid_dry_run:
             parser.error("--ocr-hybrid-dry-run cannot download a model")
         from heocr.models import (
-            FULLYPOINTED_LINE_READER, ModelError, deprecated_model_alias, download, files_for, other_files, public_model_id,
+            FULLYPOINTED_LINE_READER, PHONE_LINE_READER, ModelError, deprecated_model_alias, download, files_for, other_files, public_model_id,
         )
 
         if notice := deprecated_model_alias(args.download_model):
             print(f"heocr: {notice}", file=sys.stderr)
         if args.download_model == "auto":
-            names = (*candidates().values(), *(name for name in other_files() if name != FULLYPOINTED_LINE_READER.name))
+            names = (*candidates().values(), *(name for name in other_files() if name not in (FULLYPOINTED_LINE_READER.name, PHONE_LINE_READER.name)))
         else:
             names = files_for(args.download_model)
         try:
@@ -579,6 +582,7 @@ def _command(argv, checkpoints) -> int:
                 tesseract=args.tesseract,
                 ocr_model=ocr_model,
                 ocr_pointed=args.ocr_pointed,
+                ocr_phone_reader=args.ocr_phone_reader,
                 handwriting_lines=args.handwriting_lines,
                 handwriting_auto_page=args.hw_auto_page,
                 handwriting_auto_line=args.hw_auto_line,
@@ -761,6 +765,9 @@ def _command(argv, checkpoints) -> int:
                   f"{', '.join(map(str, pages))}; they are left unread, not read with print OCR (see unread in the JSON record).",
                   file=sys.stderr)
             status = 1
+        if "phone_line_reader_unavailable" in doc.flags:
+            print("heocr: the optional phone photo reader is unavailable. The usual reader read the photo. "
+                  "Run heocr --download-model heocr-reader-phone-v1.0 once.", file=sys.stderr)
         if "fullypointed_line_reader_unavailable" in doc.flags:
             print("heocr: the fully pointed reader is unavailable. Using the usual fallback. "
                   "Run heocr --download-model fullypointed once.", file=sys.stderr)

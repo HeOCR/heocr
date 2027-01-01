@@ -3665,9 +3665,9 @@ def _photo_line_reader(doc: Document, engine):
     if (model is None or model[0].name != LINE_READER.name or engine.psm != 3 or not doc._rtl
             or not (doc._ocr_settings or {}).get("line_reader") or not _ordinary_reading(doc)):
         return None
-    from heocr.ocr.crnn import line_reader_for
+    from heocr.ocr.crnn import line_reader_for, phone_reader
 
-    return line_reader_for(doc, engine.lang)
+    return phone_reader(doc) or line_reader_for(doc, engine.lang)
 
 
 def _found_on_scan(doc: Document, image) -> list:
