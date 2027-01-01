@@ -115,12 +115,12 @@ class XlsxTest(unittest.TestCase):
         self.assertEqual(cells["D2"].get("t"), "inlineStr")
         self.assertEqual(cells["G2"].get("s"), "2")
 
-    def test_printing_leaves_narrow_oversize_and_tall_sheets_alone(self) -> None:
+    def test_legacy_printing_leaves_narrow_oversize_and_tall_sheets_alone(self) -> None:
         doc = _doc()
         for columns, rows in ((3, 2), (6, 2), (18, 3), (7, 40), (11, 28)):
             with self.subTest(columns=columns, rows=rows):
                 doc.blocks[1].cells = [[Cell("A") for _ in range(columns)] for _ in range(rows)]
-                with zipfile.ZipFile(io.BytesIO(doc.to_xlsx())) as package:
+                with zipfile.ZipFile(io.BytesIO(doc.to_xlsx(print_titles=False))) as package:
                     for idx in (1, 2):
                         xml = package.read(f"xl/worksheets/sheet{idx}.xml")
                         self.assertNotIn(b"pageSetup", xml)

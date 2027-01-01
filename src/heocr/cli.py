@@ -269,6 +269,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="mark distinct side-by-side native text boxes in PowerPoint")
     documents.add_argument("--pptx-hidden-slides", action="store_true",
                         help="read PowerPoint slides hidden in the presentation too (by default each is one unread entry)")
+    documents.add_argument("--no-xlsx-print-titles", dest="xlsx_print_titles", action="store_false",
+                           help="omit repeating titles and large-sheet page layout in Excel output")
     documents.add_argument("--xlsx-merge-spans", action="store_true",
                         help="preserve native Excel merge spans across otherwise empty rows and columns")
     documents.add_argument("--xlsx-visible-only", action="store_true",
@@ -708,7 +710,7 @@ def _command(argv, checkpoints) -> int:
             elif fmt == "docx":
                 out = doc.to_docx()
             elif fmt == "xlsx":
-                out = doc.to_xlsx()
+                out = doc.to_xlsx(print_titles=args.xlsx_print_titles)
             elif fmt == "json":
                 out = doc.to_json() + "\n"
             elif fmt == "forms":
