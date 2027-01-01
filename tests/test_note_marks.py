@@ -346,6 +346,21 @@ class ClosedNumberTest(unittest.TestCase):
         count = note_marks.read(image, with_note(line, number), Scripted(number, sure=sure), Scripted(again, lang="heb"))
         return count, [w.text for w in line.words]
 
+    def test_a_broken_digit_needs_three_matching_readings_of_the_original(self):
+        for third in ("5", "S"):
+            image, line = self.line([("*)", 345, 390)], mark=("5", 366, 96))
+            ImageDraw.Draw(image).rectangle((366, 109, 382, 110), fill=236)
+            found = note_marks.look(image, with_note(line, "5"), Scripted("5", "5", third), Scripted("נפתח", lang="heb"))
+            if third == "S":
+                self.assertFalse(found)
+                continue
+            mark, = found[0]
+            text = "הגן נפתח )"
+            edited = note_marks.carry(text, mark)
+            self.assertEqual(edited, "הגן נפתח 5)")
+            self.assertTrue(note_marks._only_number(text, edited, mark))
+            self.assertEqual(line.words[-1].text, "*)")
+
     def test_the_bracket_is_seen_and_a_straight_letter_is_not_one(self):
         for text, wanted in (("(", True), ("l", False), (")", False)):
             image = Image.new("L", (80, 80), 236)
@@ -477,6 +492,49 @@ class CarryTest(unittest.TestCase):
         self.assertEqual(self.carry("הגן 301945.", " 30.", before="הגן 1945", after=""), "הגן 1945 30.")
         self.assertEqual(self.carry("הגן 1945 ראה", "30", before="הגן 1945"), "הגן 1945 30 ראה")
 
+    def test_a_note_already_in_the_neighboring_digits_is_not_repeated(self):
+        for figure in ("71993", "19937", "771993", "199377"):
+            number = "7" * (len(figure) - 4)
+            self.assertIsNone(self.carry(f"הגן {figure} ראה", " " + number, before="הגן " + figure))
+        self.assertEqual(self.carry("הגן 2001 ראה", " 1", before="הגן 2001"), "הגן 2001 1 ראה")
+
+    def test_an_adjacent_number_can_share_a_digit_with_a_separate_mark(self):
+        for figure in ("37", "73", "777", "12347", "72345"):
+            with self.subTest(figure=figure):
+                image, line = page([FIRST, (figure, 400, figure)], [("7", 381, 96)])
+                mark, = note_marks.look(image, with_note(line, "7"), Scripted("7"), Scripted(figure, lang="heb"))[0]
+                self.assertEqual(note_marks.carry(line.text, mark), line.text + " 7")
+                self.assertIsNone(note_marks.carry(line.text, mark._replace(separate=())))
+                self.assertIsNone(note_marks.carry(line.text + " 7", mark))
+
+    def test_only_a_confirmed_year_split_can_pass_the_page_guard(self):
+        image, line = page([FIRST, ("21993", 400, "1993")], [("2", 380, 96)])
+        line.words[1].bbox[0] = 378.0
+        mark, = note_marks.look(image, with_note(line, "2"), Scripted("2"), Scripted("1993", lang="heb"))[0]
+        old, new = "הגן 21993.", "הגן 1993 2."
+        self.assertEqual(note_marks.carry(old, mark), new)
+        self.assertTrue(note_marks._only_number(old, new, mark))
+        for other in (mark._replace(sure=False), mark._replace(beside_four=False), mark._replace(opening=True),
+                      mark._replace(before="הגן1992")):
+            self.assertFalse(note_marks._only_number(old, new, other))
+        for changed in ("הגן 1993 2", "הגן 1994 2.", "הגן 1993 2 2.", "גן 1993 2."):
+            self.assertFalse(note_marks._only_number(old, changed, mark))
+        for prefix, suffix in (("1", ""), ("3.", ""), ("", "%"), ("", ".50")):
+            self.assertFalse(note_marks._only_number(f"הגן {prefix}21993{suffix}", f"הגן {prefix}1993 2{suffix}", mark))
+
+    def test_a_short_or_distant_group_is_not_a_four_digit_year(self):
+        for ink, x in (("199", 400), ("1993", 460)):
+            image, line = page([FIRST, ("1993", x, ink)], [("2", 380, 96)])
+            marks = note_marks.find(image, line)
+            self.assertTrue(marks)
+            self.assertFalse(marks[0].beside_four)
+
+    def test_a_number_already_separated_or_at_the_other_edge_stays_once(self):
+        self.assertIsNone(self.carry("הגן 1993 7 ראה", " 7", before="הגן 1993"))
+        self.assertIsNone(self.carry("הגן 19937 ראה", " 7", before="הגן 1993"))
+        self.assertIsNone(self.carry("הגן נפתח 71993", " 7", after="71993"))
+        self.assertEqual(self.carry("71993 הגן נפתח ראה", " 7", before="71993 הגן נפתח"), "71993 הגן נפתח 7 ראה")
+
     def test_an_apostrophe_before_a_separate_number_stays_with_the_word(self):
         self.assertEqual(self.carry("הגן נפתח' ראה", " 1)"), "הגן נפתח' 1) ראה")
 
@@ -541,6 +599,21 @@ class PageOrderTest(unittest.TestCase):
                   block("ועל השבילים.", 910)]
         return Document("0" * 64, 1, "pdf", "test", pages=[page], blocks=blocks)
 
+    def test_a_year_split_and_a_broken_bracket_keep_the_other_lines_in_place(self):
+        doc = self.book()
+        first, second = doc.blocks[:2]
+        first.text = first.lines[0].text = "הגן 21993."
+        first.lines[0]._raised = (note_marks.Raised("הגן1993", "", " 2", beside_four=True),)
+        image, line = ClosedNumberTest().line([("*)", 345, 390)], mark=("5", 366, 96))
+        ImageDraw.Draw(image).rectangle((366, 109, 382, 110), fill=236)
+        second.text = second.lines[0].text = "הגן נפתח )"
+        second.lines[0]._raised = tuple(note_marks.look(image, with_note(line, "5"), Scripted("5"), Scripted("נפתח", lang="heb"))[0])
+        doc.blocks[2].lines[0]._raised = ()
+        note_marks.apply(doc)
+        self.assertEqual([b.text for b in doc.blocks], ["הגן 1993 2.", "הגן נפתח 5)", "ראו בספר", "על עצי הגן", "ועל השבילים."])
+        self.assertEqual(doc.pages[0].signals["ocr_note_marks_read"], 2)
+        self.assertEqual(doc.pages[0].coverage["chars_ocr"], 61)  # the separating space adds no ink
+
     def test_the_last_line_of_a_note_does_not_come_before_its_opening(self):
         from io import BytesIO
 
@@ -562,6 +635,116 @@ class PageOrderTest(unittest.TestCase):
         self.assertEqual(doc.pages[0].signals["ocr_note_marks_read"], 2)
         self.assertEqual(doc.pages[0].coverage["chars_ocr"], 62)
         self.assertEqual([b.lines[0].text for b in doc.blocks], [b.text for b in doc.blocks])
+
+    def assert_only_body_call(self, doc, unchanged):
+        self.assertEqual(doc.blocks[0].text, "הגן נפתח7")
+        self.assertEqual([b.text for b in doc.blocks[1:]], unchanged)
+        self.assertEqual(doc.pages[0].signals["ocr_note_marks_read"], 1)
+
+    def test_an_unrelated_restart_does_not_veto_a_note(self):
+        for next_column in (True, False):
+            doc = self.book()
+            last = doc.blocks[-1]
+            last.text = last.lines[0].text = "1) הפרק הבא"
+            if next_column:
+                last.lines[0].bbox = [10, 910, 150, 925]
+            else:
+                near = doc.blocks[3]
+                near.text = near.lines[0].text = "8) על עצי הגן"
+            note_marks.apply(doc)
+            self.assertEqual(doc.blocks[2].text, "7 ראו בספר")
+            self.assertEqual(doc.pages[0].signals["ocr_note_marks_read"], 2)
+
+    def test_a_list_or_a_number_in_a_continuation_keeps_the_call(self):
+        for index, text in ((1, "10. פריט"), (3, "2 שנים אחר כך")):
+            doc = self.book()
+            line = doc.blocks[index].lines[0]
+            doc.blocks[index].text = line.text = text
+            line.bbox = [80, 650 + 80 * index, 450, 665 + 80 * index]
+            before = [b.text for b in doc.blocks[1:]]
+            note_marks.apply(doc)
+            self.assert_only_body_call(doc, before)
+
+    def test_a_confirmed_preceding_label_separates_notes_from_distant_lists(self):
+        for suffix in ("", ":", ")"):
+            doc = self.book()
+            for index, text, top in ((1, "2. סעיף", 620), (2, "1 ראו בספר", 870),
+                                     (3, suffix + " על עצי הגן", 890), (4, "2 המדור", 980)):
+                block = doc.blocks[index]
+                line = block.lines[0]
+                block.text = line.text = text
+                line.bbox = [80, top, 450, top + 15]
+            doc.blocks[2].lines[0]._raised = (note_marks.Raised("", "ראובספר", "1", opening=True),)
+            doc.blocks[3].lines[0]._raised = (note_marks.Raised("", "עלעציהגן", "2", opening=True),)
+            note_marks.apply(doc)
+            self.assertEqual(doc.blocks[3].text, "2" + suffix + " על עצי הגן")
+            self.assertEqual(doc.blocks[1].text, "2. סעיף")
+            self.assertEqual(doc.blocks[4].text, "2 המדור")
+
+    def test_conflicting_openings_do_not_erase_a_body_call(self):
+        for number in ("7", "6", "8"):
+            with self.subTest(number=number):
+                doc = self.book()
+                doc.blocks[3].lines[0]._raised = (note_marks.Raised("", "עלעציהגן", number, opening=True),)
+                before = [b.text for b in doc.blocks[1:]]
+                note_marks.apply(doc)
+                if number == "8":
+                    self.assertEqual(doc.blocks[3].text, "8 על עצי הגן")
+                    self.assertEqual(doc.pages[0].signals["ocr_note_marks_read"], 3)
+                else:
+                    self.assert_only_body_call(doc, before)
+
+    def test_an_existing_label_counts_even_without_a_raised_candidate(self):
+        for label in ("7)", "[7]", "7", "(6)", "5) מראה מקום. 7)", "8) ראו גם. 7)", "\u200f7)"):
+            with self.subTest(label=label):
+                doc = self.book()
+                last = doc.blocks[-1]
+                last.lines[0].text = last.text = label + " ועל השבילים."
+                before = [b.text for b in doc.blocks[1:]]
+                note_marks.apply(doc)
+                self.assert_only_body_call(doc, before)
+
+    def test_a_label_between_existing_notes_and_a_body_call_can_agree(self):
+        doc = self.book()
+        for index, text in ((2, "6) ראו בספר"), (4, "8) ועל השבילים.")):
+            block = doc.blocks[index]
+            block.lines[0].text = block.text = text
+            block.lines[0]._raised = ()
+        doc.blocks[3].lines[0]._raised = (note_marks.Raised("", "עלעציהגן", "7", opening=True),)
+        note_marks.apply(doc)
+        self.assertEqual([b.text for b in doc.blocks[2:]], ["6) ראו בספר", "7 על עצי הגן", "8) ועל השבילים."])
+        self.assertEqual(doc.blocks[0].text, "הגן נפתח7")
+
+    def test_a_citation_and_a_bare_folio_in_another_margin_are_not_openings(self):
+        doc = self.book()
+        note = doc.blocks[2]
+        note.text = note.lines[0].text = "ראו בספר (עמוד 7)"
+        note.lines[0]._raised = (note_marks.Raised("", "ראובספרעמוד7", "7", opening=True),)
+        last = doc.blocks[-1]
+        last.text = last.lines[0].text = "3 המדור"
+        last.lines[0].bbox = [10, 960, 50, 971]
+        note_marks.apply(doc)
+        self.assertEqual(doc.blocks[2].text, "7 ראו בספר (עמוד 7)")
+        self.assertEqual(doc.pages[0].signals["ocr_note_marks_read"], 2)
+
+    def test_existing_bare_label_across_columns_still_vetoes_a_duplicate(self):
+        doc = self.book()
+        last = doc.blocks[-1]
+        last.text = last.lines[0].text = "7 הערה נוספת"
+        last.lines[0].bbox = [10, 910, 150, 925]
+        before = [b.text for b in doc.blocks[1:]]
+        note_marks.apply(doc)
+        self.assert_only_body_call(doc, before)
+
+    def test_a_second_note_in_the_same_line_counts_too(self):
+        doc = self.book()
+        note = doc.blocks[2]
+        note.lines[0].text = note.text = "6) ראו בספר. 7) ראו גם"
+        note.lines[0]._raised = ()
+        doc.blocks[3].lines[0]._raised = (note_marks.Raised("", "עלעציהגן", "7", opening=True),)
+        before = [b.text for b in doc.blocks[1:]]
+        note_marks.apply(doc)
+        self.assert_only_body_call(doc, before)
 
     def test_a_label_after_the_first_word_cancels_the_whole_page(self):
         for opening in (True, False):

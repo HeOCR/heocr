@@ -1,0 +1,1 @@
+- On Hebrew scans, HeOCR can recover a broken note digit beside a closing bracket and separate a raised mark from a year. A doubtful note label can stay missing without hiding other marks. A figure in its own box can share a digit with a raised mark. Ambiguous digits can remain joined.
