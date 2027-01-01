@@ -1019,6 +1019,13 @@ print(doc.text)
 
 `join_paragraphs=False` (`--no-join-paragraphs`) keeps every line as it was read (by Tesseract or from the text layer), one to a line, in all three views.
 
+**Underlines in Word.** On scanned Hebrew print, Word output shows likely underlines
+by default. The reader looks for a thin, detached stroke below a word. A line in a
+form or a table can still fool it. Use `--no-scan-underline` or
+`extract(source, scan_underline=False)` to disable this automatic formatting.
+It does not change Markdown, plain text or JSON. The separate label option below
+still applies if you request it.
+
 **Speaker labels on scans.** Try `heocr minutes.pdf --scan-emphasis -o minutes.docx` or
 `extract(source, scan_emphasis=True)`. In Word and Markdown, this shows likely emphasis
 on short Hebrew labels such as a name before a colon. A detached line below a word
@@ -1103,6 +1110,7 @@ The options, all keyword-only:
 | `tesseract` | found | The Tesseract program, when it is not on the `PATH` |
 | `ocr_model` | `"modern-documents"` | The command line's default, the model `heocr-tess-modern-v1.0`. When its file is not installed, stock Tesseract reads and the document says `routed_model_unavailable`. With a fast-mix `profile`, `ocr_router` or `ocr_capture_type`, and with `profile="phone-specialist"` on the photos it applies to, the default is `heocr_modern_v1`, the model they are built on. Choose `"heb"`, `"stock"` or `None` to select stock explicitly, or pass a local `.traineddata` path. |
 | `force_ocr` | `False` | Read every PDF page by OCR, its text layer ignored (`--force-ocr`); flags each page `ocr_forced`. Needs `ocr` |
+| `scan_underline` | `True` | Show likely underlines on scanned Hebrew words in Word (`--no-scan-underline` to disable) |
 | `scan_emphasis` | `False` | Estimate bold and underlining in short Hebrew OCR labels in Word and Markdown (`--scan-emphasis`) |
 | `check_numbers` | `None` | The second reading of numbers (below) |
 | `repairs` | `True` | `False` turns every repair rule off: the text exactly as extracted |

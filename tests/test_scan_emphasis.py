@@ -38,6 +38,20 @@ def _page(label, *, thickness=3, rule=None, confidence=90, rows=5, heavy_rest=Fa
     return image, doc, sources
 
 
+def _room(label, **options):
+    """Leave white space around the first line for nearby rules and a denominator."""
+    image, doc, sources = _page(label, **options)
+    canvas = Image.new("L", (760, 600), 255)
+    canvas.paste(image.crop((0, 0, 600, 50)), (80, 50))
+    canvas.paste(image.crop((0, 50, 600, 420)), (80, 200))
+    for i, block in enumerate(doc.blocks):
+        for word in sources[id(block.lines[0])].words:
+            x, y, r, b = word.bbox
+            dy = 150 if i else 50
+            word.bbox[:] = [x + 80, y + dy, r + 80, b + dy]
+    return canvas, doc, sources
+
+
 def _xml(doc):
     with ZipFile(BytesIO(doc.to_docx())) as package:
         return ET.fromstring(package.read("word/document.xml"))
@@ -50,7 +64,70 @@ def _marked(label="דנה שמש:", **options):
 
 
 class ScanEmphasis(unittest.TestCase):
-    def test_switch_is_opt_in(self):
+    def test_scan_underlines_are_word_only(self):
+        self.assertTrue(_parser().parse_args(["input.png"]).scan_underline)
+        self.assertFalse(_parser().parse_args(["--no-scan-underline", "input.png"]).scan_underline)
+        data = BytesIO()
+        Image.new("L", (80, 80), 255).save(data, "PNG")
+        self.assertTrue(extract(data.getvalue(), ocr=False)._scan_underline)
+        self.assertFalse(extract(data.getvalue(), ocr=False, scan_underline=False)._scan_underline)
+        image, doc, sources = _room("הפרק הראשון", rule=31)
+        before = doc.text, doc.markdown, doc.to_json()
+        mark(image, doc.blocks, sources, emphasis=False, underline=True)
+        self.assertEqual(before, (doc.text, doc.markdown, doc.to_json()))
+        tree = _xml(doc)
+        self.assertEqual(len(tree.findall(".//{*}u")), 1)
+        self.assertFalse(tree.findall(".//{*}bCs"))
+        image, doc, sources = _room("דנה שמש:", rule=31)
+        mark(image, doc.blocks, sources, emphasis=True, underline=True)
+        self.assertIn("<u>דנה</u>", doc.markdown)
+        self.assertEqual(len(_xml(doc).findall(".//{*}u")), 1)
+
+    def test_default_skips_structural_rules(self):
+        for detail in ("fraction", "columns", "wide", "frame"):
+            with self.subTest(detail=detail):
+                image, doc, sources = _room("מילים נוספות", rule=31)
+                draw = ImageDraw.Draw(image)
+                x, y, _, _ = sources[id(doc.blocks[0].lines[0])].words[0].bbox
+                if detail == "fraction":
+                    for dx in (18, 28, 38):
+                        draw.rectangle((x + dx, y + 40, x + dx + 3, y + 62), fill=0)
+                elif detail == "columns":
+                    draw.rectangle((x - 74, y + 31, x - 14, y + 32), fill=0)
+                elif detail == "wide":
+                    draw.rectangle((x - 40, y + 31, x + 95, y + 32), fill=0)
+                else:
+                    draw.rectangle((x - 7, y - 6, x + 66, y + 32), outline=0, width=2)
+                mark(image, doc.blocks, sources, emphasis=False, underline=True)
+                self.assertFalse(_xml(doc).findall(".//{*}u"))
+
+    def test_one_fraction_bar_crosses_two_recognized_words(self):
+        image, doc, sources = _room("סכום ממוצע")
+        draw = ImageDraw.Draw(image)
+        first, last = sources[id(doc.blocks[0].lines[0])].words
+        left, right = last.bbox[0], first.bbox[2]
+        y = first.bbox[3] + 3
+        draw.rectangle((left, y, right - 1, y + 1), fill=0)
+        mark(image, doc.blocks, sources, emphasis=False, underline=True)
+        self.assertEqual(len(_xml(doc).findall(".//{*}u")), 2)
+        doc.blocks[0].lines[0]._scan_emphasis = ()
+        middle = (left + right) // 2
+        draw.rectangle((middle - 3, y + 9, middle + 3, y + 25), fill=0)
+        mark(image, doc.blocks, sources, emphasis=False, underline=True)
+        self.assertFalse(_xml(doc).findall(".//{*}u"))
+
+    def test_label_option_and_word_default_are_independent(self):
+        for emphasis, underline in ((False, False), (True, False), (False, True), (True, True)):
+            image, doc, sources = _room("דנה שמש:", thickness=5)
+            mark(image, doc.blocks, sources, emphasis=emphasis, underline=underline)
+            self.assertEqual(bool(_xml(doc).findall(".//{*}bCs")), emphasis)
+            self.assertEqual("**" in doc.markdown, emphasis)
+            image, doc, sources = _room("בקשה חדשה", rule=31)
+            mark(image, doc.blocks, sources, emphasis=emphasis, underline=underline)
+            self.assertEqual(bool(_xml(doc).findall(".//{*}u")), underline)
+            self.assertNotIn("<u>", doc.markdown)
+
+    def test_label_switch_is_opt_in(self):
         self.assertFalse(_parser().parse_args(["input.png"]).scan_emphasis)
         self.assertTrue(_parser().parse_args(["--scan-emphasis", "input.png"]).scan_emphasis)
         data = BytesIO()

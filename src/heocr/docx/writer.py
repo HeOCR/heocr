@@ -234,7 +234,7 @@ def _runs(text: str, rtl_paragraph: bool, bold: bool = False, points: int = 12, 
         props = []
         if bold or style == "bold":
             props.append("<w:b/><w:bCs/>")
-        if style == "underline":
+        if style in ("underline", "word-underline"):
             props.append('<w:u w:val="single"/>')
         if points != 12:
             props.append(f'<w:sz w:val="{points * 2}"/><w:szCs w:val="{points * 2}"/>')

@@ -182,6 +182,8 @@ def _md_block(block: "Block") -> str:
     label = block.label
     text = _md_with_refs(block.text, block.note_refs)
     for start, end, style in reversed(_emphasis(block)):
+        if style == "word-underline":
+            continue
         left, right = ("**", "**") if style == "bold" else ("<u>", "</u>")
         text = text[:start] + left + text[start:end] + right + text[end:]
     if label and _MD_LIST_MARKER.match(label):

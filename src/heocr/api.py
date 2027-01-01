@@ -164,6 +164,7 @@ def extract(
     phone_model_sha256: str | None = None,
     force_ocr: bool = False,
     scan_emphasis: bool = False,
+    scan_underline: bool = True,
     crnn_model: str | os.PathLike[str] | None = None,
     crnn_sha256: str | None = None,
     crnn_convention: str | None = None,
@@ -407,6 +408,9 @@ def extract(
     hint for 72 DPI JPEGs with unread ink. Declare a phone capture when metadata is unavailable.
     ``force_ocr`` reads every PDF page by OCR, its text layer ignored (flag ``ocr_forced``): a workaround
     for a text layer heocr reads badly. It needs ``ocr``.
+    Word shows likely underlines on scanned Hebrew print by default. Pass
+    ``scan_underline=False`` to turn off these automatic hints. This does not disable
+    the separate label option or change Markdown, plain text or the record.
     ``scan_emphasis=True`` estimates bold and underlining in short Hebrew labels before a colon
     on scanned print for Word and Markdown. It can miss words or mistake larger letters for bold.
     It does not change the text, identify speakers or add headings.
@@ -834,6 +838,7 @@ def extract(
     if hybrid is not None:
         doc.options["ocr"]["hybrid"] = hybrid.record
     doc._scan_emphasis = scan_emphasis
+    doc._scan_underline = scan_underline
     if force_ocr:
         doc.options["force_ocr"] = True
     if reading_order not in ("network", "rules"):

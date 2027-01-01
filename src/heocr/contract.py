@@ -378,6 +378,7 @@ class Document:
     # Layout roles can reorder the structured record. Keep the original
     # blocks for the plain text view, without adding an extra payload.
     _plain_blocks: tuple[Block, ...] | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _scan_underline: bool = field(default=True, repr=False, compare=False, kw_only=True)
     _scan_emphasis: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _literal_labels: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _pptx_text_boxes: bool = field(default=False, repr=False, compare=False, kw_only=True)
