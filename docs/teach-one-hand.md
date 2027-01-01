@@ -40,7 +40,36 @@ the versioned ONNX file and the accompanying
 `heocr_lines_handwriting.alphabet.json` and
 `heocr_lines_handwriting.priors.json.gz`. The files must match their pins.
 No reader is downloaded. Unsupported characters, duplicate images, empty
-crops and incompatible updates raise errors. Do not silently change the text.
+crops and damaged updates raise errors. Do not silently change the text.
+
+## Keep your corrected lines
+
+Saving `hand.bin` also saves `hand.bin.lines` beside it. This second file
+contains the line pictures in grayscale, your exact text and page IDs,
+including the lines held aside. Both files stay on your computer. Use a
+private folder outside cloud sync. Move them together and delete both
+when you want to forget the hand. Saving refuses to overwrite either file.
+
+A new reader needs a short teaching session, even if it knows the same
+letters. Opening an earlier reader's update gives a `ReaderChangedWarning`
+and uses the standard reader. Show that warning to the person. Never claim
+a personal reader is active after this warning.
+
+With the new reader installed, run one command in that folder.
+
+```sh
+python -m heocr.handwriting_adaptation hand.bin new-hand.bin
+```
+
+The command checks the new result on lines kept aside and saves it only
+if it wins. It never turns it on. Check the comparison and preview another
+page before using the new update. Keep the old files until then.
+
+In Python, `reteach("hand.bin")` returns a fresh comparison just like
+`teach(examples)`. Only the companion file is needed. For older updates
+saved without one, pass the original pictures and corrections to `teach`.
+An application that already saves scans, line boxes and corrected text
+can also recreate the examples from those records.
 
 Keep the update private, off synced storage and scoped to this collection.
 Its binary contents are projection coefficients, a reader hash, a format

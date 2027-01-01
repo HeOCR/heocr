@@ -2,6 +2,8 @@
 
 Nothing is installed globally. Compare the held lines before choosing to keep
 the update. Use a new standard reader to leave the collection.
+Keep the corrected lines beside the update. A new reader needs a short
+teaching session with those lines. Call reteach(path) to repeat it locally.
 """
 
 from __future__ import annotations
@@ -11,13 +13,14 @@ import hashlib
 import os
 from pathlib import Path
 from typing import Iterable, Literal
+import warnings
 
 import numpy as np
 from PIL import Image
 
 from .images import frame_count
 from .models import HANDWRITING_READER, bundled_dir, locate
-from .ocr import _handwriting_fit
+from .ocr import _handwriting_examples, _handwriting_fit
 from .ocr.bidi import display
 from .ocr.handwriting_lines import ALPHABET_SHA256, PRIORS_SHA256
 from .ocr.handwriting_reader import HandwritingLineReader, STRIDE, line_pixels
@@ -29,7 +32,8 @@ _LOCAL = {
 }
 _LOCAL_PRIORS = "5d68e8035eed29985d57ce0ee7a6382851083e25cd6a689ac648f0cfabd2e4cc"
 _FEATURE = "/norm/LayerNormalization_output_0"
-_SHAPE = (513, 55)
+# These local exports retain their own alphabet when the bundled reader changes.
+_LOCAL_ALPHABET = "d00ffb524423761a8aebeccce8be07ecda30cedbfb198c4b89428ef2526f5668"
 _MAGIC = b"HeOCR-hand\x01"
 
 
@@ -39,6 +43,10 @@ class Correction:
     image: Image.Image
     text: str
     page: str | None = None
+
+
+class ReaderChangedWarning(UserWarning):
+    """The personal update could not be applied. The standard reader is in use."""
 
 
 @dataclass(frozen=True)
@@ -54,22 +62,28 @@ class Comparison:
     doubtful: tuple[int, ...] = ()
     warnings: tuple[str, ...] = ()
     update: bytes | None = field(default=None, repr=False)
+    _examples: bytes | None = field(default=None, repr=False, compare=False)
 
-    def save(self, path: str | Path) -> None:
-        """Write one new private file only after a strict win. Never overwrite a reader."""
+    def save(self, path: str | os.PathLike[str]) -> None:
+        """Save a winning update and its private pictures and text in path.lines.
+
+        Keep both files on this computer. A new reader needs a short teaching
+        session with the saved lines. Neither file will be overwritten.
+        """
         if self.update is None:
             raise ValueError("No winning update to save")
-        with open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as stream:
-            stream.write(self.update)
+        if self._examples is None:
+            raise ValueError("No corrected lines to save")
+        _handwriting_examples.save(path, self.update, self._examples)
 
 
 def _files(name, directory):
     if name == _DEFAULT:
         model = locate(HANDWRITING_READER) if directory is None else Path(directory) / (name + ".onnx")
-        return model, bundled_dir(), HANDWRITING_READER.sha256, PRIORS_SHA256
+        return model, bundled_dir(), HANDWRITING_READER.sha256, ALPHABET_SHA256, PRIORS_SHA256
     if name not in _LOCAL or directory is None:
         raise ValueError("Expected the bundled reader or a supported reader with its local model directory")
-    return Path(directory) / (name + ".onnx"), Path(directory), _LOCAL[name], _LOCAL_PRIORS
+    return Path(directory) / (name + ".onnx"), Path(directory), _LOCAL[name], _LOCAL_ALPHABET, _LOCAL_PRIORS
 
 
 def _expose_features(model: bytes, pin: str) -> bytes:
@@ -97,10 +111,18 @@ class _Personal(HandwritingLineReader):
         self.session = ort.InferenceSession(_expose_features(model.read_bytes(), pin),
                                             sess_options=options, providers=["CPUExecutionProvider"])
 
+        outputs = {item.name: item.shape for item in self.session.get_outputs()}
+        classes = outputs["logprobs"][-1]  # includes the CTC blank
+        width = outputs[_FEATURE][-1]
+        if classes != len(self.chars) or not isinstance(width, int) or width < 1:
+            raise ValueError("Unexpected handwriting projection shape")
+        self.projection_shape = (width + 1, classes)  # final row holds the bias
+
     def features(self, pixels):
         scores, hidden = self.session.run(["logprobs", _FEATURE], {"pixels": pixels})
         frames = pixels.shape[-1] // STRIDE
-        if scores.shape != (1, frames, _SHAPE[1]) or hidden.shape != (1, frames, _SHAPE[0] - 1):
+        rows, classes = self.projection_shape
+        if scores.shape != (1, frames, classes) or hidden.shape != (1, frames, rows - 1):
             raise ValueError("Unexpected handwriting projection shape")
         return scores[0], hidden[0]
 
@@ -110,11 +132,11 @@ class _Personal(HandwritingLineReader):
 
 
 def _reader(files, personal):
-    model, data, pin, prior = files
+    model, data, pin, alphabet, prior = files
     cls = _Personal if personal else HandwritingLineReader
     obj = cls(model, data / "heocr_lines_handwriting.alphabet.json",
               data / "heocr_lines_handwriting.priors.json.gz", model_sha256=pin,
-              alphabet_sha256=ALPHABET_SHA256, priors_sha256=prior)
+              alphabet_sha256=alphabet, priors_sha256=prior)
     if personal:
         obj.expose(model, pin)
     return obj
@@ -125,28 +147,44 @@ def _pack(change, pin):
     return body + hashlib.sha256(body).digest()
 
 
-def _unpack(path, pin):
-    header = _MAGIC + bytes.fromhex(pin)
-    size = len(header) + 4 * _SHAPE[0] * _SHAPE[1] + 32
+def _load_personal(path, files):
+    header = _MAGIC + bytes.fromhex(files[2])
     with Path(path).open("rb") as stream:
+        prefix = stream.read(len(header))
+        if len(prefix) != len(header) or not prefix.startswith(_MAGIC):
+            raise ValueError("Invalid handwriting update")
+        # Check identity before exposing any features or interpreting the old
+        # projection. Even two readers with equal dimensions can differ.
+        if prefix != header:
+            return None
+        result = _reader(files, True)
+        rows, classes = result.projection_shape
+        size = 4 * rows * classes + 32
         data = stream.read(size + 1)
-    if len(data) != size or not data.startswith(header) or hashlib.sha256(data[:-32]).digest() != data[-32:]:
-        raise ValueError("Invalid update or wrong handwriting reader")
-    change = np.frombuffer(data[len(header):-32], dtype="<f4").reshape(_SHAPE)
+    if len(data) != size or hashlib.sha256(header + data[:-32]).digest() != data[-32:]:
+        raise ValueError("Invalid handwriting update")
+    change = np.frombuffer(data[:-32], dtype="<f4").reshape(rows, classes)
     if not np.isfinite(change).all() or np.abs(change).max() > 10:
         raise ValueError("Invalid handwriting coefficients")
-    return change
+    result.change = change
+    return result
 
 
 def open_reader(reader: str = _DEFAULT, *, update: str | Path | None = None,
                 model_dir: str | Path | None = None) -> HandwritingLineReader:
-    """Open a fresh line reader. Omit update to use the unmodified standard reader."""
+    """Open a fresh reader. An earlier reader's file warns and uses the standard reader.
+
+    Keep your corrected lines and call reteach(path) when the reader changes.
+    """
     files = _files(reader, model_dir)
     if update is None:
         return _reader(files, False)
-    change = _unpack(update, files[2])
-    result = _reader(files, True)
-    result.change = change
+    result = _load_personal(update, files)
+    if result is None:
+        warnings.warn("This hand was taught on an earlier reader, so the standard reader is in use "
+                      "until you teach the hand again from your corrected lines.",
+                      ReaderChangedWarning, stacklevel=2)
+        return _reader(files, False)
     return result
 
 
@@ -216,6 +254,7 @@ def teach(corrections: Iterable[Correction], reader: str = _DEFAULT, *,
           model_dir: str | Path | None = None) -> Comparison:
     """Compare on reserved corrections. No file is written or activated automatically.
 
+    Keep your corrected lines. A new reader needs a short new teaching session.
     A wrong transcription or a mixture of hands cannot reliably be identified
     from a picture. Always show warnings and offer a preview on another page.
     """
@@ -252,4 +291,45 @@ def teach(corrections: Iterable[Correction], reader: str = _DEFAULT, *,
     verdict = "personal" if adapted < standard else "standard" if adapted > standard else "tie"
     update = _pack(personal.change, files[2]) if verdict == "personal" else None
     return Comparison(verdict, taught, held, standard, adapted, characters, worse=tuple(worse),
-                      doubtful=doubtful, warnings=warnings, update=update)
+                      doubtful=doubtful, warnings=warnings, update=update,
+                      _examples=_handwriting_examples.snapshot(lines) if update else None)
+
+
+def reteach(path: str | Path, reader: str = _DEFAULT, *, model_dir: str | Path | None = None) -> Comparison:
+    """Teach the current reader again from path.lines, entirely on this computer.
+
+    Pass the old update's path. Review the fresh comparison before saving to a
+    new path. The earlier reader and its coefficients are never needed.
+    """
+    rows = (Correction(*row) for row in _handwriting_examples.restore(path))
+    return teach(rows, reader, model_dir=model_dir)
+
+
+def _main(argv=None):
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Keep your corrected lines with your personal reader. "
+                    "A new reader needs a short teaching session using those lines on this computer.")
+    parser.add_argument("previous", help="old update path, with its .lines file beside it")
+    parser.add_argument("new", help="new private path for a winning update and its corrected lines")
+    args = parser.parse_args(argv)
+    try:
+        result = reteach(args.previous)
+        if result.verdict == "insufficient":
+            parser.error("Correct at least five different lines.")
+        print(f"On the lines kept aside, the standard reader made {result.standard_errors} errors "
+              f"and the personal reader made {result.personal_errors}.")
+        if result.worse or result.doubtful:
+            print("Review the corrections and any lines that got worse before using this reader.")
+        if result.verdict == "personal":
+            result.save(args.new)
+            print("Saved locally. Preview another page before choosing this reader.")
+        else:
+            print("Keep the standard reader. No files were saved.")
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    _main()

@@ -1,6 +1,8 @@
 """Offline synthetic lines. No released weights, outside text or downloads."""
 import hashlib
 import itertools
+import os
+from types import SimpleNamespace
 from pathlib import Path
 import tempfile
 import unittest
@@ -53,15 +55,20 @@ class GradientTests(unittest.TestCase):
 
 class TinyReader:
     chars = ['', 'ה', 'א']
+    width = 32
+
+    @property
+    def projection_shape(self):
+        return (self.width + 1, len(self.chars))
 
     def __init__(self, personal):
         self.personal = personal
 
     def features(self, pixels):
         # The projected letter initially loses to a blank. The update can move it.
-        lp = np.full((1, 55), -20, np.float32)
+        lp = np.full((1, len(self.chars)), -20, np.float32)
         lp[0, :2] = [-.6, -.8]
-        return lp, np.ones((1, 512), np.float32)
+        return lp, np.ones((1, self.width), np.float32)
 
     def read(self, image):
         lp, x = self.features(None)
@@ -103,10 +110,8 @@ class ComparisonTests(unittest.TestCase):
             result.save(self.path)
         self.assertEqual(hand.open_reader(update=self.path).read(line(8))[0], 'ה')
         self.assertEqual(hand.open_reader().read(line(8))[0], '')
-        with self.assertRaises(ValueError):
-            hand._unpack(self.path, 'cd' * 32)
         for data in (result.update[:-1], result.update + b'x', b'garbage',
-                     hand._pack(np.full(hand._SHAPE, np.nan), 'ab' * 32)):
+                     hand._pack(np.full(TinyReader(False).projection_shape, np.nan), 'ab' * 32)):
             self.path.write_bytes(data)
             with self.assertRaises(ValueError):
                 hand.open_reader(update=self.path)
@@ -150,3 +155,86 @@ class ComparisonTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 result.save(self.path)
             self.assertFalse(self.path.exists())
+
+    def test_saved_examples_are_private_and_reteach_without_old_weights(self):
+        result = hand.teach(self.lines)
+        self.lines[0].image.paste(0, (0, 0, 80, 40))
+        result.save(self.path)
+        examples = self.path.with_name('hand.bin.lines')
+        if os.name == "posix":
+            for file in (self.path, examples):
+                self.assertEqual(file.stat().st_mode & 0o077, 0)
+        self.path.unlink()
+        again = hand.reteach(self.path)
+        self.assertEqual(again.update, result.update)
+        self.assertEqual(again.held, result.held)
+        self.assertEqual(again.taught, result.taught)
+        with self.assertRaises(FileExistsError):
+            again.save(self.path)
+        self.assertFalse(self.path.exists())
+        examples.write_bytes(examples.read_bytes()[:-1])
+        with self.assertRaisesRegex(ValueError, "damaged"):
+            hand.reteach(self.path)
+        examples.unlink()
+        with self.assertRaisesRegex(ValueError, "original corrections"):
+            hand.reteach(self.path)
+
+    def test_other_reader_warns_and_keeps_standard_even_at_same_size(self):
+        result = hand.teach(self.lines)
+        result.save(self.path)
+        for alphabet in (TinyReader.chars, [*TinyReader.chars, '(', ')', ':', ';', '/', '%']):
+            with patch.object(TinyReader, "chars", alphabet), patch.object(
+                    hand, "_files", return_value=(None, None, 'cd' * 32, None)):
+                with self.assertWarnsRegex(hand.ReaderChangedWarning,
+                                           "earlier reader.*teach the hand again from your corrected lines"):
+                    current = hand.open_reader(update=self.path)
+                self.assertFalse(current.personal)
+                self.assertEqual(current.read(line(6)), hand.open_reader().read(line(6)))
+                fresh = hand.reteach(self.path)
+                new = self.path.with_name("new" + str(len(alphabet)))
+                fresh.save(new)
+                learned = hand.open_reader(update=new)
+                self.assertEqual(learned.change.shape, (TinyReader.width + 1, len(alphabet)))
+                self.assertEqual(learned.read(line(6))[0], 'ה')
+        self.assertEqual(self.path.read_bytes(), result.update)
+
+    def test_invented_model_gets_both_dimensions_from_onnx(self):
+        features = np.ones((1, 2, 7), np.float32)
+        scores = np.ones((1, 2, 4), np.float32)
+        reader = object.__new__(hand._Personal)
+        reader.chars = ['', 'א', 'ב', 'ה']
+        with patch('heocr._onnx.runtime') as runtime, patch.object(hand, '_expose_features'):
+            session = runtime.return_value.InferenceSession.return_value
+            session.get_outputs.return_value = [
+                SimpleNamespace(name=hand._FEATURE, shape=[1, "frames", 7]),
+                SimpleNamespace(name="logprobs", shape=[1, "frames", 4])]
+            session.run.return_value = (scores, features)
+            reader.expose(Path(__file__), "unused")
+            self.assertEqual(reader.projection_shape, (8, 4))
+            pixels = np.zeros((1, 1, 64, hand.STRIDE * 2))
+            self.assertEqual(reader.features(pixels)[0].shape, (2, 4))
+            session.run.return_value = (scores[:, :, :-1], features)
+            with self.assertRaisesRegex(ValueError, 'shape'):
+                reader.features(pixels)
+            reader.chars.append('!')
+            with self.assertRaisesRegex(ValueError, 'shape'):
+                reader.expose(Path(__file__), "unused")
+
+    def test_same_reader_rejects_wrong_size_and_old_format_still_works(self):
+        original = hand.teach(self.lines).update
+        self.path.write_bytes(original)
+        self.assertTrue(hand.open_reader(update=self.path).personal)
+        self.assertFalse(self.path.with_name('hand.bin.lines').exists())
+        with patch.object(TinyReader, "width", 17), self.assertRaisesRegex(ValueError, "Invalid"):
+            hand.open_reader(update=self.path)
+
+    def test_command_reteaches_without_overwriting_or_activating(self):
+        hand.teach(self.lines).save(self.path)
+        new = self.path.with_name("new")
+        with patch("builtins.print"):
+            hand._main([str(self.path), str(new)])
+        self.assertEqual(new.read_bytes(), self.path.read_bytes())
+        self.assertEqual(hand.reteach(new).verdict, "personal")
+        self.assertFalse(hand.open_reader().personal)
+        with patch("sys.stderr"), patch("builtins.print"), self.assertRaises(SystemExit):
+            hand._main([str(self.path), str(new)])
