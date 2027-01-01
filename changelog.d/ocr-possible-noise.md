@@ -1,0 +1,1 @@
+- **HeOCR warns about possible stray marks.** The warning appears when OCR finds only a few uncertain fragments on a scanned page.
