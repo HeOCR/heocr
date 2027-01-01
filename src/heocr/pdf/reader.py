@@ -3283,6 +3283,11 @@ def _ocr_blocks(
                       _scan_digits=ocrretryfigures.located(line.words, placed) if remember_figures else (),
                       _inserted=any(word.inserted for word in line.words), _raised=line.raised)
                  for line in group]
+        if doc._crnn is not None and (getattr(doc, "options", {}).get("ocr") or {}).get("keep_readings"):
+            from heocr.ocr.comparison import place
+
+            for line, original in zip(lines, group, strict=True):
+                place(line, original, placed)
         block = _ocr_block(index, engine, lines, group, dpi, flags, attached)
         read += sum(not ch.isspace() for ch in block.text)
         doc.blocks.append(block)
@@ -3320,6 +3325,9 @@ def _order_ocr_gaps(blocks, first, index, engine, scale, records, *, places=None
 
 
 def _move_number_boxes(record: Line | Cell, move) -> None:
+    if isinstance(record, Line) and record.ocr_readings:
+        for word in record.ocr_readings.get("words", ()):
+            word["bbox"] = [round(x, 2) for x in move(word["bbox"])]
     if record._scan_digits:
         record._scan_digits = tuple((text, confidence, move(box)) for text, confidence, box in record._scan_digits)
     if record.number_boxes:
@@ -5090,10 +5098,16 @@ def _row_runs(part: list) -> list[tuple[bool, list]]:
 
 def _one_line(row: list[OcrLine], number: int) -> OcrLine:
     """The pieces of one row of running text as one line."""
+    comparison = None
+    if row[0].comparison is not None:
+        from heocr.ocr.comparison import joined
+
+        comparison = joined(row)
     boxes = [line.bbox for line in row]
     return OcrLine(" ".join(line.text for line in row),
                    [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)],
                    [c for line in row for c in line.confidences], ("photo", str(number)), [w for line in row for w in line.words],
+                   comparison=comparison,
                    raised=row[0].raised if len(row) == 1 else (),  # alignment is local to one piece
                    numbers_replaced=sum(line.numbers_replaced for line in row),
                    number_readings=[r for line in row for r in line.number_readings],

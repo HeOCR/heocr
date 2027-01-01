@@ -88,6 +88,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="print convention for a convention-aware local CRNN model")
     engines.add_argument("--nakdan-model", metavar="MODEL", help="use a local ONNX prior for printed Hebrew points")
     engines.add_argument("--nakdan-sha256", metavar="HEX", help="expected SHA-256 of the pointing prior")
+    engines.add_argument("--ocr-keep-readings", action="store_true",
+                         help="include both readings in JSON where Tesseract and the line reader disagree")
     engines.add_argument("--crnn-word-confidence", action="store_true", help="include CRNN word and letter confidence in JSON")
     handwriting.add_argument("--handwriting", metavar="MODEL", help="opt into Kraken on scan pages with a local .safetensors recognizer")
     handwriting.add_argument("--handwriting-sha256", metavar="HEX", help="expected SHA-256 of the handwriting recognizer")
@@ -620,6 +622,7 @@ def _main(argv: list[str] | None = None) -> int:
                 nakdan_model=args.nakdan_model,
                 nakdan_sha256=args.nakdan_sha256,
                 crnn_word_confidence=args.crnn_word_confidence,
+                ocr_keep_readings=args.ocr_keep_readings,
                 handwriting=handwriting,
                 vlm=vlm,
                 check_numbers=False if args.check_numbers == "off" else args.check_numbers,

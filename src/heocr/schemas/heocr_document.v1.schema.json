@@ -137,6 +137,31 @@
         "alternative": {"type": "string", "pattern": "^\\S+$"}
       }
     },
+    "word_range": {
+      "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer", "minimum": 0}
+    },
+    "ocr_readings": {
+      "type": "object", "required": ["selected", "tesseract", "crnn", "differences"],
+      "properties": {
+        "selected": {"enum": ["tesseract", "crnn"]},
+        "tesseract": {"type": "string", "minLength": 1},
+        "crnn": {"type": "string", "minLength": 1},
+        "differences": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["tesseract", "crnn"],
+            "properties": {"tesseract": {"$ref": "#/$defs/word_range"}, "crnn": {"$ref": "#/$defs/word_range"}}
+          }
+        },
+        "words": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["bbox"],
+            "properties": {"bbox": {"$ref": "#/$defs/box"}, "confidence": {"$ref": "#/$defs/confidence"}}
+          }
+        }
+      }
+    },
     "line": {
       "type": "object",
       "required": ["text", "bbox"],
@@ -146,6 +171,7 @@
         "direction": {"enum": ["rtl", "ltr"]},
         "flags": {"$ref": "#/$defs/flags"},
         "number_boxes": {"type": "array", "items": {"$ref": "#/$defs/number_box"}},
+        "ocr_readings": {"$ref": "#/$defs/ocr_readings"},
         "words": {"type": "array", "items": {"$ref": "#/$defs/word_confidence"}}
       }
     },

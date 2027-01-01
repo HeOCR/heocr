@@ -68,6 +68,7 @@
 | **D2e19** | Route application OCR among four versioned measured Hebrew models with a bounded probe and manual domain overrides. Pin download revisions and bytes, record decisions, and provide a DEV routing audit. Evaluation registers the full automatic route for held-out scoring. | D2e, D2e18 |
 | **D2e20** | Replace python-bidi in the CRNN line reader with heocr’s single-line ordering, checked against invented reference lines. | D2e |
 | **D2e21** | Expose opt-in CRNN word and letter confidence for proofreading. Compare review signals on public development line pairs. | D2e20 |
+| **D2e21a** | Offer the two readings and aligned differences on disputed OCR lines for proofreading. | D2e21 |
 | **D2e22** | Recognize a single printed line in a standalone raster crop, with a bounded print-kind probe, manual model overrides and located unread reporting. Keep page routing for page-shaped inputs. | D2e19 |
 | **D2e23** | Detect collapsed font mappings and fall back to page OCR. Retry wholly missed lines in PDF image regions, and test page order across native and scanned pages with the synthetic PDF problems suite. | D2e, D2f |
 | **D2e26** | Preserve numeric list boundaries and order on Hebrew scans where positioned digits and the printed comma spacing agree. The repair is opt-in. | D2e20, D2e25 |

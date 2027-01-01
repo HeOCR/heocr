@@ -1116,6 +1116,12 @@ The [`heocr regress`](release-regress.md) subcommand has its own result codes.
 
 ## The line reader of scans
 
+For proofreading, use `heocr scan.pdf --ocr-keep-readings --format json` or
+`heocr.extract(source, ocr_keep_readings=True)`. On a prose line where both
+readers saw words and disagree, [`line.ocr_readings`](record.md) gives both
+texts, the word ranges to compare and the original word boxes when available.
+This keeps the usual text and runs no extra OCR. Either reading can be wrong.
+
 heocr reads ordinary scans by default with its own line reader, `heocr-reader-modern-v1.1` (16.9 MB, included in the wheel; up to 0.4.24 it was v1.0). Tesseract lays out the page and finds the lines, the reader reads each one. Tesseract's text stays where the reader is unsure, sees nothing, or can't write what is printed. Lines that are mostly in Latin letters stay Tesseract's too, except for product codes, mail addresses and temperatures in them. In Hebrew lines the reader gives the letters and digits, and signs such as +, #, &, @ and / come from Tesseract.
 
 On a Hebrew line that opens with a dash in Tesseract's reading, heocr checks for a horizontal stroke at the right edge of the scan line. If both readers agree on the opening word, the dash can replace a stray quote or fill a gap. An ellipsis can also come back between matching words or where the line reader left one or two dots after the same final word.
