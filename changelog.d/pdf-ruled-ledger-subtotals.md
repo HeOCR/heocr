@@ -1,0 +1,1 @@
+- Keep adjacent account rows together in a text-layer PDF when the column edges line up and both amount columns add up to the printed subtotal.
