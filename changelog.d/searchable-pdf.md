@@ -1,1 +1,0 @@
-- **Searchable PDF copies.** Use `heocr scan.pdf -o scan.searchable.pdf` or `heocr.write_searchable_pdf(doc, source, path)` to add invisible OCR text to a PDF or picture. Copy order and punctuation can vary by viewer.
