@@ -159,6 +159,7 @@ def extract(
     pdf_wide_lists: bool = True,
     pdf_tagged_headings: bool = False,
     docx_fields: bool = True,
+    literal_labels: bool = False,
     phone_model: str | os.PathLike[str] | None = None,
     phone_model_sha256: str | None = None,
     force_ocr: bool = False,
@@ -189,6 +190,7 @@ def extract(
     pptx_hidden_slides: bool = False,
     xlsx_merge_spans: bool = False,
     xlsx_split_tables: bool = False,
+    xlsx_visible_only: bool = False,
     text_form: str = "as_read",
     progress: Callable[[Progress], object] | None = None,
     _ocr_fallback_to_stock: bool = False,
@@ -197,6 +199,11 @@ def extract(
 
     ``source`` is a file path or the file's bytes. The format is decided from the
     content, never from the file name, and the file name is not recorded.
+    With ``xlsx_visible_only=True``, the text and Markdown views omit hidden
+    Excel sheets, rows and columns. The record still contains their values.
+
+    ``literal_labels=True`` keeps the original DOCX and PPTX Markdown view,
+    with literal list labels and only explicitly designated headings.
 
     ``repairs=False`` turns every repair rule off (``heocr.repairs``): the output is then
     the extracted text, byte for byte.
@@ -1069,7 +1076,16 @@ def extract(
     reader = _readers().get(kind.format)
     if reader is None:
         detail = f"no route for format {kind.format!r} yet"
-        if kind.format in ("eml", "msg"):
+        if kind.format == "empty":
+            detail = "The input is empty. Check the file size or the data sent to standard input."
+        elif kind.format == "unknown":
+            detail = (
+                "HeOCR could not identify the file format. Check that you can open the file "
+                "in its original application, then try exporting it as a PDF."
+            )
+        elif kind.format == "text":
+            detail = "The input looks like plain text. Read it directly or supply the original document."
+        elif kind.format in ("eml", "msg"):
             detail = (
                 "HeOCR cannot read email messages. Print the message to PDF and try that PDF. "
                 "Save attachments separately and try those files directly."
@@ -1081,6 +1097,7 @@ def extract(
         return doc
     if os.environ.get("HEOCR_NOTEBOOK_DIAGNOSTICS") == "1":
         doc._hw_diagnostics = {}
+    doc._literal_labels = literal_labels and kind.format in ("docx", "pptx")
     doc._docx_fields = docx_fields and kind.format == "docx"
     doc._hybrid = hybrid
     if ocr and form_acceptance and kind.format in ("pdf", *IMAGE_FORMATS):
@@ -1092,6 +1109,7 @@ def extract(
     doc._pptx_hidden_slides = pptx_hidden_slides and read_as == "pptx"
     doc._xlsx_merge_spans = xlsx_merge_spans and read_as == "xlsx"
     doc._xlsx_split_tables = xlsx_split_tables and read_as == "xlsx"
+    doc._xlsx_visible_only = xlsx_visible_only and read_as == "xlsx"
     if progress is not None:
         doc._progress = Reporter(progress)
     callback_error = None

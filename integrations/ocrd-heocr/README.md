@@ -30,6 +30,8 @@ HeOCR receives local raster bytes. No GPU, VLM or network service is needed for 
 
 ## Text order and geometry
 
+The output uses the default PAGE namespace. For columns, follow `ReadingOrder` and then each region’s stored lines. A reader that sorts boxes by position can interleave columns.
+
 Read `TextEquiv/Unicode` directly for logical text. A region joins its lines with newlines and a line joins words with spaces. Hebrew characters, combining marks and numbers stay in logical order. For a line with `readingDirection="right-to-left"`, OCR-D traverses the `Word` children from last to first when deriving the line text. Consumers walking raw XML must do the same. Do not reverse characters within words.
 
 The processor maps HeOCR line boxes through the OCR-D workspace transform to the original page. Word boxes are estimates. It splits the ink at whitespace gaps and assigns the resulting boxes using Unicode bidirectional layout. If words touch, it estimates the cuts from token lengths. Review coordinates before using them as ground truth. A table without cell positions falls back to row bands and does not acquire a new table structure.

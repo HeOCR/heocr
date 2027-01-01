@@ -6,7 +6,71 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
-- **Old Hebrew documents that copy as accented Latin.** For each suspect PDF font, the reader checks Hebrew words against the print before restoring letters. A small unverified label on an otherwise readable mixed page is marked unread so that page OCR does not replace reliable text. Unusable layers still go to OCR. For DOC, RTF and HTML, the reader warns about a suspect encoding and keeps the decoded text.
+## 0.4.31
+
+- **A broad mark in a scanned table cell can be a tick, cross or scribble.** When OCR reads it as a short label and the line reader cannot confirm it, the cell keeps its text and carries `table_cell_unconfirmed` with an entry in `unread`. An upright stroke can also prompt review when the first reader is unsure. The check looks at the area of the mark and the white space between its strokes so that bold letters and printed plus signs can stay quiet.
+  Small ticks and crosses can also prompt review when their strokes slope across the cell without a long printed bar or stem.
+  On scans, more table cells where a pen mark may have been read as text now carry a warning.
+
+- **Printed lines left in a blank cell of a scanned table are less often read as text.** A dotted divider that the grid does not have, or the edge of a leaning rule, came out as a letter, a sign or a row of them (`₪`, `|`). A cell whose only ink is the edge of a rule along its side is now empty. In a cell whose only ink is a thin straight line further in, text that no such line can be is dropped, and the cell carries `ocr_empty_with_ink`: the line can be a divider or a pen stroke that crosses the cell out. A figure or a dash read there is kept, and a thin letter or a bar is kept with `table_cell_unconfirmed`.
+
+- **Handwritten lines.** HeOCR still compares every width but now decodes the text only at the width it chooses.
+
+- Reading a photo now reuses the measured slant of the letters when checking boxes and rereading the same lines.
+
+- **Individual photos.** HeOCR can free more memory after locating the text in a photo, before it reads the lines.
+
+- **Faster checks on hard-to-read photos.** HeOCR now reuses a line reading when the crop and image preparation are unchanged.
+
+- Word tables use the recorded column widths when available. Wide tables can
+  use their own landscape section and smaller type to keep numeric cells readable.
+  Page-specific headers and footers appear on their own pages. Verified
+  numbering sequences use Word page fields with the printed starting number.
+  Footnotes with explicit references in paragraphs and table cells become
+  editable Word footnotes. Other notes retain their labels at the end.
+
+- Excel exports support calculations on recognized amounts, preserve identifiers and dates as text, wrap long entries and highlight cells that need review. Select A1 for source and review information.
+
+- **Faster checks of searchable scans.** HeOCR sends sampled lines to each OCR engine together. If the batch fails or is incomplete, it checks those lines individually.
+
+- HeOCR now tells you when it cannot open the installed table reader and uses the page reader for the cells instead.
+
+- If the photo reader cannot open, HeOCR warns you and reads the page the ordinary way. On handwritten pages, it now tells you whether the tool that finds the lines or the one that reads them failed to load.
+
+- **Searchable PDF copies.** Use `heocr scan.pdf -o scan.searchable.pdf` or `heocr.write_searchable_pdf(doc, source, path)` to add invisible OCR text to a PDF or picture. Copy order and punctuation can vary by viewer.
+
+- **Clearer messages for unreadable input.** When a file is empty, looks like plain text or has an unrecognized format, HeOCR explains what to check next.
+
+- **Getting started.** The guide explains how to run offline and which models to download before trying the phone and scanner examples.
+
+- **In PDFs with a text layer, HeOCR more often keeps a raised footnote number separate from the figure beside it.** When unsure, it leaves the reading unchanged and adds a warning.
+
+- When HeOCR discards hidden text and tries a second layout, it can reuse photo lines it has already read.
+
+- **Word tables.** In a Hebrew table cell containing just a number, a minus sign now stays on the side where HeOCR read it.
+
+## 0.4.30
+
+- **More raised footnote numbers are kept on scans.**
+
+- **An optional reader for fully pointed scans.** Choose heocr-reader-fullypointed v1.0 with `--ocr-pointed fullypointed` or `ocr_pointed="fullypointed"`.
+  For scans of pages that are pointed throughout. On partly pointed pages it can leave marks out. For those, and for phone photos, keep the default reader.
+
+- **PDFs with vowel marks on recovered letters.** Reading such a PDF could stop with an error when heocr had recovered a letter from the page. It can now finish, also inside tables, and keeps the marks that come with the letter.
+
+- **Scans are read again on a Mac when `TMPDIR` is `/tmp` or not set,** as in a scheduled job or a program that starts heocr with few settings. `/tmp` is a link on a Mac, and some Tesseract builds could not open files through it, so the page came back without text.
+
+- **Short statistical tables in PDFs with text.** Where the header rules show the columns and each line below has a label and aligned figures, the lines can become separate rows even without horizontal lines between them.
+
+- **Framed questions in PDFs with text.** The rule for a single framed question and its answer in PDFs made by a browser has changed: the two can stay in their cells.
+
+- **Doubtful amounts in scanned tables.** In scanned tables, heocr now warns about some amounts where a sign or a decimal point may have been lost.
+
+- **Hebrew scans in PDFs with an unusable hidden text layer are read more closely to the print.** Some scanned PDFs carry an invisible layer of garbled text. When heocr discards such a layer, it now also reads the printed lines with its line reader. Reading these files can take longer.
+
+- **On small cuts without any text, heocr makes up handwriting less often.** Some cuts that hold only rules or specks now get a warning that no text was found. A handwriting reading that stays in doubt is marked `handwriting_line_unsure` in the flags and in `unread`, and `signals.handwriting_lines.veto` in the record says why a reading was refused.
+
+- **The choice between print and handwriting on a whole page also checks the picture.** A confident handwriting line counts towards handwriting only when its picture can hold handwriting.
 
 ## 0.4.29
 
