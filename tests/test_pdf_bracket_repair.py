@@ -14,6 +14,51 @@ from tests.test_pdf_lines import WORD_SPACE, visual
 
 
 class PdfBracketRepairTest(unittest.TestCase):
+    def test_two_printed_brackets_across_lines_of_a_hebrew_reference(self):
+        for end in ("בישיבה מיום 10/12/2030 ) לראשונה.", "בישיבה האחרונה ) לראשונה."):
+            expected = ["בפרק 17 נפתח הגן לקהל ( לפי החלטת הוועד", end]
+            source = make_pdf([PdfPage(lines=lines_block(expected, leading=14))])
+
+            def observe(page, atoms):
+                marks = sorted((a for a in atoms if a.text in "()"), key=lambda a: a.y0)
+                for atom, mark in zip(marks, "()"):
+                    atom.pdf_punctuation = mark
+
+            with self.subTest(end=end), patch("heocr.pdf.punctuation.observe", side_effect=observe):
+                raw = heocr.extract(source, ocr=False, repairs=False)
+                self.assertEqual(raw.text.splitlines(), [s.translate(str.maketrans("()", ")(")) for s in expected])
+                doc = heocr.extract(source, ocr=False)
+                self.assertEqual(doc.text.splitlines(), expected)
+                self.assertEqual([line.text for line in doc.blocks[0].lines], expected)
+                self.assertEqual(sum(r["count"] for r in doc.blocks[0].repairs if r["rule"] == "pdf_bidi_punctuation"), 2)
+                self._assert_idempotent(doc)
+
+    def test_no_wrap_inference_from_one_glyph_or_unrelated_brackets(self):
+        for first, second, mark in (
+            ("בסעיף 42 )לפי הספר", "החדש( הוסבר הכל.", None),
+            ("בסעיף 42 )לפי הספר", "החדש( הוסבר הכל.", "("),
+            ("בסעיף 42 (לפי הספר", "החדש) הוסבר הכל.", ")"),
+            ("בסעיף 42 )לפי הספר", "החדש( הוסבר הכל (שוב).", ")"),
+            ("בסעיף 42 )לפי הספר", "Volume 3( הוסבר הכל.", ")"),
+            ("א) סעיף ראשון", "ב) סעיף שני", ")"),
+        ):
+            with self.subTest(first=first, second=second, mark=mark):
+                opening, closing = (next(i for i, c in enumerate(s) if c in "()") for s in (first, second))
+                a = Line(first, [20, 12, 120, 24], _pdf_brackets={opening: "("})
+                b = Line(second, [20, 26, 120, 38], _pdf_brackets={closing: mark} if mark else {})
+                block = Block("text", first + "\n" + second, source="text_layer", lines=[a, b], direction="rtl")
+                _repair_witnessed_punctuation(Document("0" * 64, 0, "pdf", "signature", blocks=[block]))
+                self.assertEqual((a.text, b.text, block.repairs), (first, second, []))
+
+    def test_wrapped_note_under_a_list_label_stays_in_its_column(self):
+        for left, top, expected in ((110, 25, True), (245, 25, False), (110, 85, False)):
+            with self.subTest(left=left, top=top):
+                a = Line("7. בדקנו )לפי הערת", [20, 12, 200, 24], _pdf_brackets={9: "("})
+                b = Line("המחבר) את המפה.", [left, top, left + 65, top + 12], _pdf_punctuation={5: ")"})
+                block = Block("text", a.text + "\n" + b.text, source="text_layer", lines=[a, b], direction="rtl")
+                _repair_witnessed_punctuation(Document("0" * 64, 0, "pdf", "signature", blocks=[block]))
+                self.assertEqual(a.text, "7. בדקנו (לפי הערת" if expected else "7. בדקנו )לפי הערת")
+
     def test_mixed_cell_uses_witnesses_only_when_the_brackets_balance(self):
         atoms = visual(")FM", WORD_SPACE, "-", WORD_SPACE, "תורעה)")
         atoms[0].pdf_punctuation = ")"
