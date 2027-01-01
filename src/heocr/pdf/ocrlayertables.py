@@ -5,10 +5,11 @@ form's questions, answers and comments as loose lines. When the page has no vect
 for ruled grids as a scan's is (``ocrtables.tables_in``, faint rulings included), and the layer's characters fill
 their cells as they fill a vector grid's."""
 
+from bisect import bisect_left
 from collections import Counter
 from dataclasses import replace
 
-from heocr.ocr.regions import INK_LEVEL, paper_level
+from heocr.ocr.regions import INK_LEVEL, paper_level, skew_angle, unrotate_box
 from heocr.pdf.lines import components, rows as text_rows, visual_words
 from heocr.pdf.ocrtables import (CELL_INSET_PT, FAINT_DARK_SHARE, FAINT_INK_DELTA, FAINT_INNER_DELTA, _tables_at, cell_crop,
                                  cell_has_faint_ink, cell_has_ink, cell_has_only_lines,
@@ -270,6 +271,85 @@ def _refine_columns(gray, scale: float, table: Table) -> Table:
         return table
     grids[0].flags = table.flags.copy()
     return grids[0]
+
+
+# A page warning already covers the rest. Give a few places to check,
+# even on forms with many rows of the same printed symbols.
+MAX_TILTED_NOTICES = 3
+
+
+def _writing(crop, scale):
+    """Count substantial shapes with ink inside, ignoring rules, empty outlines and dots."""
+    import numpy as np
+
+    from heocr.ocr.tickboxes import _blobs
+
+    ink = np.asarray(crop) < min(INK_LEVEL, paper_level(crop) - FAINT_INK_DELTA)
+    count = 0
+    for x, y, right, bottom in _blobs(ink, 1):
+        # A divider through an empty box can leave half an outline in each crop.
+        if x == 0 or y == 0 or right == crop.width or bottom == crop.height:
+            continue
+        w, h = right - x, bottom - y
+        if h < 3 * scale or w < 1.5 * scale or not 0.2 * h <= w <= 4 * h:
+            continue
+        # A border can contain dust. Require ink well inside the outline.
+        middle = ink[y + h // 4:bottom - h // 4, x + w // 4:right - w // 4]
+        if middle.size and middle.mean() >= 0.06:
+            count += 1
+    return count
+
+
+def deskewed_ink(image, scale: float, atoms):
+    """Inked cells on a tilted scan, with the layer characters whose centres fall inside each.
+
+    Work in the straight grid's frame. On a wide form the bounding box of a tilted row can
+    take in characters from its neighbours. Only the notice goes back to the displayed page.
+    """
+    from PIL import Image
+
+    angle = skew_angle(image)
+    if not angle:
+        return
+    gray = image.convert("L")
+    straight = gray.rotate(angle, resample=Image.Resampling.BICUBIC, fillcolor=paper_level(gray))
+    grids = tables_in(straight, scale)
+    if not grids:
+        return
+    redacted_cells(straight, scale, grids)
+    center = (gray.width / (2 * scale), gray.height / (2 * scale))
+    letters = []
+    for atom in atoms:
+        if not atom.is_space:
+            x, y = (atom.x0 + atom.x1) / 2, (atom.y0 + atom.y1) / 2
+            u, v, _, _ = unrotate_box((x, y, x, y), -angle, center)
+            letters.append((v, u, atom.text))
+    letters.sort()
+    candidates = []
+    for grid in grids:
+        for row in grid.rows:
+            for cell in row:
+                if cell["placeholder"] or cell.get("redacted"):
+                    continue
+                left, top, right, bottom = cell["box"]
+                band = letters[bisect_left(letters, (top,)):bisect_left(letters, (bottom,))]
+                text = "".join(ch for _, x, ch in band if left <= x < right)
+                if text and (len(text) > 2 or any(c.isdigit() for c in text) or text in ("-", "–", "—", "−", "..")):
+                    continue
+                # A missed divider can cross a whole merged cell. It is no evidence of a tick or cross.
+                crop = cell_crop(straight, cell["box"], scale)
+                if crop is None or not (cell_has_ink(crop) or cell_has_faint_ink(crop)):
+                    continue
+                # At a crossing, removing the horizontal first can reveal the vertical, or vice versa.
+                if cell_has_only_lines(crop, scale) or cell_has_only_lines(crop.transpose(Image.Transpose.TRANSPOSE), scale):
+                    continue
+                shapes = _writing(crop, scale)
+                if shapes:
+                    candidates.append((shapes, cell["box"], text))
+    # Prefer a missing word over a single stroke or a possible misreading.
+    candidates.sort(key=lambda item: (not item[2] and item[0] > 1, not item[2], item[0]), reverse=True)
+    for shapes, box, text in candidates[:MAX_TILTED_NOTICES]:
+        yield unrotate_box(box, angle, center), text, shapes
 
 
 def mark_ink(gray, scale, found):

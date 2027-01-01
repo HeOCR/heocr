@@ -1,0 +1,1 @@
+- **Locate missing writing on tilted searchable scans.** When the page warns of uncovered ink and has no output table, the reader can point to up to three cells to check against the scan. It gives possible missing words priority over individual marks and keeps the original text and reading order.
