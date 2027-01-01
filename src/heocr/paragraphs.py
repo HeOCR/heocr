@@ -22,7 +22,7 @@ line break where the page has one. So two lines are joined only when all of thes
   paragraph may start further in, and the lines of a list item further in than its marker;
 - they are of one size, and the second does not start a list item;
 - together the joined lines read as running text: they have a mark inside a line, and a sentence that ends (``_reads_on``).
-  In a PDF text layer, list items, unfinished lines and a sentence set flush to both edges can also belong together
+  In a PDF text layer, list items, unfinished lines and a sentence with links across justified lines can also belong together
   (``_belongs``).
 
 At the end of a column or a page, a paragraph goes on in the next one only when, besides this, its last line
@@ -49,6 +49,8 @@ from heocr.ocr.orientation import box_before_turn
 
 if TYPE_CHECKING:  # pragma: no cover
     from heocr.contract import Block
+
+JUSTIFIED_SENTENCES = True
 
 # Lengths are in line sizes (``_Line.size``, about the height of a line of text) unless said otherwise.
 GAP = 1.27  # times the column's usual pitch (the distance between line centres): further apart is not one paragraph
@@ -502,8 +504,33 @@ def _parts(lines: list[_Line], i: int, j: int) -> list[tuple[int, int]]:
 def _belongs(lines: list[_Line]) -> bool:
     """A list item, unfinished lines or a justified sentence can lack punctuation inside a line."""
     return all(line.typed for line in lines) and bool(
-        _MARKER.match(lines[0].text) or all(map(_unfinished, lines, lines[1:])) or _justified_sentence(lines)
+        _MARKER.match(lines[0].text) or all(map(_unfinished, lines, lines[1:]))
+        or (JUSTIFIED_SENTENCES and _justified_sentence(lines))
     )
+
+
+# Local to justified text. A preposition can also introduce a standalone
+# address or caption, so a line starting with one is not enough by itself.
+_CLAUSE = frozenset("אשר כאשר כדי משום מפני שבו שבה שבהם שבהן whether which because".split())
+_LINK = _OPEN_WORDS | frozenset("לפני אחרי לאחר במהלך במשך לצד מצד בנוגע מול לקראת בזמן before after during".split())
+
+
+def _linked(lines: list[_Line]) -> bool:
+    """Evidence across a break, independently of the shape of the column."""
+    if any(_unfinished(a, b) or a.text.split()[-1].lower() in _CLAUSE for a, b in zip(lines, lines[1:])):
+        return True
+    # _reads_on discounts an early comma as a possible label. Inside a
+    # justified sentence it can close a phrase from the preceding line.
+    # Keep repeated labels separate.
+    for a, b, c in zip(lines, lines[1:], lines[2:]):
+        if _INSIDE.search(b.text) and not (_OPENING.match(a.text) or _OPENING.match(c.text)):
+            return True
+    # A conjunction can introduce the last entry of a list. Require a
+    # different line starting with a connecting word as well.
+    starts = {_first_word(line.text).lower() for line in lines[1:]}
+    links = starts & _LINK
+    clauses = (starts & _CLAUSE) | {w for w in starts if len(w) >= 3 and w.startswith("ו")}
+    return bool(links and clauses and len(links | clauses) >= 2)
 
 
 def _justified_sentence(lines: list[_Line]) -> bool:
@@ -526,7 +553,7 @@ def _justified_sentence(lines: list[_Line]) -> bool:
            or line.text.startswith(('"', '“', '״', '–', '—')) or not line.plain for line in lines):
         return False
     # Repeated openings suggest a refrain or a series of entries.
-    return len({_first_word(line.text) for line in lines}) == len(lines)
+    return len({_first_word(line.text) for line in lines}) == len(lines) and _linked(lines)
 
 
 def _reads_on(lines: list[_Line]) -> bool:

@@ -1,1 +1,1 @@
-- **Copy long sentences from justified PDFs without the printed line breaks.** Text, Markdown and Word keep a sentence together when its lines fill the column and the last line ends well short of the edge.
+- **Copy long sentences from justified PDFs without the printed line breaks.** Text, Markdown and Word join lines when both the margins and the wording suggest a continuous sentence. Lists without bullets, addresses and verse keep their line breaks when only the margins match.

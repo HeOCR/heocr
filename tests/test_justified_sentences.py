@@ -81,3 +81,58 @@ class JustifiedSentences(unittest.TestCase):
             with self.subTest(opening=opening):
                 lines = [TRIP[0], opening, *TRIP[2:]]
                 self.assertEqual(make([layer(paragraph(lines, 100))]).text.splitlines(), lines)
+
+    def test_full_unmarked_lines_are_not_evidence_of_a_sentence(self):
+        # The short final line can even start with a conjunction.
+        for lines in [
+            ["מפתח ברגים גדול עם ידית אחיזה מרופדת", "צבת מתכת מחוסמת בעלת קצוות מחודדים",
+             "קופסת מסמרים קטנים עם מכסה פלסטיק שקוף", "וברגים נוספים."],
+            ["עופרי נחל אחראית על הפעילות הקהילתית", "סהר תמרי מרכז את צוות הסיוע למבקרים",
+             "עמליה רגב מלווה את קבוצת הלימוד השנייה", "מור זיו מזכירה."],
+            ["דרך היערות מאחורי תחנת הדלק הצפונית", "מושב השדות בשכונה החדשה שליד הבאר הישנה",
+             "קריית הסופרים מול חנות המחשבים החדשה", "בית כחול."],
+            ["אור חיוור עולה מעל לראש הגבעה הרחוקה", "בין העצים עונה לו בשירה ציפור קטנה",
+             "העננים עודם חונים מעל לחצר בית הספר", "על הגגות."],
+            ["המסעדה פתחה את דלתותיה לקהל הסועדים", "המבקרים ישבו במרפסת הפונה אל הנהר הגדול",
+             "הילדים ביקשו להצטרף אל המבוגרים בחוץ", "וכולם הסכימו."],
+        ]:
+            with self.subTest(lines=lines):
+                blocks = [layer(paragraph(lines, 100))]
+                doc = make(blocks)
+                before = make(blocks, join=False)
+                self.assertEqual(doc.text.splitlines(), lines)
+                self.assertEqual(doc.markdown, before.markdown)
+                self.assertEqual(parts(doc)["word/document.xml"], parts(before)["word/document.xml"])
+
+    def test_a_preposition_stranded_at_the_end_is_a_reason_to_join(self):
+        lines = [
+            "חוקרי המכון העבירו אתמול לעירייה את",
+            "המפות החדשות שהוכנו במיוחד לצוות הגדול",
+            "האחראי לתיקון הנזקים הרבים שנגרמו לכביש",
+            "בסופה האחרונה.",
+        ]
+        self.assertEqual(make([layer(paragraph(lines, 100))]).text.strip(), " ".join(lines))
+
+    def test_the_switch_does_not_disable_other_wraps(self):
+        from unittest.mock import patch
+
+        punctuated = [TRIP[0].replace("לסיור", "לסיור,"), *TRIP[1:]]
+        with patch("heocr.paragraphs.JUSTIFIED_SENTENCES", False):
+            self.assertEqual(make([layer(paragraph(TRIP, 100))]).text.splitlines(), TRIP)
+            self.assertEqual(make([layer(paragraph(punctuated, 100))]).text.strip(), " ".join(punctuated))
+
+    def test_an_isolated_comma_on_a_continuation_is_not_a_column_of_labels(self):
+        prose = [
+            "כל מי שמעוניין להצטרף לקבוצת המטיילים",
+            "השכונתית, מוזמן לפגוש אותנו בשער המזרחי",
+            "הסמוך למגרש החניה של מרכז המבקרים החדש",
+            "ביום שישי.",
+        ]
+        self.assertEqual(make([layer(paragraph(prose, 100))]).text.strip(), " ".join(prose))
+        labels = [
+            "צפון, הבניין האדום מול תחנת האוטובוס",
+            "דרום, השער הראשי ליד המדרגות הגדולות",
+            "מרכז, העץ הגבוה בפינת הרחבה המרכזית",
+            "מזרח, ליד הנחל.",
+        ]
+        self.assertEqual(make([layer(paragraph(labels, 100))]).text.splitlines(), labels)
