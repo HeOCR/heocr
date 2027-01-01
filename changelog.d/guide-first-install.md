@@ -1,1 +1,0 @@
-- **Getting started.** The guide explains how to run offline and which models to download before trying the phone and scanner examples.
