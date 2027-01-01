@@ -1,1 +1,1 @@
-- **Word tables.** In a Hebrew table cell containing just a number, a minus sign stays on its printed side of the number.
+- **Word tables.** In a Hebrew table cell containing just a number, a minus sign now stays on the side where HeOCR read it.
