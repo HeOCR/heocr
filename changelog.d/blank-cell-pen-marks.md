@@ -1,2 +1,3 @@
 - **A broad mark in a scanned table cell can be a tick, cross or scribble.** When OCR reads it as a short label and the line reader cannot confirm it, the cell keeps its text and carries `table_cell_unconfirmed` with an entry in `unread`. An upright stroke can also prompt review when the first reader is unsure. The check looks at the area of the mark and the white space between its strokes so that bold letters and printed plus signs can stay quiet.
   Small ticks and crosses can also prompt review when their strokes slope across the cell without a long printed bar or stem.
+  On scans, more table cells where a pen mark may have been read as text now carry a warning.
