@@ -142,7 +142,7 @@ class Styles:
         return bool(style_id and style_id.lower().startswith("toc"))
 
     # -- run properties ------------------------------------------------------
-    def run_property(self, direct_rpr, rstyle: str | None, pstyle: str | None, name: str):
+    def run_property(self, direct_rpr, rstyle: str | None, pstyle: str | None, name: str, *, complex_script: bool = False):
         """The element for a run property, looked up direct, then character style, then paragraph style, then defaults."""
         sources = [direct_rpr]
         sources += [s.rpr for s in self.chain(rstyle, paragraph=False)]
@@ -151,6 +151,10 @@ class Styles:
         for rpr in sources:
             if rpr is None:
                 continue
+            if complex_script:
+                element = rpr.find(W + name + "Cs")
+                if element is not None:
+                    return element
             element = rpr.find(W + name)
             if element is not None:
                 return element

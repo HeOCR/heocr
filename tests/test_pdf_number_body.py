@@ -399,7 +399,38 @@ class OpenRows(unittest.TestCase):
         self.assertIn("Invented sector of crafts", text)
         self.assertIn(("Invented sector of crafts", 2), [(c.text, c.colspan) for c in block.cells[0]])
 
-    def test_a_short_body_is_left_as_it_is(self):
+    def test_short_number_rows_each_have_a_label_and_aligned_figures(self):
+        body = [BODY[0], BODY[2], BODY[3], SIX[4]]
+        for count in (2, 3, 4):
+            for drop in ((), (1, 2)):
+                with self.subTest(count=count, drop=drop):
+                    doc = heocr.extract(open_rows(body[:count], drop=drop), ocr=False)
+                    block, = [b for b in doc.blocks if b.kind == "table"]
+                    self.assertEqual(self.rows(block), [list(reversed(r)) for r in [HEAD, *body[:count]]])
+                    self.assertIn("table_short_number_rows", block.flags)
+                    self.assertIn("table_short_number_rows", doc.pages[0].flags)
+                    self.assertEqual(doc.pages[0].signals["table_short_number_rows"], 1)
+                    self.assertEqual(heocr.validate(doc.to_dict()), [])
+
+    def test_short_rows_need_separate_labels_and_figures(self):
+        for body in ([BODY[0], [*BODY[2][:-1], ""]], [BODY[0], ["note", "23", "18", "רקמה"]],
+                     [BODY[0], ["7:15", "8:15", "9:15", "בוקר"]]):
+            with self.subTest(body=body):
+                block = self.read(open_rows(body))
+                self.assertEqual(len(block.cells), 2)
+                self.assertNotIn("table_short_number_rows", block.flags)
+
+    def test_short_rows_need_headings_and_stable_column_alignment(self):
+        data = [BODY[0], BODY[2]]
+        missing = open_rows(data, head=["", *HEAD[1:]])
+        shifted = TextLine("19", XS[0] + 72, TOP - 2 * STEP - 16, size=10, rtl=False)
+        uneven = open_rows([data[0], ["", *data[1][1:]]], extra=[shifted])
+        for pdf in (missing, uneven):
+            block = self.read(pdf)
+            self.assertEqual(len(block.cells), 2)
+            self.assertNotIn("table_short_number_rows", block.flags)
+
+    def test_short_body_with_a_gap_in_the_figures_stays_whole(self):
         block = self.read(open_rows(SIX[:3]))
         self.assertNotIn("table_rows_unruled", block.flags)
 
