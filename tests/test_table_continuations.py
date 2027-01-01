@@ -84,6 +84,26 @@ class TableContinuationsTest(unittest.TestCase):
         self.assertEqual((first.cells[-1][0].text, second.cells[0][0].text), ("פירוט הבדיקה", "פריטים חסרים"))  # the record keeps its parts
         self.assertEqual(heocr.validate(doc.to_dict()), [])
 
+    def test_new_labels_after_a_total_with_a_blank_corner(self):
+        first = fragment(170, [("8", "עץ", "מדף"), ("8", "", 'סה"כ')])
+        second = fragment(803, [("5", "ארגז", "חצר")], header=("כמות", "משלוח", ""))
+        data = make_pdf([first, second])
+        physical = heocr.extract(data, ocr=False)
+        joined = heocr.extract(data, ocr=False, join_tables=True)
+        self.assertEqual(len(physical.tables_csv()), 2)
+        self.assertEqual(joined.tables_csv(), physical.tables_csv())
+        self.assertEqual(joined.text, physical.text)
+        self.assertFalse(any("table_continuation" in b.flags for b in joined.blocks))
+
+    def test_total_alone_allows_repeated_header_and_body_rows(self):
+        first = fragment(170, [("8", "עץ", "מדף"), ("8", "", "סך הכול")])
+        rows = [("3", "בד", "וילון"), ("5", "עץ", "ארון")]
+        for second in (fragment(803, rows), form_part(803, rows)):
+            doc = heocr.extract(make_pdf([first, second]), ocr=False, join_tables=True)
+            (csv,) = doc.tables_csv()
+            self.assertIn("סך הכול", csv)
+            self.assertEqual(len(csv.splitlines()), 5)
+
     def test_running_title_and_folio_between_matching_fragments(self):
         def furniture(n):
             return [TextLine("רשימת גוונים", 410, 755), TextLine(f"עמוד {n} מתוך 20", 340, 75)]
@@ -479,7 +499,7 @@ class ScanTablePartsTest(unittest.TestCase):
         self.assertIsNone(self.compatible(self.part(40, ("שאלה", "תשובה", "הערה")),
                                           self.part(40, ("נושא", "מקום", "שעה"), page=1)))
 
-    def linked(self, logit, later_header=("נושא", "מקום", "שעה"), x_later=40):
+    def linked(self, logit, later_header=("נושא", "מקום", "שעה"), x_later=40, total=None):
         """Two scan parts on adjacent pages whose rules do not join (another header), the head's logit patched."""
         from unittest import mock
 
@@ -489,6 +509,9 @@ class ScanTablePartsTest(unittest.TestCase):
 
         earlier, later = self.part(40, ("שאלה", "תשובה", "הערה")), self.part(x_later, later_header, page=1)
         earlier.bbox, later.bbox = [40, 640, 550, 800], [x_later, 40, x_later + 510, 200]
+        if total:
+            earlier.cells[-1][0].text = total
+            earlier.cells[-1][1].text = "18"
         earlier._scan_signature = later._scan_signature = ("ink",)
         doc = Document("0" * 64, 1, "pdf", "fixture", pages=[Page(0, **self.PAGE), Page(1, **self.PAGE)],
                        blocks=[earlier, later])
@@ -496,6 +519,14 @@ class ScanTablePartsTest(unittest.TestCase):
                 mock.patch.object(scanlinks, "logits", lambda pairs: [logit] * len(pairs)):
             mark(doc)
         return earlier, later
+
+    def test_scan_link_cannot_override_new_labels_after_total(self):
+        for total in ("סה״כ", "סך הכל", "Grand Total"):
+            with self.subTest(total=total):
+                earlier, later = self.linked(20.0, total=total)
+                self.assertNotIn("table_continuation", earlier.checks or {})
+                self.assertNotIn("table_continuation", later.checks)
+                self.assertEqual(later.checks["scan_table"]["link_logit"], 20.0)
 
     def test_the_link_head_joins_what_the_rules_do_not(self):
         from heocr.pdf import scanlinks
