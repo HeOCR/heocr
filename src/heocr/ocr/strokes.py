@@ -71,3 +71,39 @@ def high_hyphens(ink, text: str, places) -> frozenset[str]:
     heights = [(beside(plain, k), stroke_height(ink, x)) for k, (c, x) in enumerate(seen)
                if c == "-" and 0 < k < len(seen) - 1 and "א" <= plain[k - 1] <= "ת"]
     return frozenset(key for key, _ in heights) - {key for key, height in heights if height is None or height < HIGH}
+
+
+def quote_shape(ink, x: float) -> str | None:
+    """Which ends of two high comma strokes carry the ink, in a 48-pixel line."""
+    import numpy as np
+
+    from heocr.handwriting_geometry import _find_boxes, _label8
+
+    left = max(0, int(x) - 36)
+    patch = ink[:, left:int(x) + 36]
+    if not patch.size:
+        return None
+    paper, dark = np.percentile(patch, (15, 97))
+    if dark - paper < 0.2:
+        return None
+    labels, count = _label8(patch > (paper + dark) / 2)
+    stems = []
+    for k, (top, bottom, start, end) in enumerate(_find_boxes(labels, count) if count else (), 1):
+        height, width = bottom - top, end - start
+        dx = (start + end) / 2 + left - x
+        if abs(dx) > 13 or top < 1 or top > 19 or bottom > 29 or not (7 <= height <= 15 and 2 <= width <= 8 and height > width):
+            continue
+        ys, _ = np.where(labels[top:bottom, start:end] == k)
+        stems.append((dx, top, height, width, (ys.mean() + 0.5) / height))
+    if len(stems) != 2:
+        return None
+    (x0, y0, h0, w0, m), (x1, y1, h1, w1, n) = sorted(stems)
+    if not (3 <= x1 - x0 <= 11 and abs(x0 + x1) <= 14 and abs(y0 - y1) <= 2 and abs(h0 - h1) <= 2 and abs(w0 - w1) <= 2):
+        return None
+    # In a left quote the two bulbs are below the middle, in a right quote above it.
+    # Require both to agree and their mean to clear the middle by more than a straight stroke.
+    if min(m, n) > 0.51 and m + n >= 1.08:
+        return "“"
+    if max(m, n) < 0.49 and m + n <= 0.92:
+        return "”"
+    return None

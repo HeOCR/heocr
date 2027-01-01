@@ -1,0 +1,1 @@
+- **Read the direction of curly double quotes from the print.** On modern printed lines, the reader checks which ends of both strokes are heavier before changing a curly quote. Straight quotes and single marks stay as read.
