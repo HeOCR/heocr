@@ -58,8 +58,19 @@ def _check(text, group, *, currency=False):
     cut, sure = found
     if not sure or any(w > .95 * height for ch, (_, _, w) in zip(symbols, group) if ch != "%"):
         return UNCERTAIN
+    # A low descender or a fleck below one digit can make the others
+    # look raised. Require the note to rise above the figure as well,
+    # and clear each digit's baseline, not just the lowest one.
+    note = [box for ch, box in zip(text[:cut], boxes[:cut]) if ch.isdecimal()]
+    body = [box for ch, box in zip(text[cut:], boxes[cut:]) if ch.isdecimal()]
+    left = note[0][1] < body[0][1]
+    if not left:
+        note, body = body, note
+    if any(top >= a or end - top > .76 * (b - a) or b - end < (b - a) / 3
+           for top, end in note for a, b in body):
+        return UNCERTAIN
     first, last = text[:cut], text[cut:]
-    if group[0][1] - group[0][0] < .8 * height:
+    if left:
         # A stop at the physical left closes the RTL sentence after the note.
         return last.lstrip(".,"), first + last[:len(last) - len(last.lstrip(".,"))], True
     return first, last, False

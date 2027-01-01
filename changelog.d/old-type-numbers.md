@@ -1,0 +1,1 @@
+- **Numbers in uneven print stay together.** On scans, a shorter digit must also stand clearly above its neighbours before it is separated as a footnote.
