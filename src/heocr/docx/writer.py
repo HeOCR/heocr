@@ -320,6 +320,36 @@ def _grid(rows: list[list["Cell"]]) -> list[list[tuple[str, "Cell | None", int]]
     return out
 
 
+# Leave list labels ending in a period, ranges and dates in their original runs.
+_AMOUNT = re.compile(
+    r"([₪$€£][ \u00a0]*)?"
+    r"([+−-]?(?:(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?|\.[0-9]+)(?:[−-]|[ \u00a0]*%)?)"
+    r"([ \u00a0]*[₪$€£])?"
+)
+
+
+def _amount_paragraph(text: str, points: int) -> str:
+    match = _AMOUNT.fullmatch(text)
+    if not match:
+        return ""
+    left, number, right = match.groups("")
+    signed = number.startswith(("+", "−", "-"))
+    trailing = number.endswith(("−", "-"))
+    if (left and right) or (signed and trailing):
+        return ""
+    if not (signed or trailing or number.startswith(".") or number.endswith((" %", "\u00a0%"))):
+        return ""
+    # Direction marks would be copied along with the value. Keep the
+    # currency in its RTL context, but never force the number run RTL.
+    runs = _runs(number, False, points=points)
+    if left or right:
+        runs = _runs(left, True, points=points) + runs + _runs(right, True, points=points)
+        return _paragraph("", True, lead=runs)
+    # An RTL paragraph alone can flip the sign in LibreOffice. Keep the
+    # original alignment even when the number occupies the whole paragraph.
+    return f'<w:p><w:pPr><w:bidi w:val="0"/><w:jc w:val="right"/></w:pPr>{runs}</w:p>'
+
+
 def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, restart: bool, ocr: bool, fit: Layout,
               notes: dict[str, Note] | None) -> str:
     tcpr = [f'<w:tcW w:w="{width}" w:type="dxa"/>']
@@ -335,13 +365,17 @@ def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, 
         if fit.points == 7:
             tcpr.append("<w:tcFitText/>")
     calls = _calls(cell, notes) if cell is not None and kind == "cell" else []
-    paragraphs = []
-    start = 0
-    for line in text.split("\n"):
-        direction = _ocr_rtl(line) if ocr else _is_rtl(line, None, rtl)
-        here = [(at - start, n) for at, n in calls if start <= at <= start + len(line)]
-        paragraphs.append(_paragraph(line, rtl if direction is None else direction, points=fit.points, calls=here))
-        start += len(line) + 1
+    amount = _amount_paragraph(text, fit.points) if rtl and not calls else ""
+    if amount:
+        paragraphs = [amount]
+    else:
+        paragraphs = []
+        start = 0
+        for line in text.split("\n"):
+            direction = _ocr_rtl(line) if ocr else _is_rtl(line, None, rtl)
+            here = [(at - start, n) for at, n in calls if start <= at <= start + len(line)]
+            paragraphs.append(_paragraph(line, rtl if direction is None else direction, points=fit.points, calls=here))
+            start += len(line) + 1
     return f"<w:tc><w:tcPr>{''.join(tcpr)}</w:tcPr>{''.join(paragraphs)}</w:tc>"
 
 
