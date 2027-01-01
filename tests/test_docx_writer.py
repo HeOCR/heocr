@@ -77,9 +77,12 @@ class AmountDirectionTest(unittest.TestCase):
         self.assertIsNotNone(table.find(f"{W}tblPr/{W}bidiVisual"))
         for value, p in zip(values, table.findall(f".//{W}tc/{W}p"), strict=True):
             with self.subTest(value=value):
-                self.assertIsNotNone(p.find(f"{W}pPr/{W}bidi"))
+                bidi = p.find(f"{W}pPr/{W}bidi")
+                self.assertEqual(bidi.get(W + "val", "1"), "1" if "₪" in value else "0")
+                if "₪" not in value:
+                    self.assertEqual(p.find(f"{W}pPr/{W}jc").get(W + "val"), "right")
                 self.assertEqual("".join(t.text for t in p.iter(W + "t")), value)
-                self.assertEqual([s.get(W + "char") for s in p.iter(W + "sym")], ["200E", "200E"])
+                self.assertIsNone(p.find(f".//{W}sym"))
                 for run in p.findall(W + "r"):
                     if (t := run.find(W + "t")) is not None:
                         self.assertEqual(run.find(f"{W}rPr/{W}rtl") is not None, "₪" in t.text)
@@ -89,8 +92,15 @@ class AmountDirectionTest(unittest.TestCase):
     def test_other_cell_text_keeps_its_direction(self):
         values = ["5.", "12.", "120 ₪", "₪ 1,000", "3-5", "12.3.1980", "12.50%", "(250)",
                   "–", "03-1234567", "+972-3-1234567", "English", "סכום -15", "رصيد -15", "−1+2", "-12\nהערה"]
-        for doc in (self._table(*values), self._table("-15", rtl=False)):
-            self.assertIsNone(_body_xml(doc).find(f".//{W}sym"))
+        table = _body_xml(self._table(*values)).find(W + "tbl")
+        for value, cell in zip(values, table.iter(W + "tc"), strict=True):
+            with self.subTest(value=value):
+                self.assertIsNone(cell.find(f".//{W}jc"))
+                if value != "English":
+                    for p in cell.findall(W + "p"):
+                        self.assertEqual(p.find(f"{W}pPr/{W}bidi").get(W + "val", "1"), "1")
+                        self.assertIsNotNone(p.find(f".//{W}rtl"))
+        self.assertIsNone(_body_xml(self._table("-15", rtl=False)).find(f".//{W}jc"))
 
 
 class RoundTripTest(unittest.TestCase):

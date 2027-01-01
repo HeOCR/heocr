@@ -328,7 +328,7 @@ _AMOUNT = re.compile(
 )
 
 
-def _amount_runs(text: str, points: int) -> str:
+def _amount_paragraph(text: str, points: int) -> str:
     match = _AMOUNT.fullmatch(text)
     if not match:
         return ""
@@ -339,11 +339,15 @@ def _amount_runs(text: str, points: int) -> str:
         return ""
     if not (signed or trailing or number.startswith(".") or number.endswith((" %", "\u00a0%"))):
         return ""
-    # Word respects the number run alone. LibreOffice also needs LRM at its
-    # boundaries. Keep both symbols outside the stored text and currency.
-    mark = '<w:r><w:sym w:font="Arial" w:char="200E"/></w:r>'
-    return (_runs(left, True, points=points) + mark + _runs(number, False, points=points)
-            + mark + _runs(right, True, points=points))
+    # Direction marks would be copied along with the value. Keep the
+    # currency in its RTL context, but never force the number run RTL.
+    runs = _runs(number, False, points=points)
+    if left or right:
+        runs = _runs(left, True, points=points) + runs + _runs(right, True, points=points)
+        return _paragraph("", True, lead=runs)
+    # An RTL paragraph alone can flip the sign in LibreOffice. Keep the
+    # original alignment even when the number occupies the whole paragraph.
+    return f'<w:p><w:pPr><w:bidi w:val="0"/><w:jc w:val="right"/></w:pPr>{runs}</w:p>'
 
 
 def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, restart: bool, ocr: bool, fit: Layout,
@@ -361,9 +365,9 @@ def _cell_xml(kind: str, cell: "Cell | None", span: int, width: int, rtl: bool, 
         if fit.points == 7:
             tcpr.append("<w:tcFitText/>")
     calls = _calls(cell, notes) if cell is not None and kind == "cell" else []
-    amount = _amount_runs(text, fit.points) if rtl and not calls else ""
+    amount = _amount_paragraph(text, fit.points) if rtl and not calls else ""
     if amount:
-        paragraphs = [_paragraph("", rtl, lead=amount)]
+        paragraphs = [amount]
     else:
         paragraphs = []
         start = 0
