@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 
 from heocr.contract import Unread, time_up
+from heocr.ocr import minus_side
 from heocr.ocr.plusminus import _components, _cross
 
 _AMOUNT = re.compile(r"(?P<lead>[+−-]?) *[0-9]+(?:(?P<separator>[. ])[0-9]{1,2})? *(?P<trail>[+−-]?)")
@@ -90,19 +91,27 @@ def check(doc, blocks, image, scale, flags, signals):
             if time_up(doc):
                 break
             for j, cell in enumerate(row):
-                if not cell.bbox or not _AMOUNT.fullmatch(cell.text.strip()) or any(
-                        f in cell.flags for f in (FLAG, "table_cell_unconfirmed", "table_cell_sign_unconfirmed",
-                                                  "table_cell_garbled", "redaction_box")):
-                    continue
-                x, y, r, b = (round(v * scale) for v in cell.bbox)
-                if not (0 <= x < r <= image.width and 0 <= y < b <= image.height and (r - x) * (b - y) <= 250_000):
-                    continue
-                why = conflict(image.crop((x, y, r, b)), cell.text)
-                if why:
-                    cell.flags.append(FLAG)
-                    doc.unread.append(Unread(scope="block", reason=FLAG, page=block.page, bbox=cell.bbox.copy(),
-                                             detail=f"row {i}, column {j}: check the {why} against the scan"))
+                if _warn_conflict(doc, block, cell, i, j, image, scale):
+                    count += 1
+                if doc.options.get("repairs", True) and minus_side.check(doc, block, cell, i, j, image, scale):
                     count += 1
     if count:
         flags.append(PAGE)
         signals[PAGE] = count
+
+
+def _warn_conflict(doc, block, cell, i, j, image, scale):
+    if not cell.bbox or not _AMOUNT.fullmatch(cell.text.strip()) or any(
+            f in cell.flags for f in (FLAG, "table_cell_unconfirmed", "table_cell_sign_unconfirmed",
+                                      "table_cell_garbled", "redaction_box")):
+        return False
+    x, y, r, b = (round(v * scale) for v in cell.bbox)
+    if not (0 <= x < r <= image.width and 0 <= y < b <= image.height and (r - x) * (b - y) <= 250_000):
+        return False
+    why = conflict(image.crop((x, y, r, b)), cell.text)
+    if why:
+        cell.flags.append(FLAG)
+        doc.unread.append(Unread(scope="block", reason=FLAG, page=block.page, bbox=cell.bbox.copy(),
+                                 detail=f"row {i}, column {j}: check the {why} against the scan"))
+        return True
+    return False

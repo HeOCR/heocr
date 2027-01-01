@@ -367,7 +367,8 @@ OCR_SIGN_ORDER = Rule(
     reason="An OCR engine can emit a signed number in visual instead of logical order.",
     example=("ערך 2.25+", "ערך +2.25"),
     formats=("pdf", "image"),
-    evidence="an isolated decimal or unit-bearing amount in an RTL OCR line, with one sign attached after the number",
+    evidence="an isolated decimal or unit-bearing amount in an RTL OCR line, with one sign attached after the number, "
+             "or a separate minus beside a single row of digits in a scanned cell",
 )
 
 OCR_RAISED_NUMBER = Rule(
@@ -731,9 +732,16 @@ def repair_ocr_sign_order(doc: Document) -> None:
         for row in block.cells or ():
             for cell in row:
                 raw = cell.text
-                cell.text = repair(raw, cell.number_boxes)
+                # A printed trailing minus must survive even in a right-to-left table.
+                witnessed = cell._scan_minus and cell._scan_minus[0] == raw
+                if witnessed:
+                    cell.text = cell._scan_minus[1]
+                    if raw != cell.text:
+                        changes[raw, cell.text] += 1
+                else:
+                    cell.text = repair(raw, cell.number_boxes)
                 value = number_value(cell.text)
-                if value is not None and value["sign"] and cell.text.lstrip().startswith(("+", "-", "−")):
+                if value is not None and value["sign"] and ((witnessed and raw != cell.text) or cell.text.lstrip().startswith(("+", "-", "−"))):
                     cell.normalized_number = value
                     if not cell.readings:
                         model = "crnn" if "crnn_cell_read" in cell.flags else (block.ocr or {}).get("lang", "ocr")
