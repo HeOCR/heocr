@@ -117,6 +117,7 @@ class RuleListTest(unittest.TestCase):
                 repairs.OCR_MARK_SHAPE,
                 repairs.LEGACY_HEBREW,
                 repairs.PDF_CELL_DATE_ORDER,
+                repairs.PDF_SYMBOL_SHAPE,
                 repairs.OCR_BOUNDARY_PUNCTUATION,
                 repairs.OCR_ADMIN_MARKS,
                 repairs.OCR_BULLET_COLON,

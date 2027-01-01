@@ -87,6 +87,7 @@ class CellRepairs:
 
     on: bool = True
     bullets: Counter = field(default_factory=Counter)
+    symbols: Counter = field(default_factory=Counter)
     eth: int = 0
     date_order: Counter = field(default_factory=Counter)
     pua: Counter = field(default_factory=Counter)  # (font, letter)
@@ -175,6 +176,8 @@ class CellRepairs:
         for atom in atoms:
             if atom.repaired == repairs.LATIN1_ETH_NUN.rule_id:
                 self.eth += 1
+            elif atom.repaired == repairs.PDF_SYMBOL_SHAPE.rule_id:
+                self.symbols[("U+FFFD", atom.text)] += 1
             elif atom.repaired == repairs.FONT_PRIVATE_USE_BY_OCR.rule_id:
                 self.pua[(atom.font, atom.text[0])] += 1  # only the base letter came from the font map
             elif atom.repaired == repairs.CP1255_SHIFTED_FONT.rule_id:
