@@ -129,6 +129,7 @@ def extract(
     ocr_issuer_staggered_lanes: bool = False,
     ocr_footer_order: bool = False,
     ocr_note_order: bool = True,
+    ocr_logo_marks: bool = False,
     ocr_boundary_punctuation: bool = False,
     ocr_numeric_alternatives: bool | None = None,
     ocr_rtl_number_commas: bool = False,
@@ -309,6 +310,7 @@ def extract(
     OCR words; ``False`` turns it off.
     ``ocr_phone_tables=True`` uses the photographed paper plane to recover closed ruled grids
     in standalone phone images before cell OCR. It is independent of the line reread.
+    ``ocr_logo_marks=True`` checks for a graphic read as a digit above a bilingual PDF letterhead.
     ``ocr_boundary_punctuation=True`` enables an experimental repair for visibly supported
     punctuation between words on raster prose pages read by the bundled modern line reader.
     ``ocr_rtl_number_commas=True`` preserves visibly separated numbers in RTL lists on scans.
@@ -974,6 +976,7 @@ def extract(
             doc.options["ocr"]["recover_lines"] = False
     for name, enabled in (("retry_empty", ocr_retry_empty), ("straighten_photos", ocr_straighten_photos),
                           ("flag_numbers", ocr_flag_numbers),
+                          ("logo_marks", ocr_logo_marks and repairs),
                           ("boundary_punctuation", ocr_boundary_punctuation),
                           ("rtl_number_commas", ocr_rtl_number_commas),
                           ("drop_leaders", ocr_drop_leaders),
