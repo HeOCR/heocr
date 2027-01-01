@@ -8,7 +8,7 @@ heocr reads every image with its print readers first, as before. An image is the
   ``MIN_LINE_ASPECT`` times as wide as it is high; or
 - the print readers found no text at all in an image at least ``NO_TEXT_LINE_ASPECT`` times as wide as it is high.
 
-The handwriting reader (heocr-reader-handwriting v1.2, bundled) reads the whole image as one line, and the print line
+The handwriting reader (heocr-reader-handwriting v1.7, bundled) reads the whole image as one line, and the print line
 reader (HeOCR's own reader of printed lines, the one the line-crop route uses) reads it as one line too. The surer
 reading of the line wins (0.4.9):
 
@@ -26,8 +26,9 @@ reading of the line wins (0.4.9):
 
 A handwriting reading never replaces the page's reading when the print readers found number boxes or a table with print in its
 cells there, or when the image cannot hold handwriting (``writing_ink``). Where the image leaves that in doubt, the reading is kept and marked
-(``UNSURE``). A refused reading leaves a warning unless print reads the line surely. Whatever is replaced, a warning that the new
-reading does not answer stays in the document (``ANSWERED``).
+(``UNSURE``). A refused reading leaves a warning unless print reads the line surely. So does a weaker handwriting reading of
+an image that plainly holds handwriting (``writing_ink.YES``): the print reading stays there, but it is not to be trusted.
+Whatever is replaced, a warning that the new reading does not answer stays in the document (``ANSWERED``).
 
 An image in which the print readers found no text at all may hold several lines that textured or stained paper hid
 from the page reader. When the lines show once the paper is flattened (``line_crop.line_bands``), each band is read as
@@ -57,7 +58,7 @@ WEAK_SCORE = 0.5  # the router's line score under which a line-crop reading coun
 MIN_LINE_ASPECT = 1.0  # width over height: an image read as at most one line outside the line-crop route is looked at again only when this wide (DEV, 12-10)
 NO_TEXT_LINE_ASPECT = 2.5  # ... and an image in which the print readers found no text at all only when this wide, as in 0.4.8.4
 ALPHABET_SHA256 = "d00ffb524423761a8aebeccce8be07ecda30cedbfb198c4b89428ef2526f5668"
-PRIORS_SHA256 = "8ad5e9c9c482fe7edb9a8108cc2ecca77cd888b895c7aa2223657d43a96e64b3"
+PRIORS_SHA256 = "56d466b04a7765ca1ed8503d80506bd7005897c5ff3b864524c42f971772812a"
 PRINT_LINE_MARGIN = 0.0  # the handwriting reading wins only when its confidence beats the print line reader's by more than this (DEV, 12-09)
 HANDWRITING_SURE = 0.86  # when the print line reader gives no reading, a handwriting reading that is not richer is kept only this sure (DEV, 12-10)
 PRINT_READ_SURE = 0.86  # a print line reading this sure needs no warning when the handwriting reading was refused
@@ -70,7 +71,7 @@ ROUTER = True  # the line router (ocr/line_router.py) names more handwritten lin
 LINE_SHAPED = 3.0  # width over height from which an image counts as line-shaped for the checks of ``LOOSE_LINE``
 KEPT_LETTERS = 0.5  # a swap that only the wider checks (0.4.21) allow must keep this share of the print reading's letters
 SAME_LINE_OVERLAP = 0.3  # print "lines" of a line-shaped image whose vertical ranges overlap by this share of the shorter one are one line
-TOOL = "heocr-reader-handwriting v1.2"
+TOOL = "heocr-reader-handwriting v1.7"
 ROW_HEIGHT = 0.6  # the rows between two rules of one ledger: at least this share of the tallest
 TIGHT_ROW = 4 / 3  # a row this many times as high once the rules are painted over had been cut too tight
 AUTO_LINE_ASPECT = 6.0  # require a horizontally cropped image before checking its full ink band
@@ -78,7 +79,8 @@ AUTO_LINE_ASPECT = 6.0  # require a horizontally cropped image before checking i
 # stands: the new reading does not say what was there.
 ANSWERED = frozenset({"ocr_found_no_text", "ocr_short_for_ink", "ocr_short_text_unread", "ocr_line_unread"})
 DOUBTED = "The line may hold handwriting that was not read surely"
-UNSURE = "handwriting_line_unsure"  # the text comes from the handwriting reader, but the image may hold no handwriting
+TEXT_UNSURE = 0.75  # a kept handwriting reading under this confidence is marked: it can be made up, or badly read
+UNSURE = "handwriting_line_unsure"  # the text comes from the handwriting reader, but the image may hold no handwriting, or the reader is unsure of it
 _LETTER = re.compile("[א-ת]")
 _POINT = re.compile("[\u05b0-\u05bc\u05c1\u05c2\u05c7]")
 
@@ -196,7 +198,7 @@ def _mark_unsure(doc, page: Page, blocks, bbox) -> None:
     if UNSURE not in page.flags:
         page.flags.append(UNSURE)
     doc.unread.append(Unread(scope="line", reason=UNSURE, page=page.index, bbox=bbox,
-                             detail="The text was read as handwriting, but the image may hold none"))
+                             detail="The text was read as handwriting, but the image may hold none, or the reader was not sure of it"))
 
 
 def _one_line(doc, page: Page, text: str, lines: int, image, print_only: bool = False) -> dict | None:
@@ -326,7 +328,7 @@ def _read_bands(doc, page, index, image, scale, first_block, first_unread, reade
             readings.append((printed[0].text, printed[0].confidence, printed[1], "heocr-line-reader", "print_line_reader", top, bottom))
         elif _measure(written)[1] > 0:
             readings.append((written, confidence, _tool(doc), "heocr-reader-handwriting", "handwriting_reader", top, bottom))
-            if can_be == writing_ink.MAYBE:
+            if can_be == writing_ink.MAYBE or confidence < TEXT_UNSURE:
                 unsure.append(len(readings) - 1)
         else:
             missed.append((top, bottom))
@@ -457,13 +459,15 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     elif why["reason"] in ("line_image_text", "line_image_router") or lines < found:
         chosen = chosen and letters >= KEPT_LETTERS * print_letters
     weak = why.pop("weak")
-    can_be = writing_ink.judge(image, confidence) if chosen else writing_ink.NO
-    doubted = False
+    can_be = (writing_ink.judge(image, confidence, over_print=why["reason"] == "line_crop") if chosen else writing_ink.NO)
+    print_sure = printed is not None and printed.confidence >= PRINT_READ_SURE and _measure(printed.text)[1] > 0
+    # the print reading stays though neither reader is sure and the image plainly holds handwriting: say so
+    doubted = (not chosen and not form and not print_only and not print_sure and letters > 0 and not _pointed(text)
+               and why.get("print_score", 0.0) < PRINT_SURE and writing_ink.judge(image) == writing_ink.YES)
     if chosen and (form or can_be == writing_ink.NO):
         chosen = False  # a line reader finds letters in boxes, rules and specks too: the image must speak for writing
         why["veto"] = "form" if form else "no_writing"
         # the check can be wrong: say so, unless print reads the line surely
-        print_sure = printed is not None and printed.confidence >= PRINT_READ_SURE and _measure(printed.text)[1] > 0
         doubted = not print_sure or form and can_be == writing_ink.YES
     page.signals["handwriting_lines"] = {**why, "words": words, "print_words": print_words, "letters": letters,
                                          "print_letters": print_letters, "confidence": round(confidence, 4),
@@ -483,5 +487,5 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
         return
     _replace(doc, page, index, first_block, first_unread, scale, written, confidence, _tool(doc), "heocr-reader-handwriting",
              "handwriting_reader")
-    if can_be == writing_ink.MAYBE:
+    if can_be == writing_ink.MAYBE or confidence < TEXT_UNSURE:
         _mark_unsure(doc, page, doc.blocks[first_block:], [0.0, 0.0, page.width, page.height])

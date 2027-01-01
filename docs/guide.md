@@ -1351,7 +1351,7 @@ Wrapped-row recovery handles a scanned table row that spans several printed line
 
 ## Handwritten lines
 
-heocr bundles a handwriting line reader, heocr-reader-handwriting v1.2 (Apache-2.0, 45 MB, int8 ONNX). At default
+heocr bundles a handwriting line reader, heocr-reader-handwriting v1.7 (Apache-2.0, 45 MB, int8 ONNX). At default
 settings a one-line image is read by the print readers first, exactly as before. The handwriting reader then reads
 the whole image again as one line when:
 
@@ -1360,13 +1360,15 @@ the whole image again as one line when:
 - the print readers found no text in an image at least 2.5 times as wide as it is high.
 
 Its reading replaces the print reading only when it holds more Hebrew words, or as many words and more Hebrew
-letters. The block then carries `tool: heocr-reader-handwriting v1.2`, `ocr.engine: heocr-reader-handwriting` and the
+letters. The block then carries `tool: heocr-reader-handwriting v1.7`, `ocr.engine: heocr-reader-handwriting` and the
 flag `handwriting_reader`, and its box is the whole image. The page's `signals.handwriting_lines` records why the image
 was read again, the words and letters of both readings, and whether the handwriting reading was kept. `veto` there says
 why a reading was refused: `form` (print OCR found number boxes, or a table with print in it) or `no_writing` (the image
-holds rules, boxes or specks, but no ink that can be handwriting). The line is then listed in `unread`
-(`ocr_line_unread`), unless print reads it surely. Where the image leaves in doubt whether it holds handwriting, the
-reading is kept: its block and page carry the flag `handwriting_line_unsure`, and `unread` has an entry of that name with
+holds rules, boxes or specks, but no ink that can be handwriting, or it doesn't plainly look like handwriting, even
+without a row of number boxes beside it, and the handwriting reader is not sure of its text). The line is then listed in `unread`
+(`ocr_line_unread`), unless print reads it surely. It is listed there too when the image plainly holds handwriting, but the
+handwriting reading was too weak to replace a print reading that is not sure either. Where the image leaves in doubt whether it holds handwriting, or the
+reader's confidence is under 0.75, the reading is kept: its block and page carry the flag `handwriting_line_unsure`, and `unread` has an entry of that name with
 the place, so check that text against the image. A printed line
 the print reader reads well, and a page of several lines, never reach the handwriting reader.
 
@@ -1415,7 +1417,7 @@ Successful lines are emitted in Kraken's reading order as `source: ocr` and `ocr
 ## Whole handwritten pages, line by line (experimental, opt-in)
 
 The ordinary page OCR finds little of the ink of a whole handwritten page, so most of its lines are lost. This path
-finds the lines first and reads each with heocr's own handwriting line reader (heocr-reader-handwriting v1.2, the one
+finds the lines first and reads each with heocr's own handwriting line reader (heocr-reader-handwriting v1.7, the one
 [handwritten lines](#handwritten-lines) uses):
 
 1. a **line segmenter** turns the page image into text lines (a baseline and a boundary polygon each) in reading
@@ -1552,7 +1554,7 @@ unverified weights, 2 for an import failure, 3 for other initialization errors).
 Release wheels include the default reader. A source checkout can reuse the same
 pinned weights from an installed wheel in that Python environment. If neither copy
 is available, install the default reader explicitly with
-`python -m heocr --download-model heocr-reader-handwriting-v1.2`. For `--hw-nc`,
+`python -m heocr --download-model heocr-reader-handwriting-v1.7`. For `--hw-nc`,
 install the separate non-commercial bundle with
 `python -m heocr --download-model heocr-reader-handwriting-nc`.
 

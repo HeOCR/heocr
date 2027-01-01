@@ -1,57 +1,60 @@
-heocr_lines_handwriting.onnx, HeOCR's handwriting line reader (heocr-reader-handwriting v1.2), bundled in the heocr wheel.
-sha256 8edc4ffefb1d0a606717391d635300b27796fd5fdb9bd8c48f81bf3c4606b120, 47,218,690 bytes.
-With it, unchanged from v1.0: heocr_lines_handwriting.alphabet.json (its 54 characters) and
-heocr_lines_handwriting.priors.json.gz (the character six-gram model and word prior of its decoder).
+heocr_lines_handwriting.onnx, HeOCR's handwriting line reader (heocr-reader-handwriting v1.7), bundled in the heocr wheel.
+sha256 09c6fd28fe67339a16889e3e018d9f1aa999d49b8cd85cf516ffe37c8e2d1107, 47,218,690 bytes.
+With it: heocr_lines_handwriting.alphabet.json (its 54 characters, unchanged from v1.0) and
+heocr_lines_handwriting.priors.json.gz (the character six-gram model and word prior of its decoder, not those of v1.2),
+sha256 56d466b04a7765ca1ed8503d80506bd7005897c5ff3b864524c42f971772812a.
 
 An HTR-VT network with a CTC output that reads one handwritten line of Hebrew; its matrix weights are stored in 8 bits.
-HeOCR trained it in December 2026 in four steps, starting from random initialisation; it continues no outside
-pretrained model. The weights, alphabet and character model are licensed under the Apache License, Version 2.0
+HeOCR trained it in December 2026 in several steps, starting from random initialisation; it continues no outside
+pretrained model. The weights and the decoder files are licensed under the Apache License, Version 2.0
 (LICENSE.heocr_lines_handwriting).
 
 It was trained on:
-- lines from 4,800 TRAIN pages of NorHand v3, by Yngvil Beyer and Per Erik Solberg, National Library of Norway
+- lines from TRAIN pages of NorHand v3, by Yngvil Beyer and Per Erik Solberg, National Library of Norway
   (https://zenodo.org/records/10255840), and TRAIN lines of Belfort, by Solene Tarride, Tristan Faine, Melodie
   Boillet, Harold Mouchere and Christopher Kermorvant (https://zenodo.org/records/8041668), both licensed CC BY 4.0
   (https://creativecommons.org/licenses/by/4.0/). Changes: pages cropped to lines, converted to grey, labels
   normalised to Unicode NFC;
-- 43,588 lines rendered by HeOCR with open handwriting-style fonts, with simulated scan and photo wear, from
-  HeOCR/handwriting-line-pairs v1.0.0 (CC0 layer), CC0 1.0. The rendered lines are not public. Their texts are from
-  HeOCR/htext-cc0 (https://huggingface.co/datasets/HeOCR/htext-cc0), public-domain and CC0 Hebrew text; per-source
-  credits are in that dataset's NOTICE;
-- 557 lines of The Pinkas Dataset, by Irina Rabaev, Berat Kurar Bakarat and Jihad El-Sana
-  (https://zenodo.org/records/3569694), licensed CC BY 4.0. Changes: pages cropped to lines, labels normalised to
-  Unicode NFC with collapsed whitespace, a subset of pages used. Reference: B. Kurar, I. Rabaev and J. El-Sana,
-  The Pinkas Dataset, ICDAR 2019, pp. 732-737;
-- 64,000 lines drawn by HeOCR's own handwriting generator from:
+- 43,588 lines rendered by HeOCR with open handwriting-style fonts, with simulated scan and photo wear. Their texts are
+  from HeOCR/htext-cc0 (https://huggingface.co/datasets/HeOCR/htext-cc0), public-domain and CC0 Hebrew text;
+  per-source credits are in that dataset's NOTICE;
+- 557 lines of The Pinkas Dataset, by Irina Rabaev, Berat Kurar Barakat and Jihad El-Sana
+  (https://zenodo.org/records/3569694), licensed CC BY 4.0. Changes: pages cropped to lines, labels corrected and
+  normalised to Unicode NFC, a subset of pages used. Reference: B. Kurar, I. Rabaev and J. El-Sana, The Pinkas Dataset,
+  ICDAR 2019, pp. 732-737;
+- 88,000 lines drawn by HeOCR's earlier handwriting generators (64,000 and 24,000) from:
   - the Modern Hebrew dataset by Arie Shaus et al. (https://doi.org/10.6084/m9.figshare.11423352.v1), licensed
     CC BY 4.0; reference: A. Shaus et al., PLOS ONE 15(9): e0237962, 2020. Changes: letter images segmented by the
-    authors were measured, resized and composed into lines; three of the 18 writers were not used;
+    authors were measured, resized and composed into lines, and used to train HeOCR's own style model; three of the
+    18 writers were not used;
   - renders of handwriting fonts (no font software is distributed with the model): 119 fonts of Ot.Hayim
     (אות.חיים), handwriting fonts made in memory of those killed on 7 October 2023 and in the Swords of Iron war,
-    https://www.ot-hayim.co.il/ (used only to render training images; no font files are included); Gveret Levin, Copyright 2024 The
-    Gveret Levin Project Authors (https://github.com/AlefAlefAlef/gveret-levin); Playpen Sans Hebrew, Copyright 2023
-    The Playpen Sans Project Authors (https://github.com/TypeTogether/Playpen-Sans); Solitreo, Copyright 2021 The
-    Solitreo Project Authors (https://github.com/ladinoprojects/solitreo); Miri, Copyright (c) 2010 Elad Mizrahi
-    (https://fontlibrary.org/en/font/miri); all four SIL Open Font License 1.1;
-    Culmus Ktav Yad, Anka, Dorian, Ellinia and Comix No. 2 by Maxim Iorsh (Culmus project), GPL 2;
+    https://www.ot-hayim.co.il/ (used only to render training images; no font files are included); Gveret Levin,
+    Copyright 2024 The Gveret Levin Project Authors (https://github.com/AlefAlefAlef/gveret-levin); Playpen Sans Hebrew,
+    Copyright 2023 The Playpen Sans Project Authors (https://github.com/TypeTogether/Playpen-Sans); Solitreo, Copyright
+    2021 The Solitreo Project Authors (https://github.com/ladinoprojects/solitreo); Miri, Copyright (c) 2010 Elad Mizrahi
+    (https://fontlibrary.org/en/font/miri); all four SIL Open Font License 1.1; Culmus Ktav Yad, Anka, Dorian, Ellinia
+    and Comix No. 2 by Maxim Iorsh (Culmus project), GPL 2;
   - public-domain and CC0 Hebrew text from HeOCR/htext-cc0, and generated numbers and dates;
-- in v1.2, 24,000 more lines from the same generator, in 3,200 styles, from the same sources apart from Solitreo,
-  and 261 real modern handwritten lines collected by HeOCR, with the 557 Pinkas lines above.
-The character model still uses HeOCR's training lines. The word prior uses CC0 1.0 Hebrew word frequencies
-from HeOCR/htext-cc0 v1.2, TRAIN only. Frequency compilation dedicated under CC0 1.0
-(https://creativecommons.org/publicdomain/zero/1.0/). Version 1.3 replaced v1.2 and leaves out some Sefaria
-editions whose terms are not CC0 or public domain, or are unclear. The current version and its edition credits are at
-https://huggingface.co/datasets/HeOCR/htext-cc0. The frequency table holds word counts, not text, and was not recounted.
-The counts cover Hebrew public-domain and CC0 texts, including Project Ben-Yehuda, Sefaria, the Westminster
-Leningrad Codex, official Israeli laws and plenary transcriptions. The decoder stores the plain forms that
-its alphabet can emit and that score above the unknown-word floor. The denominator includes all plain tokens.
-Plain frequency table SHA-256 47657c23132e9484455bd3840573597fe6a395e5ab486c4c5c45c140865da5a1.
+- 10,000 lines with connected strokes, drawn by an earlier line generator that HeOCR trained from scratch on renders of
+  122 fonts: the 119 of Ot.Hayim, Gveret Levin, Playpen Sans Hebrew and Solitreo (credited above). HeOCR wrote their
+  texts and released them under CC0 1.0;
+- 52,000 lines drawn by HeOCR's page generator (December 2026) from renders of 118 Ot.Hayim fonts (credited above),
+  single or blended; some blended letters were drawn by HeOCR's own letter model, trained from scratch on renders of
+  the Ot.Hayim fonts, Gveret Levin, Solitreo, Miri and Culmus Ktav Yad; natural variation between repeats of a letter
+  was measured on the Modern Hebrew dataset by Shaus et al. (all credited above); 12,000 of them in hands blended with
+  letter shapes from lines that seven people, two of them children with their guardians' consent, contributed to HeOCR
+  for training. Their texts: 49,970 sentences from Knesset plenary records and public-domain works in Project
+  Ben-Yehuda (HeOCR/htext-cc0, CC0 1.0), and 2,030 invented entries;
+- present-day handwritten lines that people contributed to HeOCR for training, children's worksheets with guardian
+  consent among them. They are not published here.
+The decoder's character model and word prior were built only from texts of HeOCR's training lines.
 
 The network design, its training recipe and the decoder are adapted from heb-ocr (Mishkefet) by Itay Inbar
 (https://github.com/itayinbarr/heb-ocr), MIT License, Copyright (c) 2026 Itay Inbar; the licence text is in
 heocr/ocr/handwriting_reader.py. No Mishkefet weights or training data are in this model.
 
-heocr uses it to read again a one-line image that its print readers read badly (heocr.ocr.handwriting_lines). It is
-run on the CPU with onnxruntime.
+heocr uses it to read again a one-line image that its print readers read badly, and to read the lines of handwritten
+pages. It is run on the CPU with onnxruntime.
 
 Neither the authors of the datasets and fonts named above nor Mishkefet endorse heocr.

@@ -193,7 +193,55 @@ class RowsTest(TestCase):
                 self.assertEqual(handwriting_lines._between_rules(image, found), taken)
 
 
+def number_boxes(shape, count=6):
+    """An invented row of number boxes with a stroke in each: sharing their sides, apart, or open at the top."""
+    image, draw = paper()
+    step = 44 if shape == "apart" else 36
+    for i in range(count):
+        left = 20 + step * i
+        if shape == "comb":
+            draw.line((left, 40, left, 64), fill=40, width=2)
+            draw.line((left, 64, left + 36, 64), fill=40, width=2)
+            draw.line((left + 36, 40, left + 36, 64), fill=40, width=2)
+        else:
+            draw.rectangle((left, 26, left + 36, 64), outline=40, width=2)
+        draw.line((left + 16, 44, left + 20, 56), fill=40, width=3)
+    return image
+
+
+class NumberBoxesTest(TestCase):
+    def test_a_row_of_boxes_is_painted_over_and_the_rest_stays(self):
+        for shape in ("joined", "apart", "comb"):
+            with self.subTest(shape=shape):
+                image = number_boxes(shape)
+                ImageDraw.Draw(image).line((600, 30, 640, 60), fill=40, width=5)
+                left = np.asarray(writing_ink.without_boxes(image))
+                self.assertGreater(left[:, :320].min(), 180)
+                self.assertTrue((left[:, 590:651] == np.asarray(image)[:, 590:651]).all())
+
+    def test_other_pictures_have_no_row_of_boxes(self):
+        for image in (pen_strokes(), ruled_lines(), dotted_line(), number_boxes("joined", count=2)):
+            self.assertIsNone(writing_ink.without_boxes(image))
+
+    def test_boxes_beside_the_writing_do_not_decide_against_it(self):
+        image, empty = pen_strokes(), paper()[0]
+        for alone, sure, judged in ((image, 0.9, writing_ink.YES), (image, 0.89, writing_ink.NO), (empty, 0.95, writing_ink.NO),
+                                    (None, 0.95, writing_ink.NO)):
+            with (self.subTest(alone=alone, sure=sure), patch.object(writing_ink, "without_boxes", return_value=alone),
+                  patch.object(line_router, "scores", side_effect=[(0.7, 0.0), (sure, 0.0)])):
+                self.assertEqual(writing_ink.judge(image, 0.8), judged)
+
+
 class GuardTest(TestCase):
+    def test_a_reading_the_reader_is_not_sure_of_is_marked(self):
+        for confidence, marks in ((0.74, ["handwriting_line_unsure"]), (0.75, [])):
+            with self.subTest(confidence=confidence):
+                doc = document()
+                printed(doc, "", line_crop=False)
+                self.reconsider(doc, pen_strokes(), reader=StandIn("שלום רב לכם", confidence))
+                self.assertEqual([block.text for block in doc.blocks], ["שלום רב לכם"])
+                self.assertEqual([entry.reason for entry in doc.unread], marks)
+
     def reconsider(self, doc, image, reader=None, print_line=None, router=(1.0, 0.0)):
         with patch.object(handwriting_lines, "_reader", return_value=reader or StandIn("שלום רב לכם", 0.79)), \
                 patch.object(handwriting_lines, "_print_line", return_value=print_line), \
@@ -257,12 +305,51 @@ class GuardTest(TestCase):
         self.assertNotIn("שלום רב לכם", [block.text for block in doc.blocks])
         self.assertEqual([entry.reason for entry in doc.unread], ["ocr_line_unread"])
 
+    def test_print_that_stays_on_plain_handwriting_leaves_a_warning_unless_it_is_sure(self):
+        sure, unsure = (LineReading("ספר", confidence) for confidence in (0.95, 0.7))
+        for draw, router, print_line, warned in (
+                (pen_strokes, (1.0, 0.0), unsure, ["ocr_line_unread"]),  # the print line reader is the surer of two unsure ones
+                (pen_strokes, (1.0, 0.0), sure, []), (pen_strokes, (0.3, 0.0), unsure, []), (specks, (1.0, 0.0), unsure, [])):
+            with self.subTest(picture=draw.__name__, router=router, print_confidence=print_line.confidence):
+                doc = document()
+                page = printed(doc, "ספר", line_crop=False)
+                doc.unread.clear()
+                self.reconsider(doc, draw(), reader=StandIn("שלום רב לכם", 0.6), print_line=(print_line, "stand-in"), router=router)
+                self.assertEqual([block.text for block in doc.blocks], ["ספר"])
+                self.assertFalse(page.signals["handwriting_lines"]["chosen"])
+                self.assertNotIn("veto", page.signals["handwriting_lines"])
+                self.assertEqual([entry.reason for entry in doc.unread], warned)
+
     def test_the_router_alone_never_refuses(self):
         doc = document()
         printed(doc, "", line_crop=False)
-        self.reconsider(doc, pen_strokes(), router=(0.0, 0.0))
+        self.reconsider(doc, pen_strokes(), reader=StandIn("שלום רב לכם", 0.9), router=(0.0, 0.0))
         self.assertEqual([block.text for block in doc.blocks], ["שלום רב לכם"])
         self.assertEqual([entry.reason for entry in doc.unread], ["handwriting_line_unsure"])
+
+    def test_what_both_the_router_and_the_reader_doubt_stays_with_print(self):
+        # a damaged printed line: the router takes it for print, and the handwriting reader is not sure of its text
+        for text, print_line, warned in (("", None, ["ocr_found_no_text"]), ("ספר", None, ["ocr_line_unread"]),
+                                         ("ספר", (LineReading("ספר", 0.95), "stand-in"), [])):
+            with self.subTest(text=text, print_line=print_line):
+                doc = document()
+                page = printed(doc, text, line_crop=False)
+                if text:
+                    doc.unread.clear()
+                self.reconsider(doc, pen_strokes(), reader=StandIn("שלום רב לכם", 0.89), print_line=print_line, router=(0.3, 0.0))
+                self.assertEqual([block.text for block in doc.blocks], [text] if text else [])
+                self.assertEqual([entry.reason for entry in doc.unread], warned)
+                self.assertFalse(page.signals["handwriting_lines"]["chosen"])
+
+    def test_a_fair_print_reading_gives_way_only_to_a_very_sure_one_when_the_router_doubts(self):
+        for router, confidence, chosen in ((0.3, 0.96, False), (0.3, 0.97, True), (0.95, 0.87, True)):
+            with self.subTest(router=router, confidence=confidence):
+                doc = document()
+                printed(doc, "ספר טוב", line_crop=True, score=0.6)
+                self.reconsider(doc, pen_strokes(), reader=StandIn("שלום רב לכם היום", confidence), router=(router, 0.0))
+                self.assertEqual(doc.blocks[0].text, "שלום רב לכם היום" if chosen else "ספר טוב")
+                if not chosen:
+                    self.assertEqual([entry.reason for entry in doc.unread], ["ocr_line_unread"])
 
     def test_a_refused_row_with_a_weak_print_reading_leaves_a_warning(self):
         doc = document()
@@ -280,7 +367,7 @@ class GuardTest(TestCase):
             with self.subTest(router=router, rows=rows):
                 doc = document()
                 page = printed(doc, "", line_crop=False)
-                self.reconsider(doc, image, router=router)
+                self.reconsider(doc, image, reader=StandIn("שלום רב לכם", 0.9), router=router)
                 self.assertEqual([block.text for block in doc.blocks], ["שלום רב לכם"] * rows)
                 self.assertEqual([entry.reason for entry in doc.unread], ["handwriting_line_unsure"] * rows)
                 self.assertTrue(all("handwriting_line_unsure" in block.flags for block in doc.blocks))
@@ -293,7 +380,15 @@ class GuardTest(TestCase):
             with self.subTest(picture=draw.__name__, router=router), patch.object(line_router, "scores", return_value=(router, 0.0)):
                 self.assertEqual(writing_ink.judge(draw()), judged)
         # a sure reading of ink too small for letters stays when the picture looks like handwriting
-        for router, confidence, judged in ((0.5, 0.8, maybe), (0.5, 0.79, no), (0.49, 0.99, no)):
+        for router, confidence, judged in ((0.0, 0.89, no), (0.0, 0.9, maybe), (0.49, 0.9, maybe), (0.89, 0.89, no), (0.89, 0.9, yes), (0.9, 0.0, yes)):
+            with (self.subTest(router=router, confidence=confidence, picture="pen strokes"),
+                  patch.object(line_router, "scores", return_value=(router, 0.0))):
+                self.assertEqual(writing_ink.judge(pen_strokes(), confidence), judged)
+        for router, confidence, judged in ((0.0, 0.96, no), (0.49, 0.96, no), (0.49, 0.97, maybe), (0.5, 0.9, yes)):
+            with (self.subTest(router=router, confidence=confidence, picture="pen strokes over print"),
+                  patch.object(line_router, "scores", return_value=(router, 0.0))):
+                self.assertEqual(writing_ink.judge(pen_strokes(), confidence, over_print=True), judged)
+        for router, confidence, judged in ((0.5, 0.9, maybe), (0.5, 0.89, no), (0.9, 0.8, maybe), (0.9, 0.79, no), (0.49, 0.99, no)):
             with (self.subTest(router=router, confidence=confidence),
                   patch.object(line_router, "scores", return_value=(router, 0.0))):
                 self.assertEqual(writing_ink.judge(specks(), confidence), judged)

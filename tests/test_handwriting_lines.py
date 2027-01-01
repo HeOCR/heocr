@@ -181,7 +181,8 @@ class ReconsiderTest(TestCase):
         self.assertEqual([block.tool for block in doc.blocks], ["onnxruntime stand-in", handwriting_lines.TOOL])
         self.assertLess(doc.blocks[0].bbox[3], doc.blocks[1].bbox[1] + 1)
         self.assertEqual(reader.calls, 2)                                    # each band, never the whole image as one line
-        self.assertEqual(doc.unread, [])
+        self.assertEqual([entry.reason for entry in doc.unread], ["handwriting_line_unsure"])  # the reader was not sure
+        self.assertEqual(doc.unread[0].bbox, doc.blocks[1].bbox)
         self.assertNotIn("ocr_found_no_text", page.flags)
         self.assertIn("ocr_line_bands", page.flags)
         self.assertEqual(page.signals["handwriting_lines"]["bands"], 2)
@@ -377,11 +378,11 @@ class HebrewWordPriorTest(TestCase):
         path = Path(decoder.__file__).parents[1] / "models_data/heocr_lines_handwriting.priors.json.gz"
         data = json.loads(gzip.decompress(path.read_bytes()))
         char_pin = hashlib.sha256(json.dumps(data["char_lm"], sort_keys=True, separators=(",", ":")).encode())
-        self.assertEqual(char_pin.hexdigest(), "a891ce63da0b73c5ee25da728eb43de6d3266bd0e41343f8a6aacd22a32af86c")
+        self.assertEqual(char_pin.hexdigest(), "bd43cb69f46d4f2e9cc2a4e5df69125574a901a3b07f77f238865206a2abac33")
         _, prior = decoder.load_priors(path, str, handwriting_lines.PRIORS_SHA256)
-        self.assertEqual(prior.total, 303035539)
-        self.assertEqual(len(prior.counts), 71209)
-        self.assertLess(sum(prior.counts.values()), prior.total)
+        self.assertEqual(prior.total, 287079)
+        self.assertEqual(len(prior.counts), 2284)
+        self.assertEqual(sum(prior.counts.values()), prior.total)  # this list has no cutoff: every counted word is in it
         self.assertTrue(all(prior._logprob(w) > prior.oov_logprob for w in prior.counts))
         self.assertTrue(all(not any("\u0591" <= c <= "\u05c7" for c in w) for w in prior.counts))
         with self.assertRaisesRegex(ValueError, "SHA-256"):

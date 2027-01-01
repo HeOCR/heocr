@@ -77,7 +77,7 @@ MODEL_IDENTITIES = {
     "order.onnx": ("heocr-order", "v1.0", "order.onnx"),
     "orient-v1.onnx": ("heocr-orient", "v1.0", "orient-v1.onnx"),
     "scan_tables.onnx": ("heocr-scan-table-detector", "v1.3", "scan_tables.onnx"),
-    "heocr_lines_handwriting": ("heocr-reader-handwriting", "v1.2", "heocr_lines_handwriting"),
+    "heocr_lines_handwriting": ("heocr-reader-handwriting", "v1.7", "heocr_lines_handwriting"),
     "heocr_lines_fullypointed": ("heocr-reader-fullypointed", "v1.0", "heocr-lines-fullypointed"),
     "heocr_lines_pointed": ("heocr-reader-pointed", "v2.0", "heocr-lines-pointed"),
     "heocr_seg_handwriting": ("heocr-seg-handwriting", "v1", "heocr_seg_handwriting"),
@@ -191,9 +191,9 @@ FULLYPOINTED_LINE_READER = ReleasedModel(
 # The reader of handwritten lines (heocr.ocr.handwriting_lines): HeOCR's own. A one-line image that the print readers
 # read badly is read by it as well, and the reading that looks like Hebrew is kept. Bundled in the release wheel.
 HANDWRITING_READER = ReleasedModel(
-    name="heocr_lines_handwriting", sha256="8edc4ffefb1d0a606717391d635300b27796fd5fdb9bd8c48f81bf3c4606b120", size=47_218_690,
-    url="https://huggingface.co/HeOCR/heocr-reader-handwriting/resolve/72cf80e96d29636979009efa5e55132e67104677/heocr-reader-handwriting-v1.2.onnx",
-    doi=None, licence="Apache-2.0", bundled=True, hf_revision="72cf80e96d29636979009efa5e55132e67104677", suffix=".onnx")
+    name="heocr_lines_handwriting", sha256="09c6fd28fe67339a16889e3e018d9f1aa999d49b8cd85cf516ffe37c8e2d1107", size=47_218_690,
+    url="https://huggingface.co/HeOCR/heocr-reader-handwriting/resolve/0000000000000000000000000000000000000000/heocr-reader-handwriting-v1.7.onnx",
+    doi=None, licence="Apache-2.0", bundled=True, hf_revision="0000000000000000000000000000000000000000", suffix=".onnx")
 
 # The line segmenter of handwritten manuscript pages (heocr.handwriting_page, Kraken weights): HeOCR's own, trained from
 # scratch on commercially licensed data. 5 MB, kept out of the wheel (which is at its size limit) and fetched the first

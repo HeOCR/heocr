@@ -1,5 +1,5 @@
 """Whole handwritten pages, line by line: a line segmenter, crops cut as the handwriting reader's training crops were
-cut, and HeOCR's handwriting line reader (heocr-reader-handwriting v1.2) on each line. Opt-in only.
+cut, and HeOCR's handwriting line reader (heocr-reader-handwriting v1.7) on each line. Opt-in only.
 
 Whole handwritten pages read through the ordinary page OCR lose most of their lines: Tesseract finds little of the ink
 of a handwritten page. This path finds the lines first and reads each with the handwriting line reader:
@@ -92,7 +92,7 @@ def register_phone_runtime(runtime: "PhoneRuntime | None") -> None:
     """Make the default manuscript route available without ONNX Runtime for Python (``None`` takes it away)."""
     global _phone
     _phone = runtime
-TOOL = "heocr-reader-handwriting v1.2"
+TOOL = "heocr-reader-handwriting v1.7"
 ENGINE = "heocr-reader-handwriting"
 LOCAL_TOOL = "local handwriting line reader"
 
@@ -568,7 +568,7 @@ def load_segmenter(config: HandwritingPageConfig) -> Segmenter:
 
 
 def load_line_reader(model=None, sha256: str | None = None):
-    """The bundled handwriting line reader (v1.2), or a local ONNX line reader with the same contract.
+    """The bundled handwriting line reader (v1.7), or a local ONNX line reader with the same contract.
 
     Where a phone runtime is registered, no model means the phone's own reader: phones ship no ONNX Runtime for
     Python, so the bundled reader cannot load there."""
