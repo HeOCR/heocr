@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 import heocr
+from heocr.repairs import OCR_LOGO_MARK
 from heocr.ocr.header_graphic import above_heading
 from heocr.ocr.tesseract import OcrLine, OcrResult, OcrWord
 from heocr.pdf.reader import _ordinary_reading
@@ -63,6 +64,8 @@ class LogoTest(unittest.TestCase):
                     doc = heocr.extract(data, **options)
                     block = next(b for b in doc.blocks if "from_image_region" in b.flags)
                     caption = "בית האור\nLIGHT HOUSE"
+                    if enabled:
+                        self.assertEqual((block.repairs[0]["from"], block.repairs[0]["to"]), OCR_LOGO_MARK.example)
                     self.assertEqual(block.text, caption if enabled else "7\n" + caption)
                     self.assertEqual(block.repairs, [{"rule": "ocr_logo_mark", "from": "7\n",
                                                       "to": "", "count": 1}] if enabled else [])

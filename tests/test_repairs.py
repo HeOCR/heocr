@@ -129,6 +129,7 @@ class RuleListTest(unittest.TestCase):
                 repairs.OCR_REPEATED_HEADING,
                 repairs.OCR_HEADING_LETTERS,
                 repairs.OCR_HEADER_GRAPHIC,
+                repairs.OCR_LOGO_MARK,
                 repairs.OCR_SMALL_HEADING,
                 repairs.OCR_CELL_FINAL_NUN,
                 repairs.OCR_STAMP_BORDER,
