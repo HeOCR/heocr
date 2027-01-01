@@ -35,7 +35,7 @@ class OnnxBllaSegmenter:
         if session is not None:
             self.session, self.sha256, self.version = session, sha256, "onnxruntime native"
             return
-        from heocr._onnx import runtime
+        from heocr._onnx import runtime, use_arena
 
         ort = runtime()
         options = ort.SessionOptions()
@@ -43,6 +43,7 @@ class OnnxBllaSegmenter:
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
         self._ort = ort
+        self._arena = options.enable_cpu_mem_arena = use_arena()
         self.session = ort.InferenceSession(str(model), options, providers=["CPUExecutionProvider"])
         self.sha256 = sha256
         self.version = "onnxruntime " + ort.__version__
@@ -55,21 +56,43 @@ class OnnxBllaSegmenter:
         import numpy as np
         from PIL import Image
 
+        from heocr._onnx import release_workspace
+
         width, height = image.size
         target = target or getattr(self, "height", HEIGHT)
-        scaled = image.convert("RGB").resize((int(width * target / height), target), Image.LANCZOS)
+        source = image if image.mode in ("L", "RGB") else image.convert("RGB")
+        scaled = source.resize((int(width * target / height), target), Image.LANCZOS)
+        if scaled.mode == "L":
+            scaled = scaled.convert("RGB")
+        del source
         grey = np.asarray(scaled.convert("L"))
         x = np.asarray(scaled, dtype=np.float32).transpose(2, 0, 1)[None] / 255.0
-        x = x.max() - x  # Kraken inverts: ink is high
+        del scaled
+        x = np.ascontiguousarray(x.max() - x)  # Kraken inverts: ink is high
         # Hand the network's working memory (about a gigabyte at this size) back before the post-processing starts.
         ort = getattr(self, "_ort", None)
         extra = ()
-        if ort is not None:
+        if ort is not None and getattr(self, "_arena", True):
             run_options = ort.RunOptions()
             run_options.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu:0")
             extra = (run_options,)
-        out = self.session.run(None, {"image": np.ascontiguousarray(x)}, *extra)[0][0]
+        if ort is not None:
+            release_workspace()
+        try:
+            out = self.session.run(None, {"image": x}, *extra)[0][0]
+        except Exception as exc:
+            # The automatic handwriting route can recover by using the print reading.
+            # Say why this pass failed without exposing a model path or document text.
+            from heocr._onnx import allocation_failed
+
+            if allocation_failed(exc):
+                import logging
+
+                logging.getLogger(__name__).warning("heocr: Not enough memory to locate handwritten lines on this page.")
+            raise
         del x
+        if ort is not None:
+            release_workspace()
         # torch.nn.functional.interpolate(size=..., mode="nearest"): source index = floor(target index * in / out)
         rows = (np.arange(grey.shape[0]) * out.shape[1] // grey.shape[0]).astype(np.intp)
         cols = (np.arange(grey.shape[1]) * out.shape[2] // grey.shape[1]).astype(np.intp)
@@ -112,7 +135,7 @@ class OnnxBllaSegmenter:
         view = image
         if image.width > image.height:
             view = ImageOps.expand(image, (0, 0, 0, image.width - image.height), fill="white")
-        heat, grey = self._maps(view.convert("RGB"))
+        heat, grey = self._maps(view)
         scale = np.divide(view.size, grey.shape[::-1])
         regions = scale_regions(vectorize_regions(heat[REGION]), scale)
         regions = scale_regions(regions, 1 / scale)  # Kraken hands the polygons back at network scale

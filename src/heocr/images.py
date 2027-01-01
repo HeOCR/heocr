@@ -136,7 +136,7 @@ def read_image(body: bytes, doc: Document) -> None:
         progress.page(doc, index, pages)
         try:
             image.seek(index)
-            copied = image.copy()
+            copied = image if total == 1 else image.copy()
             frame = _oriented(copied)
             hybrid_image = frame if doc._hybrid is not None else None
             frame = frame.convert("L")
@@ -227,6 +227,10 @@ def read_image(body: bytes, doc: Document) -> None:
         if "colour_image" in options and options["colour_image"].size != frame.size:
             options["colour_image"] = options["colour_image"].resize(frame.size, Image.Resampling.BICUBIC)
         first_block, first_unread, first_page = len(doc.blocks), len(doc.unread), len(doc.pages)
+        # The oriented images own their pixels. Nothing below reads the source frame again.
+        del copied
+        if total == 1:
+            image.close()
         before = (copy.deepcopy(signals), list(flags)) if few else None  # print too pale for has_ink, with some marks
         _ocr_page(doc, index, None, round(width, 2), round(height, 2), "T5", signals, PageText(), flags,
                   rendered=(frame, scale), camera_jpeg=camera_jpeg, hybrid_image=hybrid_image, **options)

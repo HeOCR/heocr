@@ -1,0 +1,1 @@
+- **Reading photos and scans uses less memory.** On a Mac, the reader gives back space between large steps. The command line explains when there is too little memory to finish.

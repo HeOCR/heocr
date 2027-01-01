@@ -18,6 +18,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from statistics import median
 
+from heocr._onnx import release_workspace, use_arena
+
 LONG_SIDE = 1440  # pixels: the size the page is shown to the detector at
 PROBABILITY = 0.3  # a pixel is text from this probability ...
 SCORE = 0.6  # ... and a piece is kept when its pixels average this much
@@ -170,6 +172,13 @@ class Detector:
             options.log_severity_level = 3
             self._session = onnxruntime.InferenceSession(data, options, providers=["CPUExecutionProvider"])
             self._input = self._session.get_inputs()[0].name
+            # On a multi-page input keep the detector session, but allow its
+            # growing arena to give back spare blocks before another model runs.
+            self._run_options = ()
+            if not use_arena() and getattr(options, "enable_cpu_mem_arena", False):
+                shrink = onnxruntime.RunOptions()
+                shrink.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu:0")
+                self._run_options = (shrink,)
         except Exception as exc:
             # ONNX Runtime has its own exception types for invalid graphs and unavailable providers.
             raise Unavailable("cannot open the photo detector") from exc
@@ -183,19 +192,28 @@ class Detector:
 
         scale = LONG_SIDE / max(image.size)
         size = tuple(max(32, round(edge * scale / 32) * 32) for edge in image.size)
-        small = image.convert("RGB").resize(size, Image.Resampling.BILINEAR, reducing_gap=2.0)
+        source = image if image.mode in ("L", "RGB") else image.convert("RGB")
+        small = source.resize(size, Image.Resampling.BILINEAR, reducing_gap=2.0)
+        if small.mode == "L":
+            small = small.convert("RGB")
         pixels = np.asarray(small, np.float32)[:, :, ::-1] / 255
         pixels = ((pixels - np.array(_MEAN, np.float32)) / np.array(_STD, np.float32)).transpose(2, 0, 1)[None]
-        found = self._session.run(None, {self._input: np.ascontiguousarray(pixels)})[0][0, 0]
+        found = self._session.run(None, {self._input: np.ascontiguousarray(pixels)}, *getattr(self, "_run_options", ()))[0][0, 0]
+        release_workspace()
         return found, (image.width / size[0], image.height / size[1])
 
     def find(self, image) -> list[Piece]:
         """The pieces of ``image``. A page may be asked about twice in a row, for its numbers and for its turn: it is looked at once."""
-        rgb = image.convert("RGB")
-        key = rgb.size, hashlib.blake2b(rgb.tobytes(), digest_size=16).digest()
+        # Keep the same RGB key across modes without holding an entire RGB
+        # page and its packed bytes at once. No crop is kept after hashing.
+        digest = hashlib.blake2b(digest_size=16)
+        for top in range(0, image.height, 128):
+            strip = image.crop((0, top, image.width, min(image.height, top + 128)))
+            digest.update(strip.convert("RGB").tobytes())
+        key = image.size, digest.digest()
         last = getattr(self, "_last", None)
         if last is None or last[0] != key:
-            found, scale = self.probabilities(rgb)
+            found, scale = self.probabilities(image)
             last = self._last = key, pieces_in(found, scale)
         return [replace(piece) for piece in last[1]]
 
