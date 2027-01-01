@@ -151,6 +151,7 @@ class Line:
     _words: tuple[tuple[str, float], ...] = field(default=(), repr=False, compare=False)  # Tesseract's, with confidences, for a line model
     _scan_digits: tuple = field(default=(), repr=False, compare=False, kw_only=True)
     _inserted: bool = field(default=False, repr=False, compare=False)  # one of them was put in by another step (``OcrWord.inserted``)
+    _scan_emphasis: tuple = field(default=(), repr=False, compare=False, kw_only=True)  # text and display-only spans
     _scan_folio: bool = field(default=False, repr=False, compare=False, kw_only=True)  # line with a possible Hebrew folio
     _scan_verified: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _raised: tuple = field(default=(), repr=False, compare=False)  # candidate raised numbers held until page order is final
@@ -377,6 +378,8 @@ class Document:
     # Layout roles can reorder the structured record. Keep the original
     # blocks for the plain text view, without adding an extra payload.
     _plain_blocks: tuple[Block, ...] | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _scan_underline: bool = field(default=True, repr=False, compare=False, kw_only=True)
+    _scan_emphasis: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _literal_labels: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _pptx_text_boxes: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _pptx_hidden_slides: bool = field(default=False, repr=False, compare=False, kw_only=True)

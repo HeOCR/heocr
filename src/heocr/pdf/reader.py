@@ -6198,7 +6198,7 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
         print_dot_leaders = cover_title is not None
     line_records = (_OcrLineRecords() if record_lines or gated or scan_marks or form_grid or form_before_table
                     or review_punctuation or review_admin_marks or check_scan_segments or rtl_number_commas or print_dot_leaders
-                    or merged_rows else None)
+                    or merged_rows or doc._scan_emphasis or doc._scan_underline else None)
     running = [line for line in result.lines if id(line) not in taken]
     late_rows = []
     if doc._rtl and not (doc._photo or camera_jpeg):
@@ -6609,6 +6609,11 @@ def _ocr_page_once(doc: Document, index: int, page, width, height, page_class, s
 
         # The copy for reading prose has the ruled tables painted out.
         amount_marks.check(doc, doc.blocks[first:], image, scale, flags, signals)
+    if (doc._scan_emphasis or doc._scan_underline) and not page_failed:
+        from heocr.ocr.scan_emphasis import mark
+
+        mark(gray, doc.blocks[first:], line_records.by_line,
+             emphasis=doc._scan_emphasis, underline=doc._scan_underline, stop=lambda: time_up(doc))
     small_lists = [(table, given) for table in small_lists if (given := cells_from_text(doc.blocks, first, table, scale))]
     if deskew:
         center = (image.size[0] / 2 / scale, image.size[1] / 2 / scale)

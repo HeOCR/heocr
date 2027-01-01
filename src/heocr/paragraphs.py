@@ -47,7 +47,7 @@ from typing import TYPE_CHECKING
 from heocr.ocr.orientation import box_before_turn
 
 if TYPE_CHECKING:  # pragma: no cover
-    from heocr.contract import Block
+    from heocr.contract import Block, Line
 
 # Lengths are in line sizes (``_Line.size``, about the height of a line of text) unless said otherwise.
 GAP = 1.27  # times the column's usual pitch (the distance between line centres): further apart is not one paragraph
@@ -119,6 +119,7 @@ class _Line:
     prose: bool = False  # a full line of running text: the next line may belong to it
     solid: bool = False  # ... in a column where most lines are full
     plain: bool = False  # nothing in its text says that it is not running text
+    original: Line | None = None  # physical line for display-only styles
 
     @property
     def middle(self) -> float:
@@ -172,7 +173,7 @@ def _page_lines(blocks: list["Block"], index: dict[int, int], turn) -> list[_Lin
             # A late note label must not turn the first line of a paragraph into a list item.
             layout = line._before_note if line._before_note is not None else text
             out.append(_Line(_bare(layout), start, end, y0, y1, index[id(block)], block.page, typed=block.source == "text_layer",
-                             rows="ocr_rows" in block.flags, shown=text))
+                             rows="ocr_rows" in block.flags, shown=text, original=line))
     _straighten(out)
     return out
 
@@ -601,7 +602,10 @@ def _segment(blocks: list["Block"], order: dict[int, int], turns: dict) -> list[
             first = by_index[lines[start].block]
             block = copy.copy(first)
             block.text = _paragraph_text(lines[start:k], relations[start:k - 1], words)
-            block.lines = None
+            # Preserve only the physical lines needed to place scan styles in this view.
+            group = lines[start:k]
+            block.lines = ([item.original for item in group]
+                           if any(item.original and item.original._scan_emphasis for item in group) else None)
             block.bbox = None
             block.flags = list(first.flags)
             out.append((block, True))
