@@ -132,7 +132,10 @@ class ScanStrokeGapTest(unittest.TestCase):
                 table, = (block for block in doc.blocks if block.kind == "table")
                 self.assertEqual(table.bbox, grid.bbox)
 
-    def check_pdf_ocr(self, prose, fail_candidate=False):
+    def test_hidden_layer_scan_keeps_the_original_raster_for_layout(self):
+        self.check_pdf_ocr(prose=True, hidden=True)
+
+    def check_pdf_ocr(self, prose, fail_candidate=False, hidden=False):
         source = striped_scan(208, 408)
         engine = Tesseract([], None, "heb", 3, "tesseract 5.5.3", "fake", {}, 1)
         boxes = [[180, top, 850, top + 24] for top in range(200, 480, 40)]
@@ -150,7 +153,12 @@ class ScanStrokeGapTest(unittest.TestCase):
                 raise OcrUnavailable("invented first read failure")
             return OcrResult(lines if prose else lines[:1])
 
-        body = make_pdf([PdfPage(images=[(0, 0, 595, 842)])])
+        if hidden:
+            from tests.test_scan_behind_layer import garbage, scan
+
+            body = scan(garbage())
+        else:
+            body = make_pdf([PdfPage(images=[(0, 0, 595, 842)])])
         with (
             patch.object(Tesseract, "find", return_value=engine),
             patch.object(Tesseract, "recognize", recognize),
@@ -159,10 +167,13 @@ class ScanStrokeGapTest(unittest.TestCase):
         ):
             doc = heocr.extract(body, ocr_model="heb", check_numbers=False)
         page, = doc.pages
+        if hidden:
+            self.assertEqual(page.page_class, "T4")
         before = (250, 251, 252)
-        self.assertEqual(raster_values, [(30, 30, 30)] if prose else [(30, 30, 30), before])
-        self.assertEqual("ocr_scan_stroke_gaps_bridged" in page.flags, prose)
-        self.assertEqual(page.signals.get("ocr_scan_dropout_bands"), 2 if prose else None)
+        kept = prose and not hidden
+        self.assertEqual(raster_values, [before] if hidden else [(30, 30, 30)] if kept else [(30, 30, 30), before])
+        self.assertEqual("ocr_scan_stroke_gaps_bridged" in page.flags, kept)
+        self.assertEqual(page.signals.get("ocr_scan_dropout_bands"), 2 if kept else None)
         self.assertEqual([round(value, 2) for value in doc.blocks[0].lines[0].bbox], [value * 72 / 300 for value in boxes[0]])
         self.assertEqual(source.getpixel((202, 209)), before)
         self.assertEqual(heocr.validate(doc.to_dict()), [])

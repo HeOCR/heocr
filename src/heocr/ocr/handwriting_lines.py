@@ -24,6 +24,11 @@ reading of the line wins (0.4.9):
   ``SCORED_CROP_HANDWRITING_SURE``. A richer reading alone can come from splitting printed words in an unfamiliar
   typeface or language.
 
+A handwriting reading never replaces the page's reading when the print readers found number boxes or a table with print in its
+cells there, or when the image cannot hold handwriting (``writing_ink``). Where the image leaves that in doubt, the reading is kept and marked
+(``UNSURE``). A refused reading leaves a warning unless print reads the line surely. Whatever is replaced, a warning that the new
+reading does not answer stays in the document (``ANSWERED``).
+
 An image in which the print readers found no text at all may hold several lines that textured or stained paper hid
 from the page reader. When the lines show once the paper is flattened (``line_crop.line_bands``), each band is read as
 one line instead of the whole image (0.4.10): the handwriting reader reads one line, so reading two as one loses one.
@@ -44,10 +49,9 @@ The experimental Kraken route (``handwriting=HandwritingConfig(...)``) is separa
 from __future__ import annotations
 
 import re
-from statistics import mean
 
 from heocr.contract import Block, Line, Page, Unread, time_up
-from heocr.ocr import line_router
+from heocr.ocr import line_router, writing_ink
 
 WEAK_SCORE = 0.5  # the router's line score under which a line-crop reading counts as weak (the print line reading may replace it)
 MIN_LINE_ASPECT = 1.0  # width over height: an image read as at most one line outside the line-crop route is looked at again only when this wide (DEV, 12-10)
@@ -56,6 +60,7 @@ ALPHABET_SHA256 = "d00ffb524423761a8aebeccce8be07ecda30cedbfb198c4b89428ef2526f5
 PRIORS_SHA256 = "8ad5e9c9c482fe7edb9a8108cc2ecca77cd888b895c7aa2223657d43a96e64b3"
 PRINT_LINE_MARGIN = 0.0  # the handwriting reading wins only when its confidence beats the print line reader's by more than this (DEV, 12-09)
 HANDWRITING_SURE = 0.86  # when the print line reader gives no reading, a handwriting reading that is not richer is kept only this sure (DEV, 12-10)
+PRINT_READ_SURE = 0.86  # a print line reading this sure needs no warning when the handwriting reading was refused
 PRINT_SURE = 0.7  # the upper router limit for a handwriting override of a scored crop (DEV, 12-11)
 SCORED_CROP_HANDWRITING_SURE = 0.86  # minimum handwriting confidence to override a non-weak, scored crop
 POINTED_SHARE = 0.5  # a print reading with points on at least this share of its letters is pointed print, which the handwriting reader cannot write
@@ -66,7 +71,14 @@ LINE_SHAPED = 3.0  # width over height from which an image counts as line-shaped
 KEPT_LETTERS = 0.5  # a swap that only the wider checks (0.4.21) allow must keep this share of the print reading's letters
 SAME_LINE_OVERLAP = 0.3  # print "lines" of a line-shaped image whose vertical ranges overlap by this share of the shorter one are one line
 TOOL = "heocr-reader-handwriting v1.2"
+ROW_HEIGHT = 0.6  # the rows between two rules of one ledger: at least this share of the tallest
+TIGHT_ROW = 4 / 3  # a row this many times as high once the rules are painted over had been cut too tight
 AUTO_LINE_ASPECT = 6.0  # require a horizontally cropped image before checking its full ink band
+# What a new reading of the whole line answers. Every other warning of the print readers (a number in boxes, a tick box)
+# stands: the new reading does not say what was there.
+ANSWERED = frozenset({"ocr_found_no_text", "ocr_short_for_ink", "ocr_short_text_unread", "ocr_line_unread"})
+DOUBTED = "The line may hold handwriting that was not read surely"
+UNSURE = "handwriting_line_unsure"  # the text comes from the handwriting reader, but the image may hold no handwriting
 _LETTER = re.compile("[א-ת]")
 _POINT = re.compile("[\u05b0-\u05bc\u05c1\u05c2\u05c7]")
 
@@ -152,6 +164,41 @@ def _pointed(text: str) -> bool:
     return letters > 0 and len(_POINT.findall(text)) >= POINTED_SHARE * letters
 
 
+def _still_unread(entries) -> list:
+    """The warnings that a new reading of the line does not answer."""
+    return [entry for entry in entries if entry.reason not in ANSWERED]
+
+
+def _form(page: Page, blocks) -> bool:
+    """The print readers found a printed form or table here: number boxes, or a grid with print in its cells. An empty
+    grid is no such sign: a ledger or a form filled in by hand has one too, and the image itself decides there."""
+    return bool(page.signals.get("ocr_digit_boxes")) or any(
+        block.kind == "table" and block.text and block.text.strip() for block in blocks)
+
+
+def _tell_unread(doc, page: Page, first_unread: int) -> None:
+    """Report the line as unread: its handwriting reading was refused though the image can hold handwriting, or though it
+    has ink for letters and print read nothing. The print reading that stays holds less. A warning that already says so
+    is enough."""
+    if any(entry.page == page.index and entry.reason in ANSWERED for entry in doc.unread[first_unread:]):
+        return
+    doc.unread.append(Unread(scope="line", reason="ocr_line_unread", page=page.index, bbox=[0.0, 0.0, page.width, page.height],
+                             detail=DOUBTED))
+    if "ocr_line_unread" not in page.flags:
+        page.flags.append("ocr_line_unread")
+    page.coverage.update(ocr_line_unread=page.coverage.get("ocr_line_unread", 0) + 1, status="partial")
+
+
+def _mark_unsure(doc, page: Page, blocks, bbox) -> None:
+    """Say that the handwriting reading in ``blocks`` was kept in doubt."""
+    for block in blocks:
+        block.flags.append(UNSURE)
+    if UNSURE not in page.flags:
+        page.flags.append(UNSURE)
+    doc.unread.append(Unread(scope="line", reason=UNSURE, page=page.index, bbox=bbox,
+                             detail="The text was read as handwriting, but the image may hold none"))
+
+
 def _one_line(doc, page: Page, text: str, lines: int, image, print_only: bool = False) -> dict | None:
     """Why this frame is one line to read again with the handwriting reader, or None when it is not one line.
     ``print_only``: the line router finds the image plainly print, so the wider checks of ``LOOSE_LINE`` do not apply."""
@@ -219,28 +266,68 @@ def _print_line(doc, image):
     return reading, reader.version
 
 
+def _between_rules(image, bands):
+    """``bands``, or the rows of a ledger where its rules stood in the way. Dark rules can pass for lines of their own:
+    then the rows are what lies between them. They can also hide the paler ends of the rows: then a row found without
+    them is taken when it holds all of a band found with them, so no line is ever cut in two. Rows that were all found
+    well stay as they are."""
+    from heocr.ocr.line_crop import line_bands
+
+    def writing(rows):
+        return [row for row in rows if row[1] > row[0]
+                and writing_ink.letter_places(image.crop((0, row[0], image.width, row[1]))) >= writing_ink.MIN_LETTERS]
+
+    found = writing(bands)
+    if not found:
+        gaps = [(upper[1], lower[0]) for upper, lower in zip(bands, bands[1:])]
+        tallest = max(bottom - top for top, bottom in gaps)
+        # rows are about as high as each other: a thin strip is the foot of a line that a rule runs through
+        rows = writing([(top, bottom) for top, bottom in gaps if bottom - top >= ROW_HEIGHT * tallest])
+        return rows if len(rows) >= 2 else bands
+    plain = writing_ink.without_rules(image)
+    rows = [] if plain is None else line_bands(plain)
+    around = [next(((top, bottom) for top, bottom in rows if top <= band[0] and band[1] <= bottom), None) for band in found]
+    if len(rows) < 2 or None in around:
+        return bands
+    tight = any(row[1] - row[0] >= TIGHT_ROW * (band[1] - band[0]) for band, row in zip(found, around))
+    if not tight and len(rows) <= len(bands) and all(writing_ink.rows_can_be_handwriting(
+            [image.crop((0, top, image.width, bottom)) for top, bottom in bands])):
+        return bands  # every row was found well: other edges would only read some letters differently
+    return rows
+
+
 def _read_bands(doc, page, index, image, scale, first_block, first_unread, reader) -> bool:
     """Read a frame of several lines in which the print readers found no text band by band, and keep the readings.
     Return False, leaving the document as it was, when the paper shows fewer than two lines or no band reads."""
     from heocr.ocr.line_crop import line_bands
 
     bands = line_bands(image)
+    if len(bands) >= 2:
+        bands = _between_rules(image, bands)
     if len(bands) < 2:
         return False
-    readings, missed = [], []
-    for top, bottom in bands:
-        band = image.crop((0, top, image.width, bottom))
+    crops = [image.crop((0, top, image.width, bottom)) for top, bottom in bands]
+    read = []
+    for band in crops:
+        try:
+            read.append(reader.read(band) if reader is not None else ("", 0.0))
+        except Exception:
+            read.append(("", 0.0))
+    # the router can waver on one row of a handwritten picture: such a row is judged with the others
+    judged = writing_ink.judge_rows(crops, [confidence for _, confidence in read])
+    readings, missed, doubted, unsure = [], [], [], []
+    for (top, bottom), band, (written, confidence), can_be in zip(bands, crops, read, judged):
         printed = _print_line(doc, band)
-        written, confidence = "", 0.0
-        if reader is not None:
-            try:
-                written, confidence = reader.read(band)
-            except Exception:
-                written, confidence = "", 0.0
+        if _measure(written)[1] and can_be == writing_ink.NO:
+            if printed is not None and printed[0].confidence < min(confidence, PRINT_READ_SURE):
+                doubted.append((top, bottom))  # the weaker print reading stays, and the check can be wrong
+            written, confidence = "", 0.0  # letters made up for a rule, a box or specks
         if printed is not None and (printed[0].confidence >= confidence or _measure(written)[1] == 0):
             readings.append((printed[0].text, printed[0].confidence, printed[1], "heocr-line-reader", "print_line_reader", top, bottom))
         elif _measure(written)[1] > 0:
             readings.append((written, confidence, _tool(doc), "heocr-reader-handwriting", "handwriting_reader", top, bottom))
+            if can_be == writing_ink.MAYBE:
+                unsure.append(len(readings) - 1)
         else:
             missed.append((top, bottom))
     page.signals["handwriting_lines"] = {"reason": "line_image_no_text", "bands": len(bands), "read": len(readings),
@@ -249,7 +336,7 @@ def _read_bands(doc, page, index, image, scale, first_block, first_unread, reade
     if not readings:
         return False
     del doc.blocks[first_block:]
-    del doc.unread[first_unread:]
+    doc.unread[first_unread:] = _still_unread(doc.unread[first_unread:])
     for text, confidence, tool, engine, flag, top, bottom in readings:
         bbox = [0.0, top / scale, page.width, bottom / scale]
         doc.blocks.append(Block(
@@ -260,16 +347,21 @@ def _read_bands(doc, page, index, image, scale, first_block, first_unread, reade
     for top, bottom in missed:  # never silent: a band neither reader read
         doc.unread.append(Unread(scope="line", reason="ocr_found_no_text", page=index, bbox=[0.0, top / scale, page.width, bottom / scale],
                                  detail="a line of the image contains ink but neither line reader returned text"))
+    for top, bottom in doubted:
+        doc.unread.append(Unread(scope="line", reason="ocr_line_unread", page=index, bbox=[0.0, top / scale, page.width, bottom / scale],
+                                 detail=DOUBTED))
     page.route = "ocr"
     page.flags[:] = [f for f in page.flags if f != "ocr_found_no_text"] + ["ocr_line_bands"] + sorted({reading[4] for reading in readings})
     page.coverage.update(chars_ocr=sum(len(reading[0]) for reading in readings), status="ocr")
     page.signals["ocr_engine"] = ",".join(sorted({reading[3] for reading in readings}))
+    for i in unsure:
+        _mark_unsure(doc, page, [doc.blocks[first_block + i]], doc.blocks[first_block + i].bbox)
     return True
 
 
 def _replace(doc, page, index, first_block, first_unread, scale, text, confidence, tool, engine, flag):
     del doc.blocks[first_block:]
-    del doc.unread[first_unread:]
+    doc.unread[first_unread:] = _still_unread(doc.unread[first_unread:])
     bbox = [0.0, 0.0, page.width, page.height]
     doc.blocks.append(Block(
         kind="text", source="ocr", tool=tool, page=index, text=text, bbox=bbox, direction="rtl",
@@ -329,7 +421,8 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     if why is None:
         return
     reader = _reader(doc)
-    if why["reason"] == "line_image_no_text" and _read_bands(doc, page, index, image, scale, first_block, first_unread, reader):
+    form = _form(page, doc.blocks[first_block:])
+    if why["reason"] == "line_image_no_text" and not form and _read_bands(doc, page, index, image, scale, first_block, first_unread, reader):
         return
     if reader is None:
         return
@@ -364,20 +457,31 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     elif why["reason"] in ("line_image_text", "line_image_router") or lines < found:
         chosen = chosen and letters >= KEPT_LETTERS * print_letters
     weak = why.pop("weak")
+    can_be = writing_ink.judge(image, confidence) if chosen else writing_ink.NO
+    doubted = False
+    if chosen and (form or can_be == writing_ink.NO):
+        chosen = False  # a line reader finds letters in boxes, rules and specks too: the image must speak for writing
+        why["veto"] = "form" if form else "no_writing"
+        # the check can be wrong: say so, unless print reads the line surely
+        print_sure = printed is not None and printed.confidence >= PRINT_READ_SURE and _measure(printed.text)[1] > 0
+        doubted = not print_sure or form and can_be == writing_ink.YES
     page.signals["handwriting_lines"] = {**why, "words": words, "print_words": print_words, "letters": letters,
                                          "print_letters": print_letters, "confidence": round(confidence, 4),
                                          "chosen": chosen}
     if printed is not None:
         line_words, line_letters = _measure(printed.text)
-        kept = (not chosen and weak and line_letters > 0
+        kept = (not chosen and not form and weak and line_letters > 0
                 and (line_words, line_letters) > (print_words, print_letters))
         page.signals["print_line"] = {"words": line_words, "letters": line_letters,
                                       "confidence": round(printed.confidence, 4), "chosen": kept}
         if kept:
             _replace(doc, page, index, first_block, first_unread, scale, printed.text, printed.confidence,
                      printed_tool, "heocr-line-reader", "print_line_reader")
-            return
+    if doubted:
+        _tell_unread(doc, page, first_unread)
     if not chosen:
         return
     _replace(doc, page, index, first_block, first_unread, scale, written, confidence, _tool(doc), "heocr-reader-handwriting",
              "handwriting_reader")
+    if can_be == writing_ink.MAYBE:
+        _mark_unsure(doc, page, doc.blocks[first_block:], [0.0, 0.0, page.width, page.height])

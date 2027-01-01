@@ -151,6 +151,30 @@ class ReadTest(unittest.TestCase):
         self.assertEqual([text for text, _ in self.read(engine)], ["קריאה2"] * 5)
         self.assertEqual(engine.calls, [5, 5, 5, 5])
 
+    def test_the_soft_trial_already_read_the_level_lines(self):
+        # One soft reading wins for its line, though the page keeps the sharp preparation.
+        engine = Scripted(lambda call, i: (60, 90 if i == 2 else 40, 30, 35, 95)[call])
+        with mock.patch.object(hardphoto, "leans", return_value=[0, 0, 0, 0.2, 0]):
+            self.assertEqual([text for text, _ in self.read(engine)], ["קריאה0", "קריאה0", "קריאה1", "קריאה4", "קריאה0"])
+        self.assertEqual(engine.calls, [5, 5, 5, 5, 1])
+
+    def test_a_new_page_preparation_reuses_the_original_sharp_readings(self):
+        engine = Scripted(lambda call, i: (75 if i == 2 else 45, 55, 70, 60, 90)[call])
+        self.assertEqual([text for text, _ in self.read(engine)], ["קריאה2", "קריאה2", "קריאה0", "קריאה2", "קריאה2"])
+        self.assertEqual(engine.calls, [5, 5, 5, 5])
+
+    def test_an_absent_soft_reading_is_retried_even_without_lean(self):
+        engine = Scripted(lambda call, i: (60, 40, 35, 30, 95)[call])
+        original = pieces.read
+
+        def missing(*args, **kwargs):
+            lines = original(*args, **kwargs)
+            return lines[:-1] if len(engine.calls) == 2 else lines  # the shortest piece comes last in the trial
+
+        with mock.patch.object(pieces, "read", missing):
+            self.assertEqual([text for text, _ in self.read(engine)], ["קריאה4"] + ["קריאה0"] * 4)
+        self.assertEqual(engine.calls, [5, 5, 5, 5, 1])
+
     def test_the_first_reading_stands_without_time_or_when_another_fails(self):
         engine = Scripted(lambda call, number: 50.0)
         self.assertEqual(self.read(engine, more=lambda: False), [("קריאה0", i) for i in range(5)])
