@@ -118,6 +118,26 @@ class XlsxTest(unittest.TestCase):
         table = next(b for b in _read_back(data).blocks if b.kind == "table")
         self.assertEqual(table_grid(table), table_grid(block))
 
+    def test_a_recovered_amount_does_not_renumber_an_existing_format(self):
+        doc = _doc()
+        old = "(2,(24,64363))"
+        cell = Cell(old)
+        block = Block("table", cells=[[Cell("שורה")], [cell], [Cell("17.60%")], [Cell("(23)")]])
+        doc.blocks = [block]
+
+        def remaining_cells():
+            with zipfile.ZipFile(io.BytesIO(doc.to_xlsx())) as z:
+                return [row.split(b"<c ")[1].split(b"</c>")[0] for row in
+                        z.read("xl/worksheets/sheet1.xml").split(b"<row ")[3:]]
+
+        before = remaining_cells()
+        self.assertEqual(len(before), 2)
+        self.assertIn(b't="inlineStr"', before[1])
+        cell.text = "(2,463)"
+        cell.readings = [{"model": "pdf_text_layer", "text": old, "confidence": None}]
+        block.repairs = [{"rule": "pdf_cell_duplicate_amount", "from": old, "to": cell.text, "count": 1}]
+        self.assertEqual(remaining_cells(), before)
+
     def test_quantities_and_range_labels(self):
         from decimal import localcontext
 

@@ -100,6 +100,7 @@ class Atom:
     digit_glyph: tuple | None = None
     digit_options: str = ""
     layer_text: str = ""  # with ``repaired``: the digit the text layer gave (font_digit_glyphs, font_digits_by_ocr)
+    render_mode: int | None = field(default=None, repr=False, compare=False)  # PDF fill (0) or invisible (3), if known
 
     @property
     def cx(self) -> float:

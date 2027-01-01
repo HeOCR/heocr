@@ -121,6 +121,10 @@ def _sheet(block: "Block", default_rtl: bool, styles, name, heading, outside) ->
     rtl = _is_rtl(" ".join(" ".join(row) for row in grid), block.direction, default_rtl)
     widths, heights = dimensions(grid, merges)
     contexts = [column_context(col) for col in zip(*grid)]
+    # A recovered accounting amount must not turn an unrelated note into a negative number.
+    original = _before_duplicate_amounts(block)
+    prior = table_grid(original)[0] if original is not block else grid
+    prior_contexts = [column_context(col) for col in zip(*prior)] if prior is not grid else contexts
     cols = "".join(f'<col min="{j}" max="{j}" width="{width}" customWidth="1"/>'
                    for j, width in enumerate(widths, 1))
     cols = f"<cols>{cols}</cols>" if cols else ""
@@ -136,7 +140,7 @@ def _sheet(block: "Block", default_rtl: bool, styles, name, heading, outside) ->
                 review |= flagged
                 value = None
                 if not flagged and span == cell.rowspan == 1 and r >= (block.header_rows or 0):
-                    value = amount(text, contexts[c])
+                    value = amount(text, prior_contexts[c] if text == prior[r][c] else contexts[c])
                 address = _ref(r, c)
                 if value:
                     number, pattern = value
@@ -160,6 +164,22 @@ def _sheet(block: "Block", default_rtl: bool, styles, name, heading, outside) ->
             f"<sheetViews>{view}</sheetViews>{cols}<sheetData>{''.join(rows)}</sheetData>{merged}{prompt}</worksheet>")
 
 
+def _before_duplicate_amounts(block: "Block") -> "Block":
+    """Recover the original column context without mutating the document."""
+    changes = {(r["from"], r["to"]) for r in block.repairs if r.get("rule") == "pdf_cell_duplicate_amount"}
+    if not changes:
+        return block
+
+    def original(cell):
+        for reading in cell.readings or ():
+            text = reading.get("text")
+            if reading.get("model") == "pdf_text_layer" and (text, cell.text) in changes:
+                return replace(cell, text=text)
+        return cell
+
+    return replace(block, cells=[[original(c) for c in row] for row in block.cells or []], repairs=[])
+
+
 def _sheet_name(block: "Block", number: int) -> str:
     """'Table 3' or 'Table 3 p12' (page from 1); at most 31 characters, as Excel allows."""
     name = f"Table {number}"
@@ -175,6 +195,11 @@ def to_xlsx(doc: "Document") -> bytes:
     blocks = tables(doc)
     default_rtl = bool(getattr(doc, "_rtl", True))
     styles = Styles()
+    # Allocate pre-existing format IDs before a repaired cell can introduce a new one.
+    originals = [_before_duplicate_amounts(block) for block in blocks]
+    if any(a is not b for a, b in zip(blocks, originals)):
+        for original in originals:
+            _sheet(original, default_rtl, styles, "", None, False)
     outside = any(b.kind != "table" and b.text.strip() for b in doc.blocks)
     titles = {id(b): prev.text for prev, b in zip(doc.blocks, doc.blocks[1:])
               if prev.kind == "heading" and b.kind == "table" and prev.page == b.page}

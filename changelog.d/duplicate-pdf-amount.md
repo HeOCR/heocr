@@ -1,0 +1,1 @@
+- **Amounts in PDF tables.** When an invisible copy of an amount overlaps the same printed amount, HeOCR can keep a single reading and record the earlier text for review.
