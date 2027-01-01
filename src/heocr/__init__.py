@@ -29,14 +29,15 @@ def write_searchable_pdf(doc: Document, source, path) -> None:
     write(doc, source, path)
 
 
-def write_xlsx(doc: Document, path) -> None:
+def write_xlsx(doc: Document, path, *, print_titles: bool = True) -> None:
     """Write an Excel sheet per table, preserving merged cells and reading direction.
 
     Recognized amounts, percentages and currency values become numeric cells.
-    Dates, codes, ambiguous values and flagged readings stay as text."""
+    Dates, codes, ambiguous values and flagged readings stay as text. Set
+    ``print_titles=False`` to omit large-sheet print settings."""
     from pathlib import Path
 
-    Path(path).write_bytes(doc.to_xlsx())
+    Path(path).write_bytes(doc.to_xlsx(print_titles=print_titles))
 
 
 __all__ = ["SCHEMA_ID", "Cancelled", "ContractError", "Document", "HandwritingConfig", "HandwritingPageConfig", "Progress", "VlmConfig", "VlmUnavailable", "__version__", "extract", "extract_images", "validate", "write_docx",

@@ -468,12 +468,12 @@ class Document:
 
         return to_docx(self)
 
-    def to_xlsx(self) -> bytes:
+    def to_xlsx(self, *, print_titles: bool = True) -> bytes:
         """The document's tables as an Excel workbook (XLSX), one sheet per table: its bytes. See
-        :mod:`heocr.table_export`."""
+        :mod:`heocr.table_export`. Set ``print_titles=False`` to omit large-sheet print settings."""
         from heocr.table_export import to_xlsx
 
-        return to_xlsx(self)
+        return to_xlsx(self, print_titles=print_titles)
 
     def tables_csv(self) -> list[str]:
         """Each table as CSV text, in reading order. See :mod:`heocr.table_export`."""

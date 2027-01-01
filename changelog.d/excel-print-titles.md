@@ -1,0 +1,1 @@
+- **Keep headings in view on printed Excel tables.** Large sheets can repeat reliable column headings and dense row labels. Wide sheets print in landscape across each row group first. Use `--no-xlsx-print-titles` or `print_titles=False` to turn off these print settings.

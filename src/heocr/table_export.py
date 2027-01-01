@@ -27,6 +27,7 @@ from xml.sax.saxutils import escape, quoteattr
 from heocr.docx.writer import _FIXED_TIME, _clean, _grid, _is_rtl
 from heocr.xlsx_amount import amount, column_context
 from heocr.xlsx_layout import REVIEW, Styles, dimensions, source_prompt
+from heocr.xlsx_print import print_titles as _print_titles, repeated_headers
 
 if TYPE_CHECKING:  # pragma: no cover
     from heocr.contract import Block, Document
@@ -134,12 +135,17 @@ def _ref(row: int, col: int) -> str:
     return f"{_column(col)}{row + 1}"
 
 
-def _sheet(block: "Block", default_rtl: bool, styles, name, heading, outside) -> str:
+def _sheet(block: "Block", default_rtl: bool, styles, name, heading, outside, headers) -> tuple[str, str]:
     layouts = _grid(block.cells or [])
     grid, merges = _expand(layouts)
     rtl = _is_rtl(" ".join(" ".join(row) for row in grid), block.direction, default_rtl)
     widths, heights = dimensions(grid, merges)
     properties, setup = _print_layout(widths, heights)
+    wide = sum(widths) > 82
+    large = headers is not None and not setup and (wide or sum(heights) > 612)
+    if large and wide:
+        # A4 at native scale. The sheet view already sets the reading direction.
+        setup = '<pageSetup paperSize="9" orientation="landscape" pageOrder="overThenDown"/>'
     contexts = [column_context(col) for col in zip(*grid)]
     cols = "".join(f'<col min="{j}" max="{j}" width="{width}" customWidth="1"/>'
                    for j, width in enumerate(widths, 1))
@@ -169,6 +175,13 @@ def _sheet(block: "Block", default_rtl: bool, styles, name, heading, outside) ->
                     cells.append(f'<c r="{address}" s="2"/>')
             c += span
         rows.append(f'<row r="{r + 1}" ht="{heights[r]}" customHeight="1">{"".join(cells)}</row>')
+    formula = ""
+    if large and not review and not block._xlsx_hidden_axes and "hidden_sheet" not in block.flags:
+        link = (block.checks or {}).get("table_continuation")
+        declared = block.header_rows
+        if link and declared is None:
+            declared = headers.get((link["group"], link["part"]), 0 if link["part"] else None)
+        formula = _print_titles(grid, merges, widths, heights, declared, name)
     prompt = source_prompt(name, heading, review, outside)
     view = '<sheetView workbookViewId="0"' + (' rightToLeft="1"' if rtl else "") + "/>"
     merged = ""
@@ -177,7 +190,7 @@ def _sheet(block: "Block", default_rtl: bool, styles, name, heading, outside) ->
         merged = f'<mergeCells count="{len(merges)}">{refs}</mergeCells>'
     return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
             '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-            f"{properties}<sheetViews>{view}</sheetViews>{cols}<sheetData>{''.join(rows)}</sheetData>{merged}{prompt}{setup}</worksheet>")
+            f"{properties}<sheetViews>{view}</sheetViews>{cols}<sheetData>{''.join(rows)}</sheetData>{merged}{prompt}{setup}</worksheet>", formula)
 
 
 def _sheet_name(block: "Block", number: int) -> str:
@@ -190,7 +203,7 @@ def _sheet_name(block: "Block", number: int) -> str:
     return name[:31]
 
 
-def to_xlsx(doc: "Document") -> bytes:
+def to_xlsx(doc: "Document", *, print_titles: bool = True) -> bytes:
     """Every table in ``doc`` as a sheet of one workbook (an empty workbook has one empty sheet)."""
     blocks = tables(doc)
     default_rtl = bool(getattr(doc, "_rtl", True))
@@ -199,9 +212,14 @@ def to_xlsx(doc: "Document") -> bytes:
     titles = {id(b): prev.text for prev, b in zip(doc.blocks, doc.blocks[1:])
               if prev.kind == "heading" and b.kind == "table" and prev.page == b.page}
     sheets = []
+    names = []
+    headers = repeated_headers(doc.blocks) if print_titles else None
     for i, block in enumerate(blocks, 1):
         name = _sheet_name(block, i)
-        sheets.append((name, _sheet(block, default_rtl, styles, name, titles.get(id(block)), outside)))
+        xml, formula = _sheet(block, default_rtl, styles, name, titles.get(id(block)), outside, headers)
+        sheets.append((name, xml))
+        if formula:
+            names.append(f'<definedName name="_xlnm.Print_Titles" localSheetId="{i - 1}">{escape(formula)}</definedName>')
     if not sheets:
         sheets = [("Table 1", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
                    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
@@ -231,7 +249,9 @@ def to_xlsx(doc: "Document") -> bytes:
             "<sheets>"
             + "".join(f"<sheet name={quoteattr(name)} sheetId=\"{i + 1}\" r:id=\"rId{i + 1}\"/>"
                       for i, (name, _) in enumerate(sheets))
-            + "</sheets></workbook>"),
+            + "</sheets>"
+            + ("<definedNames>" + "".join(names) + "</definedNames>" if names else "")
+            + "</workbook>"),
         "xl/styles.xml": styles.xml(),
         "xl/_rels/workbook.xml.rels": (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
