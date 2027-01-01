@@ -6,12 +6,16 @@ contain aggregate measures only.
 from __future__ import annotations
 
 import math
+from collections import Counter
 from copy import copy
 from dataclasses import replace
 
 import numpy as np
 
 from heocr.contract import time_up
+
+
+MIN_CONFIDENT = 5
 
 
 class Evidence:
@@ -21,6 +25,7 @@ class Evidence:
     def __init__(self, reader):
         self.reader = self.reads_with = reader
         self.entropy = []
+        self.notebook = ()
 
     def observe(self, lp):
         p = np.exp(lp)
@@ -28,6 +33,53 @@ class Evidence:
 
     def read(self, image):
         return self.reader.read(image, observe_ctc=self.observe)
+
+
+def _same_row(note, band):
+    """The response band may add horizontal margins. Check vertical overlap along the two traces, not just their boxes."""
+    left, _, right, _ = note.bbox
+    start, _, end, _ = band.bbox
+    if left < start or right > end or right <= left:
+        return False
+    probes = [left, (left + right) / 2, right]
+
+    def edges(line):
+        n = len(line.baseline)
+        return [np.interp(probes, *zip(*side)) for side in (line.boundary[:n], line.boundary[n:][::-1])]
+
+    top, bottom = edges(note)
+    upper, lower = edges(band)
+    overlap = np.minimum(bottom, lower) - np.maximum(top, upper)
+    return bool(np.all(overlap >= .60 * np.maximum(bottom - top, lower - upper)))
+
+
+def notebook_rows(gray, segmenter, lines, notebook, stop):
+    """One-to-one matches only, and never substitute a different crop where a worksheet could win.
+
+    Even if every line were confident, at most Y rows pass the ink test individually. For any subset,
+    judge_rows promotes the rest only by strict majority. With Y > 0 at most 2*Y - 1 rows could vote yes.
+    With Y == 0 no row can vote yes. Otherwise wait until too few rows can still reach MIN_CONFIDENT.
+    Return the matches and how many non-confident readings are needed before using any of them.
+    """
+    from heocr.ocr.writing_ink import can_be_handwriting
+
+    pairs = [(i, j) for i, line in enumerate(lines) for j, (note, _) in enumerate(notebook)
+             if _same_row(note.line, line)]
+    bands = Counter(i for i, _ in pairs)
+    notes = Counter(j for _, j in pairs)
+    matches = {i: notebook[j] for i, j in pairs if bands[i] == notes[j] == 1 and notebook[j][0].text}
+    if not matches:
+        return {}, 0
+    yes = 0
+    for line in lines:
+        if stop():
+            return {}, 0
+        crop = segmenter.crop(gray, line)
+        if crop is not None and can_be_handwriting(crop):
+            yes += 1
+            if 2 * yes > MIN_CONFIDENT:
+                return matches, max(0, len(lines) - MIN_CONFIDENT + 1)
+    return matches, 0
 
 
 def ink_map(gray):
@@ -102,7 +154,7 @@ def choose(default, arms, geometry):
     """Prefer ordinary OCR on ties or weak evidence. Ignore stale or partial attempts."""
     best, floor = "default", max(.48, default["score"] + .025)
     for name, f in arms.items():
-        if not f["complete"] or f["coverage"] < .08 or f["count"] < 5:
+        if not f["complete"] or f["coverage"] < .08 or f["count"] < MIN_CONFIDENT:
             continue
         if not all(math.isfinite(v) for v in f.values()):
             continue

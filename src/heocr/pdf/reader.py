@@ -3956,7 +3956,7 @@ def _ocr_page_routed(doc: Document, index: int, page, width, height, page_class,
 
     if judged_manuscript:
         # Print reads a page of writing piece by piece, whole and line by line before it gives up. One look at it often tells.
-        doc._hw_kept = {}
+        doc._hw_kept = doc._hw_kept or {}
         look = _print_look(doc, index, image, scale, width, height, page_class, signals, flags)
         if look is not None:
             doc.pages.append(look[0])

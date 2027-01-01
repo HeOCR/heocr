@@ -712,19 +712,45 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count
 
     together = getattr(segmenter, "name", None) == "ruled"  # the lines of a ruled sheet are judged with each other
     sheet = []
+    reuse, wait_for = {}, 0
+    record = False
+    if together or getattr(segmenter, "name", None) == "notebook":
+        from heocr.handwriting_compete import Evidence, notebook_rows
 
-    def judged(crop) -> tuple[str, float, bool, object]:
-        text, confidence = read(crop)
+        if isinstance(reader, Evidence):
+            if together and reader.notebook:
+                reuse, wait_for = notebook_rows(gray, segmenter, lines, reader.notebook, stop)
+            elif not together:
+                record = True
+                reader.entropy = [None] * len(lines)
+
+    def judged(crop, position, saved) -> tuple[str, float, bool, object]:
+        if record:
+            # Lines may finish out of order. Associate each observation with its own crop.
+            one = Evidence(reader.reader)
+            text, confidence = one.read(crop)
+            if len(one.entropy) == 1:
+                reader.entropy[position] = one.entropy[0]
+        elif saved is not None:
+            note, entropy = saved
+            reader.entropy.append(entropy)
+            text, confidence = note.text, note.confidence
+        else:
+            text, confidence = read(crop)
         if not _confident(text, confidence):
             return text, confidence, True, None
         return (text, confidence, True, crop) if together else (text, confidence, can_be_handwriting(crop), None)
 
-    def reading(line: TextLine):
+    def reading(position: int):
         """What reads the line's crop, or None when it has no usable polygon."""
+        line = lines[position]
         if len(line.boundary) < 3:
             return None
         crop = custom_crop(gray, line) if custom_crop else crop_line(gray, line.boundary)
-        return None if crop is None else pool.submit(judged, crop) if pool else partial(judged, crop)
+        if crop is None:
+            return None
+        saved = reuse.get(position) if not wait_for else None
+        return pool.submit(judged, crop, position, saved) if pool else partial(judged, crop, position, saved)
 
     ahead = min(lines_at_once(reader), len(lines))
     pool = ThreadPoolExecutor(ahead, "heocr-line") if ahead > 1 else None
@@ -737,7 +763,7 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count
                 page.lines_unread_time.extend(lines[index:])
                 break
             while len(waiting) < max(ahead, 1) and index + len(waiting) < len(lines):
-                waiting.append(reading(lines[index + len(waiting)]))
+                waiting.append(reading(index + len(waiting)))
             found = waiting.popleft()
             if found is None:
                 page.lines_skipped.append(line)
@@ -752,6 +778,8 @@ def read_lines(image, segmenter: Segmenter, reader, *, stop=lambda: False, count
             page.lines.append(LineReading(line, " ".join(text.split()), confidence, written))
             if crop is not None:
                 sheet.append((page.lines[-1], crop))
+            elif wait_for and not _confident(text, confidence):
+                wait_for -= 1
             _notify(index + 1, len(lines), page.lines[-1].text)
         else:
             if tell is not None:
@@ -873,6 +901,11 @@ class HandwritingPageReader:
             if noted is not None:
                 noted.extend(notes)
             return status, copy.deepcopy(readings)
+        if noted is not None and not self.config.rectify and self.config.segmenter == "ruled":
+            from heocr.handwriting_compete import Evidence
+
+            if isinstance(self.reader, Evidence):
+                self.reader.notebook = kept.get(("notebook", page, id(self.reader.reads_with)), ())
         status, readings = self._read(doc, image, mapped_only=mapped_only)
         if not time_up(doc):  # loading the models can have changed ``config``
             kept[page, self.config, mapped_only] = (status, copy.deepcopy(readings), self.last, self.lines_unread,
@@ -1466,6 +1499,15 @@ def read_notebook(doc: Document, image, page: Page, scale: float, reader: Handwr
         return False
     # Share the model, never the page-specific guides or last reading.
     trial = replace(reader, config=replace(reader.config, rectify=False), segmenter=NotebookSegmenter(lines))
+    # Save one entropy value per phone reading, never pixels or a probability matrix.
+    keep = False
+    if _phone is not None and reader is getattr(doc, "_hw_page_auto", None) and reader.config.mode == "competing":
+        from heocr.handwriting_compete import Evidence
+        from heocr.ocr.handwriting_reader import HandwritingLineReader
+
+        keep = isinstance(reader.reader, HandwritingLineReader)
+        if keep:
+            trial.reader = Evidence(reader.reader)
     status, readings = trial.read(doc, gray)
     metrics.update(read=len(readings), timeout=int(time_up(doc)))
     if not readings or time_up(doc) or trial.last.lines_unread_time:
@@ -1475,6 +1517,12 @@ def read_notebook(doc: Document, image, page: Page, scale: float, reader: Handwr
     metrics.update(confident=count, support=supported / max(total, 1),
                    strong_projection=int(percent == 55), support_min=percent / 100)
     if count < metrics["confident_min"] or total <= 0 or 100 * supported < percent * total:
+        if (keep and len(trial.reader.entropy) == len(trial.last.lines) == trial.last.lines_detected
+                and None not in trial.reader.entropy):
+            key = "notebook", _image_key(gray), id(reader.reader)
+            if doc._hw_kept is None:
+                doc._hw_kept = {}
+            doc._hw_kept[key] = tuple(zip(trial.last.lines, trial.reader.entropy, strict=True))
         return False
     page.flags.extend([status, "handwriting_notebook"])
     page.signals["hw_page_auto"] = {"gate": "notebook", "handwritten": True, "routed": True,

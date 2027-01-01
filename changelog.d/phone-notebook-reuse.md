@@ -1,0 +1,1 @@
+- On phones, a ruled page can use handwriting lines already read in the notebook pass when the second pass can no longer change which reading wins.
