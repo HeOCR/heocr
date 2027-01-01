@@ -1,1 +1,0 @@
-- **Handwritten lines.** HeOCR still compares every width but now decodes the text only at the width it chooses.
