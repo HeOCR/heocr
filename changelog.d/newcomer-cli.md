@@ -1,0 +1,1 @@
+- **Clearer first runs.** The CLI explains unread PDFs and empty OCR results, shows how to save a file, and catches a folder supplied for a single output.

@@ -25,7 +25,11 @@ Optional integrations for Hebrew scans include the [Docling OCR plugin](integrat
 
 לעדכון הריצו `pip install -U heocr`. לביטול הבדיקה היומית ב־GitHub הגדירו `HEOCR_NO_UPDATE_CHECK=1`.
 
-דוגמה: `heocr tender.pdf` (הטקסט ל־stdout), או `heocr tender.docx -o tender.md`.
+הריצו `heocr tender.pdf` כדי לראות את הטקסט במסוף. כדי לשמור קובץ בתיקייה הנוכחית הריצו `heocr tender.pdf -o tender.txt`.
+לקובץ יחיד תנו שם קובץ מלא. לכמה קבצים תנו שם תיקייה, למשל `heocr a.png b.pdf -o out/`. לעמוד באנגלית הוסיפו `--ocr-lang eng` עם נתוני השפה האנגלית של Tesseract.
+
+בסריקה מנוקדת או בטבלה ייתכן שתתבצע הורדת מודל בשימוש הראשון. לעבודה ללא רשת הגדירו גם `HF_HUB_OFFLINE=1` וגם `HEOCR_NO_UPDATE_CHECK=1`.
+אם לא התקבל טקסט, חפשו הודעת `unread` במסוף גם אם הפקודה הסתיימה בהצלחה.
 
 המשך התיעוד באנגלית: [Quickstart](#quickstart) ו[פורמטים ונתיבים](#formats-and-routes).
 
@@ -60,7 +64,9 @@ doc.unread      # what was not read, and why
 heocr tender.pdf                      # text to standard output
 heocr tender.docx -o tender.md        # the output suffix selects the format
 heocr scan.pdf -o scan.docx           # a Word file, for reading and editing in Word
-heocr scan.pdf -o tables.xlsx         # the tables as a workbook (or -o t.csv: t-1.csv, t-2.csv...)
+heocr scan.pdf -o tables.xlsx         # the tables as a workbook
+heocr scan.pdf -o t.csv               # one table: t.csv; several: t-1.csv, t-2.csv, ...
+heocr page.png --ocr-lang eng         # English print, with Tesseract English data installed
 heocr scan.pdf -f json --ocr-lang heb+eng
 heocr report.pdf --no-ocr             # never run OCR; pages that need it are reported unread
 heocr report.pdf --force-ocr          # read every page by OCR, ignoring its text layer
@@ -69,7 +75,9 @@ heocr a.png b.png c.pdf -o out/       # several files in one call: out/a.txt, ou
 
 A one-line image of handwriting is read by the bundled handwriting line reader when the print readers read it badly ([handwritten lines](docs/guide.md#handwritten-lines); `--no-handwriting-lines` turns this off). Image-only pages can also use the [experimental opt-in Kraken handwriting route](docs/guide.md#experimental-handwriting-ocr) with local pinned weights.
 
-The CLI prints each `unread` entry on stderr (`-q` silences them). It exits with 1 if it cannot open a file, an option is invalid or a requested layout export lacks coordinates. It also exits with 1 when a document needed OCR, OCR could not start (Tesseract is not installed, for example) and nothing was read. Any other document read only in part, or not at all, exits with 0, and its `unread` entries say why.
+For one input, give `-o` a file name in an existing folder. Relative paths start in the directory where you run the command. For several inputs, `-o` names a folder that HeOCR creates if needed. Use `-f markdown` to choose the format for the whole batch. An unrecognized file suffix defaults to plain text.
+
+The CLI prints each `unread` entry on stderr (`-q` silences them). Invalid command syntax (for example, `-f txt` instead of `-f text`) exits with 2. The CLI exits with 1 if it cannot open a file or a requested layout export lacks coordinates. It also exits with 1 when a document needed OCR, OCR could not start (Tesseract is not installed, for example) and nothing was read. Any other document read only in part, or not at all, exits with 0, and its `unread` entries say why.
 
 ## hOCR and ALTO for digital collections
 
@@ -91,7 +99,7 @@ heocr reads a photographed page piece by piece, with a small text detector that 
 
 ## What a default run uses
 
-heocr 0.4.6 from PyPI reads page images with these parts by default.
+The PyPI wheel reads page images with these parts by default.
 
 | Part | Photos of pages, also inside PDFs | Scans, and images in documents |
 | --- | --- | --- |

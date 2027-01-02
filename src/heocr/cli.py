@@ -6,6 +6,7 @@ import argparse
 import json
 import signal
 import sys
+from os import altsep, sep
 from pathlib import Path
 
 from heocr import __version__
@@ -37,7 +38,8 @@ _BY_SUFFIX = {".md": "markdown", ".markdown": "markdown", ".json": "json", ".txt
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="heocr",
-        description="Extract Hebrew text from documents.",
+        usage="%(prog)s [options] FILE [FILE ...] [-o OUTPUT]\n       %(prog)s --download-model NAME",
+        description="Extract Hebrew text from documents. Try heocr page.pdf or heocr page.pdf -o page.txt.",
         epilog="For local release engineering QA, use heocr regress --help.",
     )
     parser.add_argument("file", nargs="*", help="input document(s): PDF, DOCX, DOC, RTF, ODT, XLSX, ODS, XLS, PPTX, ODP, PPT, HTML or an image; "
@@ -54,12 +56,12 @@ def _parser() -> argparse.ArgumentParser:
 
     common.add_argument("--workers", type=int, choices=(1, 2), default=1,
                         help="read independent image files concurrently, writing in input order (default: 1)")
-    common.add_argument("-o", "--output", type=Path, help="write here instead of standard output; with several input files, a folder")
+    common.add_argument("-o", "--output", help="one input: name a file, e.g. -o page.txt; several inputs: name a folder, e.g. -o out/ (default: standard output for one input)")
     common.add_argument(
         "-f",
         "--format",
         choices=_FORMATS,
-        help="output format: text, markdown, hocr, alto, json, forms (hdoc_form.v1 JSON), pdf (searchable PDF), docx (a Word file), xlsx (the tables, a sheet each) or csv (the tables: one file each with -o NAME.csv as NAME-1.csv, NAME-2.csv..., else separated by an empty line) (default: from the output suffix, else text)",
+        help="output format: text, markdown, hocr, alto, json, forms (hdoc_form.v1 JSON), pdf (searchable PDF), docx (a Word file), xlsx (the tables, a sheet each) or csv (-o NAME.csv writes NAME.csv for one table or NAME-1.csv, NAME-2.csv, ... for several; on standard output a blank line separates tables) (default: from the output suffix, else text)",
     )
     reading.add_argument(
         "--no-repairs",
@@ -438,6 +440,13 @@ def _command(argv, checkpoints) -> int:
         return 0
     if not args.file:
         parser.error("a file is required")
+    if args.output is not None:
+        # Path strips a trailing separator, even if the intended folder doesn't exist.
+        raw = args.output
+        args.output = Path(raw)
+        if len(args.file) == 1 and (raw.endswith((sep, altsep or sep)) or args.output.is_dir()):
+            print("heocr: for one input, -o needs a file name. Try -o out/page.txt in an existing folder.", file=sys.stderr)
+            return 1
     if args.ocr_hybrid_dry_run:
         if len(args.file) > 1:
             parser.error("--ocr-hybrid-dry-run reads one file at a time")
@@ -800,7 +809,12 @@ def _command(argv, checkpoints) -> int:
                     message = (f"format {doc.format}; LibreOffice not found. Install LibreOffice or use --soffice PATH "
                                f"to point to its executable. You can also save a copy as .{target} and read that copy.")
                 detail = f" ({message})" if message and not (doc._xlsx_visible_only and item._xlsx_hidden_sheet) else ""
-                print(f"heocr: unread: {where}{item.reason}{detail}", file=sys.stderr)
+                hint = {
+                    "pdf_encrypted": " Open the PDF with its password and export an unlocked copy, then run heocr on that copy.",
+                    "pdf_unreadable": " Check that the PDF opens in a viewer. Download it again or export a fresh PDF.",
+                    "ocr_found_no_text": " If you see text, try a sharper image or check --ocr-lang.",
+                }.get(item.reason, "")
+                print(f"heocr: unread: {where}{item.reason}{detail}{hint}", file=sys.stderr)
     return status
 
 
