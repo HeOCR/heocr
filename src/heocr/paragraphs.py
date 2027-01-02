@@ -449,9 +449,11 @@ def _indented_columns(lines: list[_Line]) -> dict[int, set[int]]:
 
 
 def _relations(lines: list[_Line], columns: dict[int, set[int]] | None = None) -> list[str]:
-    """For each pair of neighbouring lines: "join" (one paragraph), "keep" (the next line follows on its
-    own line), or "break" (an empty line between them). ``columns``: what ``_indented_columns`` found."""
+    """For each pair of neighbouring lines: "join" (one paragraph), "wrap" (the words run on over this one line break,
+    which says nothing about the lines around it), "keep" (the next line follows on its own line), or "break" (an empty
+    line between them). ``columns``: what ``_indented_columns`` found."""
     columns = columns or {}
+    wraps: list[int] = []
     out = []
     for i, (a, b) in enumerate(zip(lines, lines[1:])):
         out.append("join" if (_runs_on(lines, i) if a.run == b.run else _carries_on(a, b)) else "keep")
@@ -463,6 +465,7 @@ def _relations(lines: list[_Line], columns: dict[int, set[int]] | None = None) -
         for first, last in _parts(lines, i, j) if j > i and not _reads_on(lines[i:j + 1]) else ():
             if not _belongs(lines[first:last + 1]):
                 out[first:last] = ["keep"] * (last - first)
+                wraps += [first + k for k in _wraps(lines[first:last + 1])]
             if last < j:
                 out[last] = "keep"
         i = j + 1
@@ -481,6 +484,9 @@ def _relations(lines: list[_Line], columns: dict[int, set[int]] | None = None) -
         if (far or joined and not (listed and marker)) and not _goes_on(lines, i):
             out[i] = "break"
         listed = marker
+    for i in wraps:
+        if out[i] == "keep":
+            out[i] = "wrap"
     return out
 
 
@@ -502,27 +508,47 @@ def _parts(lines: list[_Line], i: int, j: int) -> list[tuple[int, int]]:
 
 
 def _belongs(lines: list[_Line]) -> bool:
-    """A list item, unfinished lines or a justified sentence can lack punctuation inside a line."""
+    """Whether joined lines with no mark inside them are one text: a list item, or lines that each stop where the words cannot."""
     return all(line.typed for line in lines) and bool(
-        _MARKER.match(lines[0].text) or all(map(_unfinished, lines, lines[1:]))
-        or (JUSTIFIED_SENTENCES and _justified_sentence(lines))
-    )
+        _MARKER.match(lines[0].text) or all(map(_unfinished, lines, lines[1:])))
 
 
-# Only words that normally need a complement on the following line. A comma,
-# a conjunction at the start or an early label can also occur in an inventory.
-_NEEDS_COMPLEMENT = frozenset("""
-של את על עם אל בין לפי כדי לשם בגין לצורך באמצעות במסגרת בדבר ללא ואת ועל ושל לבין עבור אצל כאשר מתוך בתוך לגבי
-אשר משום מפני שבהם שבהן the of to a for with by whether which because
-""".split())
+# Words that need the next one, for ``_wraps``. Left out, because an entry or a line of verse can end with them: "עם" (a
+# people), "אל" and "אשר" (names), "בגין" (a street), "לשם", "בתוך", "בדבר", "במסגרת", "שבהם".
+_NEEDS_NEXT = frozenset("""של ושל על ועל בין לבין לפי כדי לצורך באמצעות ללא עבור אצל כאשר מתוך לגבי משום מפני
+the of to a for with by whether which because""".split())
+_BEFORE_THE = frozenset(("את", "ואת"))  # also "you": only with "ה" at the start of the next line
+_LAST_WORD = re.compile("([\u05d0-\u05ea]+)\u200f*\\Z|([A-Za-z]+)\u200e*\\Z")  # a mark of the word's own direction changes nothing
 
 
-def _justified_sentence(lines: list[_Line]) -> bool:
-    """Three or more full lines set flush to both edges, then a short line ending the sentence.
+def _wraps(lines: list[_Line]) -> list[int]:
+    """The lines of a justified block that run on into the next: each stops at a word that needs another.
 
-    Only for PDF text layers. The boxes must agree much more closely than for ordinary wraps. The first
-    line may be indented. The usual checks for size, spacing and running text have already passed.
-    """
+    Such a word says something about its own line break only. The block can be entries or verse, of which one wraps."""
+    if not JUSTIFIED_SENTENCES or not all(line.typed for line in lines) or not _justified(lines):
+        return []
+    return [k for k, (a, b) in enumerate(zip(lines, lines[1:])) if _needs_next(a.text, b.text)]
+
+
+def _needs_next(text: str, following: str) -> bool:
+    """Whether ``text`` stops at a word that needs the first one of ``following``. Case counts: "hall A" is a name."""
+    found = _LAST_WORD.search(text)
+    if found is None:
+        return False
+    if found.group(2):
+        return found.group(2) in _NEEDS_NEXT and following[:1].islower()  # an entry would open with a capital
+    word = found.group(1)
+    before = text[:found.start()].split()
+    if word == "על" and before and _TOKEN_EDGE.sub("", before[-1]) == "אל":
+        return False  # the airline
+    return word in _NEEDS_NEXT or word in _BEFORE_THE and following.startswith("ה")
+
+
+def _justified(lines: list[_Line]) -> bool:
+    """Three or more full lines set flush to both edges, then a short line with a full stop.
+
+    The boxes must agree much more closely than for ordinary wraps. The first line may be indented. The usual checks for
+    size, spacing and running text have already passed."""
     if len(lines) < 4 or any(line.run != lines[0].run for line in lines) or not lines[-1].text.rstrip(_MARKS + " ").endswith("."):
         return False
     body, last = lines[:-1], lines[-1]
@@ -542,10 +568,8 @@ def _justified_sentence(lines: list[_Line]) -> bool:
     # A run of short turns may fill a narrow column just as evenly as prose.
     if sum(len(line.text) for line in body) < LONG * len(body):
         return False
-    if any(len(line.text.split()) < 5 or not line.text[-1:].isalpha()
-           or not line.solid and len(line.text) < LONG for line in body):
-        return False
-    return any(line.text.split()[-1].lower() in _NEEDS_COMPLEMENT for line in body)
+    return all(len(line.text.split()) >= 5 and _LAST_WORD.search(line.text) and (line.solid or len(line.text) >= LONG)
+               for line in body)
 
 
 def _reads_on(lines: list[_Line]) -> bool:
@@ -634,21 +658,30 @@ def _segment(blocks: list["Block"], order: dict[int, int], turns: dict) -> list[
     _measure(lines)
     columns = _indented_columns(lines)
     relations = _relations(lines, columns)
-    if "join" not in relations and not columns:
-        return [(block, False) for block in blocks]
-    words = _vocabulary(lines)
     by_index = {order[id(block)]: block for block in blocks}
+    only_wraps = "join" not in relations and not columns
+    if only_wraps:
+        if "wrap" not in relations:
+            return [(block, False) for block in blocks]
+        # Nothing but these line breaks changes: the other blocks, and the space between blocks, stay as they were.
+        relations = [kind if kind == "wrap" else "keep" if a.block == b.block else "break"
+                     for kind, a, b in zip(relations, lines, lines[1:])]
+    words = _vocabulary(lines)
     out: list[tuple[Block, bool]] = []
     start = 0
     for k in range(1, len(lines) + 1):
         if k == len(lines) or relations[k - 1] == "break" or lines[k].page != lines[k - 1].page and relations[k - 1] != "join":
             first = by_index[lines[start].block]
+            if only_wraps and "wrap" not in relations[start:k - 1]:
+                out.append((first, False))
+                start = k
+                continue
             block = copy.copy(first)
             block.text = _paragraph_text(lines[start:k], relations[start:k - 1], words)
             block.lines = None
             block.bbox = None
             block.flags = list(first.flags)
-            out.append((block, True))
+            out.append((block, not only_wraps))
             start = k
     return out
 

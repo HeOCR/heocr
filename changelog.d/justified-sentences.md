@@ -1,1 +1,1 @@
-- **Copy long sentences from justified PDFs.** Text, Markdown and Word can join a run of long, evenly aligned lines when a word at a line end needs what follows. A comma or connecting words at the start of lines no longer suffice. Some sentences keep their printed breaks.
+- **Copy phrases that run over a line break in justified PDFs.** In a block of long lines set flush to both edges, Text, Markdown and Word join a line to the next when its last word needs the one after it ("של", "the"). Only that line break goes. The other lines of the block keep theirs.

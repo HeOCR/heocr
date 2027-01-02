@@ -1,8 +1,14 @@
-"""Copying a justified sentence from a PDF text layer. All text and positions are invented."""
+"""Copying a justified sentence from a PDF text layer. All text and positions are invented.
+
+A word that needs the next one joins its own line to the next, and no other lines."""
 
 import unittest
+from unittest.mock import patch
+
+import heocr
 
 from heocr.docx.writer import parts
+from tests.synth.pdf import ADVANCE, DEFAULT_ADVANCE, PdfPage, TextLine, make_pdf
 from tests.test_paragraphs import SECOND, block, make, paragraph, short_lines
 
 
@@ -20,8 +26,33 @@ RETURN = [
 ]
 
 
+TRIP_SHOWN = [" ".join(TRIP[:2]), *TRIP[2:]]
+RETURN_SHOWN = [RETURN[0], " ".join(RETURN[1:3]), RETURN[3]]
+
+
 def layer(lines):
     return block(lines, source="text_layer")
+
+
+def views(doc):
+    return doc.text, doc.markdown, parts(doc)["word/document.xml"]
+
+
+def justified_pdf(lines, *, rtl=True, size=12.0):
+    """A page with these lines set flush to both edges, as a browser does: wider spaces, and the last line as it falls."""
+    def width(text):
+        return sum(ADVANCE.get(ch, DEFAULT_ADVANCE) for ch in text) * size / 1000
+
+    far = max(map(width, lines[:-1]))
+    drawn = []
+    for i, line in enumerate(lines):
+        words = line.split()
+        space = width(" ") if i == len(lines) - 1 else (far - sum(map(width, words))) / (len(words) - 1)
+        at = 0.0
+        for word in words:
+            drawn.append(TextLine(word, 545.0 - at if rtl else 60.0 + at, 780.0 - 16 * i, size, rtl))
+            at += width(word) + space
+    return make_pdf([PdfPage(lines=drawn)])
 
 
 class JustifiedSentences(unittest.TestCase):
@@ -32,35 +63,38 @@ class JustifiedSentences(unittest.TestCase):
         blocks = [layer(right[:2]), layer(right[2:]), layer(left)]
         doc = make(blocks)
         record = doc.to_dict()
-        expected = " ".join(TRIP) + "\n\n" + " ".join(RETURN)
-        self.assertEqual(doc.text, expected + "\n")
-        self.assertEqual(doc.markdown.strip(), "<!-- page 1 -->\n\n" + expected)
+        self.assertEqual(doc.text.splitlines(), TRIP_SHOWN + RETURN_SHOWN)
         xml = parts(doc)["word/document.xml"]
-        self.assertNotIn("<w:br", xml)
-        for sentence in (TRIP, RETURN):
-            self.assertIn(" ".join(sentence), xml)
+        for line in (TRIP_SHOWN[0], RETURN_SHOWN[1]):
+            self.assertIn(line, doc.markdown)
+            self.assertIn(line, xml)
         self.assertEqual(doc.to_dict(), record)
         off = make(blocks, join=False)
         self.assertEqual(off.text.splitlines(), TRIP + RETURN)
         self.assertIn("<w:br", parts(off)["word/document.xml"])
 
-    def test_numbered_heading_above_a_sentence(self):
-        title = "ב. בדרך לטחנה"
-        doc = make([layer(short_lines([title], 74) + paragraph(TRIP, 100))])
-        self.assertEqual(doc.text, title + "\n\n" + " ".join(TRIP) + "\n")
+    def test_a_phrase_over_the_border_of_two_blocks(self):
+        lines = paragraph(TRIP, 100)
+        self.assertEqual(make([layer(lines[:1]), layer(lines[1:])]).text.splitlines(), TRIP_SHOWN)
 
-    def test_dense_column_with_a_shorter_line_before_a_numbered_heading(self):
-        # A line with fewer letters still fills the column. Keep the break before the next title
-        # even when joining another paragraph on the same page.
-        opening = [*TRIP[:2], "ועד לגשר העץ הישן שבקצה הדרך לשוק", TRIP[-1]]
-        title = "2. הדרך חזרה"
-        first = paragraph(opening, 100)
-        first[-1][1][0] -= 22
-        blocks = [layer(first),
-                  layer(short_lines([title], 170) + paragraph(RETURN, 195))]
-        doc = make(blocks)
-        self.assertEqual(doc.text.strip(), "\n\n".join((" ".join(opening), title, " ".join(RETURN))))
-        self.assertIn("על שפת הנהר.\n\n" + title, doc.markdown)
+    def test_only_the_line_break_changes(self):
+        # Nothing around it does: not the space between blocks, and no empty line in or next to the sentence.
+        title = "ב. בדרך לטחנה"
+        pages = {
+            "a heading in the block": [layer(short_lines([title], 74) + paragraph(TRIP, 100))],
+            "headings between blocks": [layer(short_lines([title], 74)), layer(paragraph(TRIP, 100)),
+                                        layer(short_lines(["2. הדרך חזרה"], 170)), layer(paragraph(RETURN, 195))],
+        }
+        for name, blocks in pages.items():
+            with self.subTest(name):
+                shown = views(make(blocks))
+                with patch("heocr.paragraphs.JUSTIFIED_SENTENCES", False):
+                    before = views(make(blocks))
+                for now, then in zip(shown[:2], before):
+                    for first, second in (TRIP[:2], RETURN[1:3]):
+                        then = then.replace(f"{first}\n{second}", f"{first} {second}").replace(f"{first}  \n{second}", f"{first} {second}")
+                    self.assertEqual(now, then)
+                self.assertNotEqual(shown[2], before[2])
 
     def test_uncertain_edges_and_short_runs_keep_their_breaks(self):
         ragged = paragraph(TRIP, 100)
@@ -96,6 +130,15 @@ class JustifiedSentences(unittest.TestCase):
              "קריית הסופרים מול חנות המחשבים החדשה", "בית כחול."],
             ["אור חיוור עולה מעל לראש הגבעה הרחוקה", "בין העצים עונה לו בשירה ציפור קטנה",
              "העננים עודם חונים מעל לחצר בית הספר", "על הגגות."],
+            # Names and nouns that look like a word that needs the next.
+            ["מנהלת המחלקה לקשרי קהילה נועה בת אל", "רכזת המתנדבים בשכונה המזרחית דנה כרמי",
+             "אחראי הציוד והמחסן הגדול יואב בן ארי", "מזכירת הוועד."],
+            ["שיר ישן על תולדותיו ומסעותיו של כל עם", "ריקוד מעגל גדול ברחבת הכפר עם התזמורת",
+             "הצגת ילדים קצרה באולם הקטן שליד השער", "כיבוד קל."],
+            ["כרטיסי טיסה הלוך ושוב של חברת אל על", "הסעה משדה התעופה אל המלון שבמרכז העיר",
+             "ארוחת ערב משותפת על שפת הים התיכון", "לינה אחת."],
+            ["ציור שמן גדול של נמל הדייגים במסגרת", "מנורת שולחן ישנה עם אהיל מבד כחול כהה",
+             "שטיח צמר ארוג ביד בצבעי אדום וחום", "כיסא עץ."],
             ["המסעדה פתחה את דלתותיה לקהל הסועדים", "המבקרים ישבו במרפסת הפונה אל הנהר הגדול",
              "הילדים ביקשו להצטרף אל המבוגרים בחוץ", "וכולם הסכימו."],
         ]:
@@ -114,11 +157,55 @@ class JustifiedSentences(unittest.TestCase):
             "האחראי לתיקון הנזקים הרבים שנגרמו לכביש",
             "בסופה האחרונה.",
         ]
-        self.assertEqual(make([layer(paragraph(lines, 100))]).text.strip(), " ".join(lines))
+        self.assertEqual(make([layer(paragraph(lines, 100))]).text.splitlines(), [" ".join(lines[:2]), *lines[2:]])
+        # "את" is also "you": without "ה" after it, nothing says that it needs the next word.
+        lines[1] = "מפות חדשות שהוכנו במיוחד לצוות הגדול"
+        self.assertEqual(make([layer(paragraph(lines, 100))]).text.splitlines(), lines)
+
+    def test_a_word_joins_its_own_line_only(self):
+        # Entries of which one wraps, and verse: the other lines have nothing to do with each other.
+        for lines in (
+            ["הרצאה ראשונה על תולדות היישוב הקטן ועל", "הבתים הראשונים שנבנו בו לפני מאה שנה",
+             "סדנת ציור לילדים ולהורים ברחבה המרכזית", "ליד הבאר."],
+            ["בלילה ירדו הכוכבים לאיטם לנוח בשקט על", "ספסל ישן שעומד לבדו בקצה הגן הגדול",
+             "ירח צהוב הציץ מבעד לחלון הקטן והחשוך", "ושתק."],
+        ):
+            with self.subTest(lines=lines):
+                self.assertEqual(make([layer(paragraph(lines, 100))]).text.splitlines(), [" ".join(lines[:2]), *lines[2:]])
+
+    def test_every_line_that_needs_the_next(self):
+        lines = ["בבוקר יצאו ילדי השכונה לסיור רגלי מן הגשר של", "תחנת הרכבת הישנה דרך שדות החיטה ומטעים של",
+                 "משפחות האיכרים הוותיקות שגרות כאן שנים רבות", "על שפת הנהר."]
+        self.assertEqual(make([layer(paragraph(lines, 100))]).text.splitlines(), [" ".join(lines[:3]), lines[3]])
+
+    def test_a_direction_mark_after_the_last_word(self):
+        # RLM after a Hebrew word changes nothing in how the joined line is set. Marks that open or close a stretch may.
+        for mark, joins in (("\u200f", True), ("\u200e", False), ("\u202c", False), ("\u2069", False)):
+            with self.subTest(mark=ascii(mark)):
+                lines = [line + mark for line in TRIP[:3]] + TRIP[3:]
+                shown = make([layer(paragraph(lines, 100))]).text
+                self.assertEqual(shown.strip("\n").split("\n"), [" ".join(lines[:2]), *lines[2:]] if joins else lines)
+
+    def test_read_from_a_pdf(self):
+        english = ["Early in the morning every child walked along the", "river towards an old mill where their grandmother",
+                   "had baked bread since she was young and lived near", "the bridge."]
+        programme = ["Morning class for new swimmers meets in hall A", "Evening class for older children meets in room six",
+                     "Weekend practice with the town orchestra upstairs", "Lunch served."]
+        stock = ["Three boxes of coloured pencils kept beside the", "Window in the smaller classroom on floor two",
+                 "Seven folding chairs borrowed from our neighbours", "One ladder."]
+        for name, lines, rtl, shown in (
+            ("Hebrew sentence", TRIP, True, TRIP_SHOWN),
+            ("English sentence", english, False, [" ".join(english[:2]), *english[2:]]),
+            ("hall A is a name", programme, False, programme),
+            ("an entry opens with a capital", stock, False, stock),
+        ):
+            with self.subTest(name):
+                data = justified_pdf(lines, rtl=rtl)
+                doc = heocr.extract(data)
+                self.assertEqual(doc.text.splitlines(), shown)
+                self.assertEqual(heocr.extract(data, join_paragraphs=False).text.splitlines(), lines)
 
     def test_the_switch_does_not_disable_other_wraps(self):
-        from unittest.mock import patch
-
         punctuated = [TRIP[0].replace("לסיור", "לסיור,"), *TRIP[1:]]
         with patch("heocr.paragraphs.JUSTIFIED_SENTENCES", False):
             self.assertEqual(make([layer(paragraph(TRIP, 100))]).text.splitlines(), TRIP)
