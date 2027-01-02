@@ -6,6 +6,10 @@ All notable changes to `heocr`. Numbers in brackets are pull requests in
 
 ## Unreleased
 
+## 0.4.31.1
+
+- **Scanned tables with the newest Pillow.** Reading some scanned tables stopped with an error when Pillow 13.1.0, released on 2 January 2027, was installed. HeOCR now installs an earlier Pillow. Nothing else changed.
+
 ## 0.4.31
 
 - **A broad mark in a scanned table cell can be a tick, cross or scribble.** When OCR reads it as a short label and the line reader cannot confirm it, the cell keeps its text and carries `table_cell_unconfirmed` with an entry in `unread`. An upright stroke can also prompt review when the first reader is unsure. The check looks at the area of the mark and the white space between its strokes so that bold letters and printed plus signs can stay quiet.
