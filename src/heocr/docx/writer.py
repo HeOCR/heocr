@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape, quoteattr
 
 from heocr.contract import MAX_SPAN
-from heocr.docx.print_size import A4_HEIGHT_TWIPS, Layout as ScanLayout, measure, paragraphs
+from heocr.docx.print_size import A4_HEIGHT_TWIPS, Layout as ScanLayout, measure
 from heocr.docx.stories import Margins, Note, Stories, linked_notes, margins
 from heocr.docx.widths import Layout, layout, numeric
 from heocr.paragraphs import view_blocks
@@ -253,14 +253,19 @@ def _inline(text: str, rtl: bool, bold: bool, points: int, calls: list[tuple[int
 
 
 def _paragraph(text: str, rtl: bool, *, style: str | None = None, page_break: bool = False, indent: int = 0,
-               bold: bool = False, points: int = 12, calls: list[tuple[int, Note]] | None = None, lead: str = "") -> str:
+               compact: bool = False, keep_next: bool = False, bold: bool = False, points: int = 12,
+               calls: list[tuple[int, Note]] | None = None, lead: str = "") -> str:
     ppr = []
     if style:
         ppr.append(f"<w:pStyle w:val={quoteattr(style)}/>")
+    if keep_next:
+        ppr.append("<w:keepNext/>")
     if page_break:
         ppr.append("<w:pageBreakBefore/>")
     # Always said, either way: a paragraph style or a reader's default must not turn it.
     ppr.append("<w:bidi/>" if rtl else '<w:bidi w:val="0"/>')
+    if compact:
+        ppr.append('<w:spacing w:after="0" w:line="240" w:lineRule="auto"/>')
     if indent:
         ppr.append(f'<w:ind w:start="{indent}"/>')
     runs = _inline(text, rtl, bold, points, calls) if calls else _runs(text, rtl, bold, points)
@@ -412,15 +417,21 @@ def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = ""
         level = min(max(block.level or 1, 1), 6)
         return [_paragraph(text, rtl, style=f"Heading{level}", page_break=page_break, calls=calls, lead=lead)]
     indent = LIST_INDENT if block.kind == "list_item" else 0
-    if (scan and block.page in scan.pages and block.kind in ("text", "list_item")
-            and block.source == "ocr" and block.role == "body"):
-        style = scan.pages[block.page]
-        if calls or lead or indent:
-            return [_paragraph(text, rtl, style=style, page_break=page_break, indent=indent, calls=calls, lead=lead)]
-        wraps = scan.wraps.get(block.page, ())
-        return [_paragraph(piece, rtl, style=style, page_break=page_break and i == 0)
-                for i, piece in enumerate(paragraphs(_clean(text), wraps))]
-    return [_paragraph(text, rtl, page_break=page_break, indent=indent, calls=calls, lead=lead)]
+    # Type measurements choose a style only. Paragraphs and manual line
+    # breaks already come from the same reading view as the other exports.
+    style = None
+    compact = keep_next = False
+    if block.source == "ocr" and block.role == "body":
+        if scan and block.kind in ("text", "list_item"):
+            style = scan.pages.get(block.page)
+        if indent:
+            indent *= 1 + min(8, max(0, block.level or 0))
+            compact = not style
+            if block.label and not block.text and not calls:
+                text = block.label
+                keep_next = True
+    return [_paragraph(text, rtl, style=style, page_break=page_break, indent=indent,
+                       compact=compact, keep_next=keep_next, calls=calls, lead=lead)]
 
 
 def _document_rtl(doc: "Document") -> bool:
@@ -504,15 +515,21 @@ def _footnotes(stories: Stories, notes: dict[str, Note], rtl: bool) -> None:
 
 
 def _word_blocks(doc: "Document"):
+    from heocr.docx.scan_lists import scan_items
+
+    def paragraphs_for(blocks):
+        joined = (block for block, _ in view_blocks(doc, blocks))
+        yield from scan_items(blocks, joined)
+
     # Paragraph joining can remove or move an offset. Keep an anchored
     # paragraph intact and join the surrounding prose independently.
     start = 0
     for i, block in enumerate(doc.blocks):
         if block.note_refs:
-            yield from (b for b, _ in view_blocks(doc, doc.blocks[start:i]))
+            yield from paragraphs_for(doc.blocks[start:i])
             yield block
             start = i + 1
-    yield from (b for b, _ in view_blocks(doc, doc.blocks[start:]))
+    yield from paragraphs_for(doc.blocks[start:])
 
 
 def _body(doc: "Document", stories: Stories, scan: ScanLayout | None) -> str:

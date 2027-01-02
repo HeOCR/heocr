@@ -958,6 +958,8 @@ print(doc.text)
 - `doc.to_docx()` (bytes) / `heocr.write_docx(doc, path)`: a Word file. Paragraphs are right to left, with Hebrew runs marked right to left, in Arial (which has Hebrew letters in Word, LibreOffice and Google Docs). Headings use Word's Heading 1–6 styles. List items keep their labels as read, written as text. Tables are Word tables, right to left when the table is. Recorded cell widths guide the columns, with room for numbers and dates. A very wide table gets a landscape section, then the page returns to portrait. If needed, the table alone uses smaller type, down to 7 pt. Source page boundaries start new Word pages. A header or footer with a known source page appears once in that page’s Word section. A single number stays literal. Consecutive verified page numbers use PAGE fields starting at the printed number. An explicit footnote reference in a paragraph or table cell and its matching note become an editable Word footnote. A raised digit by itself is insufficient to link a note. Unassigned material, unlinked notes and comments follow the body under Hebrew titles when most of the body is Hebrew. Figures that were not read leave no trace, as in `doc.text`.
 - `doc.blocks`, `doc.pages`, `doc.unread`, `doc.flags`: the same record as Python objects.
 
+**Scanned lists in Word.** When consecutive labels line up beside Hebrew text, the Word copy indents each item and keeps the label as editable text. Word will not renumber the items. Consecutive numbers, Hebrew letters and repeated bullets can form a list. A deeper right indent can mark a nested list. A sequence can continue on the next page. Inconsistent numbering or an uncertain match leaves the group alone. An item can wrap within its paragraph. If its label already occupies a separate paragraph, Word keeps that paragraph with the next one.
+
 **Paragraphs from OCR and PDF text layers.** Tesseract often reads each printed line as a paragraph of its own, or a whole column as one, so the record's blocks and lines follow the printed lines. A PDF's text layer has no paragraphs either: the reader starts a new block only at a wider gap, so a column whose paragraphs are set apart by an indent alone is one block. The text, Markdown and Word views join the lines of running text into paragraphs, from the boxes the record keeps (`heocr.paragraphs`). The record itself is the same either way. Plain text sets a joined paragraph apart with an empty line; Word writes it as one paragraph.
 
 - A line stays on its own line unless everything says that it runs on: it is a long line of running text, it reaches the edge that other lines of its column reach (or the next word would not have fitted), and the next line lies right below it, starts at the same edge and is of the same size. The joined lines must also read as running text: a comma or another mark inside a line, and a sentence that ends. The first line of a paragraph may be indented, and the lines of a list item may start after its marker.
@@ -1048,7 +1050,7 @@ keep their own formatting.
 
 For scans taller than A4, the writer scales the type and line spacing to A4. Measured margins can be narrower than the usual
 inch. Word can still move text to another sheet, especially on column layouts.
-Lines of continuous prose can wrap as you edit. To keep the printed divisions,
+The style keeps existing paragraph and manual line breaks. To disable paragraph joining,
 use `--no-join-paragraphs`. Sparse or inconsistent measurements throughout
 a document leave the usual Word styles in place.
 

@@ -23,7 +23,6 @@ class Layout:
     styles: dict[str, Measure]
     pages: dict[int, str]
     margins: tuple[int, int, int, int]  # top, right, bottom, left in twips
-    wraps: dict[int, set[tuple[str, str]]]
 
 
 def _sample(line, width, height):
@@ -59,16 +58,6 @@ def _edge(values):
     return sorted(values)[len(values) // 20]
 
 
-def _continued(first, second):
-    # Only a pair of long runs of letters inside one block. Keep tabbed
-    # forms, numbers, labels, verse and the ends of sentences separate.
-    a, b = first.text.rstrip(), second.text.lstrip()
-    return (a and b and (a[-1].isalpha() or a[-1] == ",") and b[0].isalpha()
-            and all(len(t.split()) >= 5 and sum(c.isalpha() for c in t) >= 24
-                    and "\t" not in t and "  " not in t and not any(c.isdigit() for c in t)
-                    for t in (a, b)))
-
-
 def _fit(style, height, lines, has_table):
     ratio = A4_HEIGHT_TWIPS / (20 * height)
     if ratio < 1:
@@ -100,7 +89,6 @@ def measure(doc) -> Layout | None:
             blocks[block.page].append(block)
 
     pages = {}
-    wraps = defaultdict(set)
     edges = []
     usable = []
     for page in doc.pages:
@@ -128,9 +116,6 @@ def measure(doc) -> Layout | None:
                     pitch = (y + bottom - b - d) / 2
                     if 7 <= pitch <= 32 and min(right, c) - max(x, a) >= w / 5:
                         pitches.append(pitch)
-                        if (doc._join_paragraphs and not block.label and "ocr_rows" not in block.flags
-                                and max(abs(x - a), abs(right - c)) <= pitch and _continued(previous, line)):
-                            wraps[page.index].add((previous.text, line.text))
                 previous = line
         style = _measure([b - y for _, y, _, b in boxes], advances, pitches)
         if style:
@@ -167,15 +152,4 @@ def measure(doc) -> Layout | None:
     # The output sheet is A4. Keep its printable area at least as wide as
     # before, including for tables. Never put body text in the header area.
     margins = tuple(min(1440, max(720, round(2 * median(side)) * 10)) for side in zip(*edges))
-    return Layout(styles, names, margins, wraps)
-
-
-def paragraphs(text, wraps):
-    """Reflow measured continuations without changing the order of any words."""
-    pending = []
-    for line in text.split("\n"):
-        if pending and (pending[-1], line) not in wraps:
-            yield " ".join(pending)
-            pending = []
-        pending.append(line)
-    yield " ".join(pending)
+    return Layout(styles, names, margins)

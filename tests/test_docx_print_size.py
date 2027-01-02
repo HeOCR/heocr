@@ -5,7 +5,7 @@ import unittest
 from defusedxml import ElementTree
 
 from heocr.contract import Block, Cell, Line, Page
-from heocr.docx.print_size import measure, paragraphs
+from heocr.docx.print_size import measure
 from heocr.docx.writer import parts
 from tests.test_docx_writer import W, _doc
 
@@ -40,7 +40,7 @@ class PrintSizeTest(unittest.TestCase):
         body = xml(doc)
         margin = body.find(f".//{W}pgMar")
         self.assertEqual([margin.get(W + edge) for edge in ("top", "right", "left")], ["1000", "800", "1440"])
-        self.assertIsNone(body.find(f".//{W}br"))
+        self.assertEqual(len(list(body.iter(W + "br"))), 11)
         self.assertIsNone(body.find(f".//{W}txbxContent"))
         self.assertIsNotNone(body.find(f".//{W}bidi"))
         self.assertEqual(before, (doc.to_json(), doc.markdown, doc.text))
@@ -133,19 +133,23 @@ class PrintSizeTest(unittest.TestCase):
                 self.assertIsNone(measure(doc))
                 self.assertNotIn("ScanBody", parts(doc)["word/styles.xml"])
 
-    def test_flow_only_for_adjacent_measured_prose(self):
+    def test_measurement_never_repartitions_the_reading_view(self):
+        from unittest.mock import patch
         doc = scan((5, 10, 13))
         lines = doc.blocks[0].lines
         lines[2].text = "סעיף 18 " + SENTENCE
         lines[3].text = SENTENCE + "."
         lines[5].bbox[0] -= 40
-        lines[5].text = SENTENCE + " אל הגבעה"
-        self.assertFalse(measure(doc).wraps)
-        doc._join_paragraphs = True
-        wraps = measure(doc).wraps[0]
-        self.assertEqual(wraps, {(SENTENCE, SENTENCE)})
-        self.assertEqual(list(paragraphs(SENTENCE + "\n" + SENTENCE + "\n18", wraps)),
-                         [SENTENCE + " " + SENTENCE, "18"])
+        lines[5].text = "שורה קצרה"
+        doc.blocks[0].text = "\n".join(line.text for line in lines)
+        for join in (True, False):
+            doc._join_paragraphs = join
+            def structure():
+                return [[(el.tag, el.text) for el in p.iter() if el.tag in (W + "t", W + "br")]
+                        for p in xml(doc).iter(W + "p")]
+            with patch("heocr.docx.writer.measure", return_value=None):
+                before = structure()
+            self.assertEqual(structure(), before)
 
     def test_header_table_and_headings_are_not_body_text(self):
         doc = scan((5, 10, 14))
@@ -154,6 +158,6 @@ class PrintSizeTest(unittest.TestCase):
                            Block("text", "סוף", source="ocr", role="footer", page=0)])
         root = xml(doc)
         styles = [s.get(W + "val") for s in root.iter(W + "pStyle")]
-        self.assertEqual(styles.count("ScanBody"), 12)
+        self.assertEqual(styles.count("ScanBody"), 1)
         self.assertIn("Heading2", styles)
         self.assertNotIn("ScanBody", ElementTree.tostring(root.find(f".//{W}tbl"), encoding="unicode"))
