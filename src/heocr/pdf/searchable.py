@@ -70,6 +70,7 @@ def _pieces(block):
 
 
 _POINT = r"[\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7]"
+_REGIONS = "text_layer+ocr_regions"  # the page's own lettering, and OCR of the pictures beside it
 _RLM, _LRM = "\u200f", "\u200e"
 
 
@@ -280,9 +281,11 @@ def _build(doc, data):
         count = len(pdf) if image is None else frame_count(image)
         if not count or [p.index for p in doc.pages] != list(range(count)):
             raise ValueError("Searchable PDF needs a complete record for every source page")
-        blocks = {p.index: [] for p in doc.pages if p.route == "ocr" or image is not None}
+        blocks = {p.index: [] for p in doc.pages if p.route in ("ocr", _REGIONS) or image is not None}
+        # A scan with a typed stamp or fax line keeps its lettering. Only what OCR read in its pictures is added.
+        beside = {p.index for p in doc.pages if p.route == _REGIONS and image is None}
         for block in doc._plain_blocks if doc._plain_blocks is not None else doc.blocks:
-            if block.page in blocks:
+            if block.page in blocks and (block.page not in beside or block.source == "ocr"):
                 blocks[block.page].append(block)
         layout = {idx: list(_lines(items)) for idx, items in blocks.items()}
         chars = sorted({ch for rows in layout.values() for text, *_ in rows for ch in text})
@@ -293,7 +296,7 @@ def _build(doc, data):
             if image is None and not lines:
                 continue
             with closing(pdf[record.index] if image is None else _picture(pdf, record, image, data)) as page:
-                if image is None and not _clear_layer(page):
+                if image is None and record.index not in beside and not _clear_layer(page):
                     continue
                 if lines and font is None:
                     font = search_font.load(pdf, codes)
