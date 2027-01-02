@@ -469,6 +469,7 @@ Reasons are an open list. Those in use:
 | `text_clipped_off` | Characters that the page's own clipping paths hide, as where a program draws a whole long page on every PDF page and shows one part of it on each. A viewer doesn't show them, so they are not in the text |
 | `html_rendered_by_script`, `html_too_large`, `html_truncated` | A web page filled in by JavaScript, or over a limit |
 | `page_limit`, `sheet_truncated`, `merges_not_applied`, `sheet_missing`, `sheet_not_read`, `slide_missing` | A limit reached, or a part missing |
+| `unread_page_note` | A Word file written by HeOCR says that a page was not read; `detail` is its line |
 | `hidden_slide_not_read` | A PowerPoint slide hidden in the presentation, left out as PowerPoint leaves it out of a print or export; `pptx_hidden_slides` reads it |
 | `time_limit` | The document's time limit (`time_limit`) was reached: the pages, frames or embedded images not yet read |
 | `chart_not_read`, `smartart_not_read`, `xlsx_drawing_not_read`, `embedded_content_not_read`, `docx_altchunk_not_read` | Charts, drawings and embedded objects |
