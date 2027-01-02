@@ -254,12 +254,16 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(status, 1)
                 self.assertIn("nothing was read, because OCR could not start (tesseract not found)", err)
                 self.assertNotIn("the OCR model", err)
-        for platform, words in (("darwin", "brew install tesseract tesseract-lang"), ("win32", "UB-Mannheim"),
-                                ("linux", "sudo apt install tesseract-ocr tesseract-ocr-heb")):
-            with self.subTest(platform=platform):
-                doc = heocr.extract(scan, tesseract=str(self.input.parent / "no-such-program"))
-                with mock.patch("heocr.cli.sys.platform", platform):
-                    self.assertIn(words, _tesseract_warning(doc))
+        doc = heocr.extract(scan, tesseract=str(self.input.parent / "no-such-program"))
+        for platform, machine, words in (("darwin", "arm64", "brew install tesseract tesseract-lang"),
+                                         ("darwin", "x86_64", "conda install -c conda-forge tesseract"),
+                                         ("win32", "AMD64", "UB-Mannheim"),
+                                         ("linux", "x86_64", "sudo apt install tesseract-ocr tesseract-ocr-heb")):
+            with self.subTest(platform=platform, machine=machine):
+                with mock.patch("heocr.cli.sys.platform", platform), mock.patch("heocr.cli.platform.machine", return_value=machine):
+                    warning = _tesseract_warning(doc)
+                self.assertIn(words, warning)
+                self.assertEqual("Homebrew" in warning, (platform, machine) == ("darwin", "arm64"))
         self.assertEqual(self._without_tesseract(str(scan), "--no-ocr")[0], 0)
 
     def test_a_document_with_some_text_or_a_blank_page_is_no_error_without_tesseract(self) -> None:

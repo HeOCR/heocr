@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import platform
 import signal
 import sys
 from pathlib import Path
@@ -838,8 +839,10 @@ def _csv(doc, output: "Path | None", name: str, written: dict[str, str]) -> "str
 
 def _tesseract_warning(doc) -> str:
     """What is missing when Tesseract is not here or does not start, and how to install it on this system."""
+    intel_mac = sys.platform == "darwin" and platform.machine() == "x86_64"  # Homebrew has no built Tesseract for these
     install = {
-        "darwin": "Install it with Homebrew: brew install tesseract tesseract-lang.",
+        "darwin": "On an Intel Mac, install it from conda-forge: conda install -c conda-forge tesseract." if intel_mac
+                  else "Install it with Homebrew: brew install tesseract tesseract-lang.",
         "win32": "Install it from https://github.com/UB-Mannheim/tesseract/wiki, with Hebrew ticked under the additional languages.",
     }.get(sys.platform, "On Debian and Ubuntu: sudo apt install tesseract-ocr tesseract-ocr-heb tesseract-ocr-eng.")
     return (f"heocr: warning: Tesseract, which heocr needs for scans and photos, could not be used ({unavailable_reason(doc)}). "

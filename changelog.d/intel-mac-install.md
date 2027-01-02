@@ -1,0 +1,1 @@
+- **Intel Macs get install steps that work.** When Tesseract is missing on an Intel Mac, the command line now points to conda-forge, because Homebrew no longer has a ready-made Tesseract for these Macs. The guide says which Python versions to use there.

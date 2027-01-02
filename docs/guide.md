@@ -67,10 +67,18 @@ In PowerPoint, a tall picture beside stacked text boxes can overlap both rows. W
 
 heocr needs Tesseract's `heb` model, and `eng` for the second reading of numbers.
 
-**macOS (Homebrew):**
+**macOS on Apple silicon (Homebrew):**
 
 ```sh
 brew install tesseract tesseract-lang
+```
+
+**macOS on Intel:** Homebrew has no ready-made Tesseract for Intel Macs, and `brew install` tries to build it from source. ONNX Runtime, which heocr needs, has no Intel build for Python 3.14 or later, so `pip install heocr` stops there with `No matching distribution found for onnxruntime`. Use Python 3.11, 3.12 or 3.13, on macOS 13 or later. [Miniforge](https://conda-forge.org/download/) has both parts for Intel, with Hebrew and English data:
+
+```sh
+conda create -n heocr -c conda-forge python=3.13 tesseract
+conda activate heocr
+pip install heocr
 ```
 
 **Debian and Ubuntu:**
