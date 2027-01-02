@@ -1,0 +1,1 @@
+- **Handwriting on ruled paper.** The notebook reader can keep faint writing between darker lines. When you explicitly select ruled responses, it can also keep writing that runs past the guide into a blank margin.
