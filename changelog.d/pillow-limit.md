@@ -1,0 +1,1 @@
+- **Scans with a table near the page edge work again on new installs.** heocr now asks for Pillow below 13.1. Pillow 13.1.0 refuses numpy integers in `crop()`, which stopped such scans.
