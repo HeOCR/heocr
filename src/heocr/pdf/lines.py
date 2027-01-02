@@ -65,6 +65,7 @@ _NEUTRAL_DASHES = frozenset("\u2010\u2011\u2012\u2013\u2014")
 _PUNCT_HUG = _OPENING | _CLOSING
 
 from heocr.pdf.formulas import resolve_formulas
+from heocr.raised_numbers import FIGURE, UNCERTAIN, beside_currency, boundary
 from heocr.repairs import PDF_SIGN_PAIRS, other_of_pair
 
 
@@ -371,7 +372,33 @@ def _raised_marker_before_year(component: list[Atom], index: int, marker: Atom) 
             and all(abs(atom.cy - first.cy) <= 0.15 * first.em for atom in year[1:]))
 
 
-def _units(component: list[Atom]) -> list[tuple[str, Atom | None]]:
+def _note_breaks(component, flags):
+    """Find the space before inverse bidi, while each digit still has its physical box."""
+    breaks = set()
+    if not any(a.text.isdecimal() for a in component) or not has_hebrew(component):
+        return breaks
+    visual = "".join(a.text if len(a.text) == 1 else " " for a in component)
+    for match in FIGURE.finditer(visual):
+        start, end = match.span()
+        if (not 2 <= end - start <= 24 or visual[max(0, start - 1):start] in ("/", "^")
+                or visual[end:end + 1] in ("/", "^")):
+            continue
+        group = component[start:end]
+        if any(b.x0 - a.x1 > WORD_GAP_EM * _pair_em(a, b) for a, b in zip(group, group[1:])):
+            continue
+        found = boundary(match.group(), [(a.top, a.bottom) for a in group],
+                         currency=beside_currency(visual, start, end))
+        if found:
+            index, sure = found
+            left, right = group[index - 1], group[index]
+            if sure and left.run[0] and right.run[0] and left.run[0] != right.run[0]:
+                breaks.add(start + index)
+            elif flags is not None and UNCERTAIN not in flags:
+                flags.append(UNCERTAIN)
+    return breaks
+
+
+def _units(component: list[Atom], flags: list[str] | None = None) -> list[tuple[str, Atom | None]]:
     """Visual sequence of character units, with word breaks made explicit as spaces.
 
     Punctuation that may hug a word (``_CLOSING``, ``_OPENING``) is joined to the side it sits
@@ -385,6 +412,7 @@ def _units(component: list[Atom]) -> list[tuple[str, Atom | None]]:
     ink = [a for a in component if not a.is_space]
     word_gap = _word_gap(ink) if len(ink) == len(component) else WORD_GAP_EM
     letter_gap = _letter_gap(ink)
+    breaks = _note_breaks(component, flags)
     for index, atom in enumerate(component):
         if atom.is_space:
             # A space glyph drawn over a letter (a geresh placed on it, say) is not a visual gap; a letter that
@@ -399,8 +427,10 @@ def _units(component: list[Atom]) -> list[tuple[str, Atom | None]]:
         if previous is not None and units and units[-1][0] != " ":
             gap = atom.x0 - previous.x1
             joined = "־" in (previous.text[-1:], atom.text[:1])  # a maqaf joins two words: a little room beside it is no space
-            if (previous.text.isdecimal() and atom.text.isdecimal()
-                    and _raised_marker_before_year(component, index, previous) and has_hebrew(ink)):
+            # A year can have an unusually tight final glyph, or follow a hidden
+            # field. Its established check uses the common centres of all four digits.
+            if index in breaks or (previous.text.isdecimal() and atom.text.isdecimal()
+                                   and _raised_marker_before_year(component, index, previous) and has_hebrew(ink)):
                 units.append((" ", None))
             elif gap > word_gap * (max(atom.height, previous.height) if joined else _pair_em(atom, previous)):
                 tight = gap <= min(atom.height, previous.height) * TIGHT_JOIN
@@ -1057,7 +1087,8 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
     """Inverse bidi for one visual line segment: (text, direction, flags). ``latin_lead``: the line
     continues a Latin reference from the line before it in its paragraph or cell. ``ltr``: the line is
     known to run left to right (``_english_lines``)."""
-    units = _units(component)
+    flags: list[str] = []
+    units = _units(component, flags)
     texts = _cell_gaps(units)
     # Tesseract's invisible reflected number objects have logical text but RTL coordinates.
     # Present those tokens in the usual LTR visual order before applying inverse bidi.
@@ -1135,7 +1166,6 @@ def logical_text(component: list[Atom], page_rtl: bool = True, latin_lead: bool 
         resolve_formulas(texts, types, resolved, runs)  # they are settled, whatever stands beside them
     elif "R" in types and "L" in types:
         _hebrew_in_ltr(texts, types, resolved)
-    flags: list[str] = []
     if rtl and inline_brackets and _inline_latin_brackets(units, types, texts, resolved):
         flags.append("pdf_inline_brackets_witnessed")
     order = list(range(n))

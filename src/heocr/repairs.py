@@ -378,6 +378,14 @@ OCR_SIGN_ORDER = Rule(
     evidence="an isolated decimal or unit-bearing amount in an RTL OCR line, with one sign attached after the number",
 )
 
+OCR_RAISED_NUMBER = Rule(
+    rule_id="ocr_raised_number",
+    reason="A raised note beside a figure was read as part of the number.",
+    example=("915%", "15% 9"),
+    formats=("ocr",),
+    evidence="The separated ink of one or two smaller digits stands above the other digits' baseline.",
+)
+
 OCR_PERCENTAGE_RANGE_STOP = Rule(
     rule_id="ocr_percentage_range_stop",
     reason="A standalone percentage range can carry the closing period at its start.",
@@ -528,7 +536,7 @@ RULES: dict[str, Rule] = {
                  OCR_ADMIN_MARKS, OCR_BULLET_COLON, OCR_UNDERLINED_COMMA, OCR_SLANTED_QUOTES, OCR_CONTACT_FIELDS, OCR_CONTACT_SEPARATORS,
                  OCR_DETACHED_HEH, OCR_LATIN_PARENTHESES, OCR_PAIRED_QUOTES, OCR_REPEATED_HEADING, OCR_HEADING_LETTERS,
                  OCR_HEADER_GRAPHIC, OCR_STAMP_BORDER, OCR_SMALL_HEADING, OCR_CELL_FINAL_NUN,
-                 OCR_SCAN_WORD_BOUNDARIES, OCR_RTL_NUMBER_COMMAS, OCR_FALLING_LIST_NUMBERS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, OCR_PERCENTAGE_RANGE_STOP, OCR_RANGE_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
+                 OCR_SCAN_WORD_BOUNDARIES, OCR_RTL_NUMBER_COMMAS, OCR_FALLING_LIST_NUMBERS, OCR_NUMERIC_ALTERNATIVES, OCR_PRINTED_DOT_LEADERS, OCR_SIGN_ORDER, OCR_RAISED_NUMBER, OCR_PERCENTAGE_RANGE_STOP, OCR_RANGE_ORDER, PDF_CELL_SIGN_ORDER, FONT_PRIVATE_USE_BY_OCR,
                  PDF_CELL_AMOUNT_ORDER, REVERSED_DIGIT_GROUPS, CP1255_SHIFTED_FONT, FONT_DIGIT_GLYPHS, FONT_DIGITS_BY_OCR)
 }
 

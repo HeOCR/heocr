@@ -11,6 +11,7 @@ from pathlib import Path
 from heocr import __version__
 from heocr.api import DEFAULT_MODEL, PHOTO_PREPROCESS_MODES, _source_bytes, extract
 from heocr.contract import MAX_PAGES
+from heocr.convert import CONVERSIONS, SOFFICE_NOT_FOUND
 from heocr.handwriting import HandwritingConfig
 from heocr.handwriting_page import SEGMENTERS as HW_PAGE_SEGMENTERS, HandwritingPageConfig
 from heocr.models import missing_readers
@@ -28,9 +29,9 @@ from heocr.ocr.vlm import (ARMS as VLM_ARMS, BASE_MODEL as VLM_BASE, BASE_REVISI
 from heocr.ocr.vlm_vllm import VlmUnavailable
 
 
-_FORMATS = ("text", "markdown", "json", "docx", "xlsx", "csv", "forms", "hocr", "alto")
+_FORMATS = ("text", "markdown", "json", "docx", "xlsx", "csv", "forms", "hocr", "alto", "pdf")
 _BY_SUFFIX = {".md": "markdown", ".markdown": "markdown", ".json": "json", ".txt": "text", ".docx": "docx", ".xlsx": "xlsx", ".csv": "csv",
-              ".hocr": "hocr", ".alto": "alto"}
+              ".hocr": "hocr", ".alto": "alto", ".pdf": "pdf"}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -51,12 +52,14 @@ def _parser() -> argparse.ArgumentParser:
     photos = parser.add_argument_group("Photos and scans")
     hybrid = parser.add_argument_group("Hybrid OCR and costs")
 
+    common.add_argument("--workers", type=int, choices=(1, 2), default=1,
+                        help="read independent image files concurrently, writing in input order (default: 1)")
     common.add_argument("-o", "--output", type=Path, help="write here instead of standard output; with several input files, a folder")
     common.add_argument(
         "-f",
         "--format",
         choices=_FORMATS,
-        help="output format: text, markdown, hocr, alto, json, forms (hdoc_form.v1 JSON), docx (a Word file), xlsx (the tables, a sheet each) or csv (the tables: one file each with -o NAME.csv as NAME-1.csv, NAME-2.csv..., else separated by an empty line) (default: from the output suffix, else text)",
+        help="output format: text, markdown, hocr, alto, json, forms (hdoc_form.v1 JSON), pdf (searchable PDF), docx (a Word file), xlsx (the tables, a sheet each) or csv (the tables: one file each with -o NAME.csv as NAME-1.csv, NAME-2.csv..., else separated by an empty line) (default: from the output suffix, else text)",
     )
     reading.add_argument(
         "--no-repairs",
@@ -65,6 +68,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     common.add_argument("--no-ocr", action="store_true", help="do not run OCR; pages that need it are reported unread")
     common.add_argument("--force-ocr", action="store_true", help="read every PDF page by OCR, ignoring its text layer (a workaround for a text layer heocr reads badly)")
+    documents.add_argument("--literal-labels", action="store_true",
+                        help="keep literal list labels and only explicit headings in Word and PowerPoint Markdown")
     documents.add_argument("--docx-fields", action=argparse.BooleanOptionalAction, default=True,
                         help="export cached PAGE and NUMPAGES fields from Word paragraphs (on by default; --no-docx-fields turns it off)")
     documents.add_argument("--document-roles", action=argparse.BooleanOptionalAction, default=True,
@@ -136,6 +141,7 @@ def _parser() -> argparse.ArgumentParser:
     documents.add_argument("--soffice", help="the LibreOffice program (soffice), when it is not on the PATH")
     documents.add_argument("--convert-timeout", type=float, metavar="SECONDS", help="time limit for one LibreOffice conversion (default: 180)")
     documents.add_argument("--max-pages", type=int, default=MAX_PAGES, metavar="N", help=f"read at most N pages or image frames (default: {MAX_PAGES}); the rest are reported unread")
+    documents.add_argument("--no-resume", action="store_true", help="do not save or reuse finished pages of long PDFs in your private local cache")
     documents.add_argument("--time-limit", type=float, metavar="SECONDS", help="stop reading a document after SECONDS (none by default); what is left is reported unread")
     common.add_argument("--ocr-lang", default="heb", help="Tesseract language list (default: heb; e.g. heb+eng)")
     engines.add_argument("--psm", type=int, default=3, help="Tesseract page segmentation mode (default: 3)")
@@ -153,7 +159,8 @@ def _parser() -> argparse.ArgumentParser:
         metavar="NAME",
         help="install a SHA-256-verified model in the local cache (the default recognizer and the photo detector are already in the release wheel). "
         "The kind's name works too for a model of old, literary or pointed print "
-        "(old-print, modern-literature, pointed). Use auto to install all four measured models, the photo detector and the line readers.",
+        "(old-print, modern-literature, pointed). Use fullypointed for the optional reader and its prerequisites. "
+        "Use auto for the four measured models, the photo detector and the standard line readers.",
     )
     reading.add_argument("--reading-order", choices=("network", "rules"), default="network",
                         help="how the lines of a page read by OCR are put in order: by the bundled order network (default) or by heocr's rules")
@@ -188,8 +195,12 @@ def _parser() -> argparse.ArgumentParser:
                         help="put a detached folio after its imprint on supported scanned Hebrew gazettes (default)")
     official.add_argument("--no-ocr-official-order", dest="ocr_official_order", action="store_false",
                         help="keep detached gazette folios where OCR placed them")
-    reading.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
-                        help="read pointed print with the default model too: no pointed sample, no switch, no suggestion")
+    pointed = reading.add_mutually_exclusive_group()
+    pointed.add_argument("--ocr-pointed", choices=("fullypointed",), default=True,
+                         help="For scans of pages that are pointed throughout. On partly pointed pages it can leave marks out. "
+                              "For those, and for phone photos, keep the default reader.")
+    pointed.add_argument("--no-ocr-pointed", dest="ocr_pointed", action="store_false",
+                         help="read pointed print with the default model too: no pointed sample, no switch, no suggestion")
     reading.add_argument("--text-form", choices=("as_read", "nfc", "unicode"), default="as_read",
                         help="how the output text is spelled: as_read (default) keeps it exactly as read; nfc applies "
                              "Unicode NFC and writes Hebrew presentation forms and Yiddish ligatures as plain letters and "
@@ -260,6 +271,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="read PowerPoint slides hidden in the presentation too (by default each is one unread entry)")
     documents.add_argument("--xlsx-merge-spans", action="store_true",
                         help="preserve native Excel merge spans across otherwise empty rows and columns")
+    documents.add_argument("--xlsx-visible-only", action="store_true",
+                        help="omit hidden Excel sheets, rows and columns from text and Markdown only, with counts")
     documents.add_argument("--xlsx-split-tables", action="store_true",
                         help="read each block of rows between empty rows of an Excel sheet as a table of its own")
     reading.add_argument("--ocr-boundary-punctuation", action="store_true",
@@ -356,10 +369,12 @@ def _terminate(signum, frame) -> None:
 def main(argv: list[str] | None = None) -> int:
     """The command line. SIGTERM ends it with status 143 after the usual clean-up; library use installs no handler."""
     from heocr import _updates
+    from heocr._image_batch import command
 
     worker = _updates.check()
     try:
-        return _run_with_signals(argv)
+        with command():
+            return _run_with_signals(argv)
     finally:
         if worker is not None:
             worker.join(timeout=0.5)
@@ -379,6 +394,16 @@ def _run_with_signals(argv):
 
 
 def _main(argv: list[str] | None = None) -> int:
+    from heocr.pdf import resume
+
+    try:
+        with resume.command() as checkpoints:
+            return _command(argv, checkpoints)
+    except KeyboardInterrupt:
+        return 130
+
+
+def _command(argv, checkpoints) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["regress"]:
         from heocr.regress import main as regress
@@ -392,12 +417,15 @@ def _main(argv: list[str] | None = None) -> int:
         if args.ocr_hybrid_dry_run:
             parser.error("--ocr-hybrid-dry-run cannot download a model")
         from heocr.models import (
-            ModelError, deprecated_model_alias, download, files_for, other_files, public_model_id,
+            FULLYPOINTED_LINE_READER, ModelError, deprecated_model_alias, download, files_for, other_files, public_model_id,
         )
 
         if notice := deprecated_model_alias(args.download_model):
             print(f"heocr: {notice}", file=sys.stderr)
-        names = (*candidates().values(), *other_files()) if args.download_model == "auto" else files_for(args.download_model)
+        if args.download_model == "auto":
+            names = (*candidates().values(), *(name for name in other_files() if name != FULLYPOINTED_LINE_READER.name))
+        else:
+            names = files_for(args.download_model)
         try:
             for name in names:
                 path = download(name)
@@ -446,8 +474,15 @@ def _main(argv: list[str] | None = None) -> int:
     if not args.format and len(args.file) == 1 and args.output:
         fmt = ("alto" if args.output.name.lower().endswith(".alto.xml")
                else _BY_SUFFIX.get(args.output.suffix.lower(), "text"))
+    if fmt == "pdf" and not args.output and sys.stdout.isatty():
+        parser.error("give -o FILE.pdf or redirect the PDF output")
     if fmt in ("docx", "xlsx") and not args.output and sys.stdout.isatty():
         parser.error(f"a {'Word' if fmt == 'docx' else 'workbook'} file is not shown on a terminal: give -o FILE.{fmt}, or redirect the output")
+    if args.workers > 1:
+        if len(args.file) < 2 or fmt not in ("text", "markdown", "json"):
+            parser.error("--workers 2 requires multiple image files and text, Markdown or JSON output")
+        if args.ocr_hybrid or args.vlm_base is not None or args.tables is not None:
+            parser.error("--workers 2 is for local image reading without optional table or VLM models")
     try:
         vlm = None if args.no_vlm else "auto"
         if any(value is not None for value in (args.vlm_base, args.vlm_adapter, args.vlm_mode, args.vlm_arm, args.vlm_device,
@@ -521,15 +556,21 @@ def _main(argv: list[str] | None = None) -> int:
     for _, output in outputs:
         if output is not None and any(_same_file(output, path) for path in inputs):
             parser.error(f"the output {output} is one of the input files; write it elsewhere")
+    read = extract
+    if args.workers > 1:
+        from heocr._image_batch import ordered_reader
+
+        read = ordered_reader(outputs)
     status, pointed_hint_shown, table_hint_shown, tesseract_hint_shown = 0, False, False, False
     csv_written: dict[str, str] = {}  # table file (one file on a case-blind disk) -> the input it came from
     for name, output in outputs:
+        checkpoints.prepare(args)
         try:
             source = _input_source(name)
-            if fmt in ("hocr", "alto"):
+            if fmt in ("hocr", "alto", "pdf"):
                 # Use exactly the same bytes for recognition and ink fitting.
                 source = _source_bytes(source)
-            doc = extract(
+            doc = read(
                 source,
                 repairs=not args.no_repairs,
                 ocr=not args.no_ocr,
@@ -601,6 +642,7 @@ def _main(argv: list[str] | None = None) -> int:
                 pdf_wide_lists=args.pdf_wide_lists,
                 pdf_tagged_headings=args.pdf_tagged_headings,
                 docx_fields=args.docx_fields,
+                literal_labels=args.literal_labels,
                 phone_model=args.phone_model,
                 phone_model_sha256=args.phone_model_sha256,
                 force_ocr=args.force_ocr,
@@ -627,13 +669,22 @@ def _main(argv: list[str] | None = None) -> int:
                 pptx_hidden_slides=args.pptx_hidden_slides,
                 xlsx_merge_spans=args.xlsx_merge_spans,
                 xlsx_split_tables=args.xlsx_split_tables,
+                xlsx_visible_only=args.xlsx_visible_only,
                 text_form=args.text_form,
                 tables=args.tables,
                 tables_models=args.tables_models,
                 join_tables=args.join_tables,
                 join_paragraphs=args.join_paragraphs,
             )
-            if fmt == "hocr":
+            if fmt == "pdf":
+                from heocr.pdf.searchable import searchable_pdf, write_searchable_pdf
+
+                if output:
+                    write_searchable_pdf(doc, source, output)
+                    layout = None
+                else:
+                    layout = searchable_pdf(doc, source)
+            elif fmt == "hocr":
                 layout = doc.to_hocr(source)
             elif fmt == "alto":
                 layout = doc.to_alto(source)
@@ -649,7 +700,7 @@ def _main(argv: list[str] | None = None) -> int:
             status = 1
             continue
         try:
-            if fmt in ("hocr", "alto"):
+            if fmt in ("hocr", "alto", "pdf"):
                 out = layout
             elif fmt == "csv":
                 text = _csv(doc, output, name, csv_written)
@@ -679,6 +730,9 @@ def _main(argv: list[str] | None = None) -> int:
                 if hasattr(sys.stdout, "reconfigure"):
                     sys.stdout.reconfigure(encoding="utf-8")
                 sys.stdout.write(out)
+            if checkpoints.file is not None and not output:
+                sys.stdout.flush()
+            checkpoints.stop(complete="time_limit_reached" not in doc.flags)
         except OSError as exc:
             where = f"{name}: " if len(outputs) > 1 else ""
             print(f"heocr: {where}{exc}", file=sys.stderr)
@@ -696,9 +750,8 @@ def _main(argv: list[str] | None = None) -> int:
         for line in _model_warnings(doc):
             print(line, file=sys.stderr)
         if "photo_detector_unavailable" in doc.flags:
-            print("heocr: this page looks like a photo, but the photo reader's file (ppocrv5_mobile_det.onnx) is not installed, "
-                  "so it was read the ordinary way. Release wheels of heocr include it; otherwise run "
-                  "heocr --download-model ppocrv5_mobile_det once.", file=sys.stderr)
+            print("heocr: the photo reader (ppocrv5_mobile_det.onnx) could not be opened, so this page was read "
+                  "the ordinary way. If the file is missing, run heocr --download-model ppocrv5_mobile_det.", file=sys.stderr)
         if "print_line_reader_unavailable" in doc.flags:
             print("heocr: old, literary and pointed print is read better with its line reader, which is not installed. "
                   "Release wheels of heocr include it; otherwise run heocr --download-model heocr_lines_print once (17 MB).", file=sys.stderr)
@@ -708,6 +761,9 @@ def _main(argv: list[str] | None = None) -> int:
                   f"{', '.join(map(str, pages))}; they are left unread, not read with print OCR (see unread in the JSON record).",
                   file=sys.stderr)
             status = 1
+        if "fullypointed_line_reader_unavailable" in doc.flags:
+            print("heocr: the fully pointed reader is unavailable. Using the usual fallback. "
+                  "Run heocr --download-model fullypointed once.", file=sys.stderr)
         if "pointed_line_reader_unavailable" in doc.flags:
             print("heocr: pointed print is read better with its own line reader, which is not installed, so the print line reader "
                   "read it. Run heocr --download-model pointed once (18.3 MB).", file=sys.stderr)
@@ -718,9 +774,9 @@ def _main(argv: list[str] | None = None) -> int:
         if "table_line_reader_unavailable" in doc.flags and not table_hint_shown:
             table_hint_shown = True  # once, however many files
             (reader,) = missing_readers(["table_line_reader_unavailable"])
-            print(f"heocr: table cells are read better with their own reader, {reader['name']}, which is not installed and was not "
-                  "downloaded (offline mode, a time limit or a failed download), so the page's reader read them. "
-                  f"Run {reader['install']} once (16.9 MB).", file=sys.stderr)
+            print(f"heocr: the table reader {reader['name']} is unavailable. The page reader read the cells instead. "
+                  f"Run {reader['install']} if the model is missing or damaged. "
+                  "If it is already installed, check ONNX Runtime and NumPy.", file=sys.stderr)
         if "ocr_old_print_model_unavailable" in doc.flags:
             print("heocr: warning: the local P-hist v2 model is missing or failed its pin. Using router v2.", file=sys.stderr)
         if "ocr_hybrid_local_fallback" in doc.flags:
@@ -738,7 +794,12 @@ def _main(argv: list[str] | None = None) -> int:
                           "could not be confirmed (table_figures_unconfirmed)", file=sys.stderr)
             for item in doc.unread:
                 where = f"page {item.page + 1}: " if item.page is not None else ""
-                detail = f" ({item.detail})" if item.detail else ""
+                message = item.detail
+                if item.reason == "converter_unavailable" and message == f"format {doc.format}; {SOFFICE_NOT_FOUND}":
+                    target = CONVERSIONS[doc.format][1]
+                    message = (f"format {doc.format}; LibreOffice not found. Install LibreOffice or use --soffice PATH "
+                               f"to point to its executable. You can also save a copy as .{target} and read that copy.")
+                detail = f" ({message})" if message and not (doc._xlsx_visible_only and item._xlsx_hidden_sheet) else ""
                 print(f"heocr: unread: {where}{item.reason}{detail}", file=sys.stderr)
     return status
 

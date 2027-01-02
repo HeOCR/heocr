@@ -109,7 +109,7 @@ class SignedFiguresTest(unittest.TestCase):
         """A page of one line: ``text`` is Tesseract's, ``first`` the model's reading of it and ``second`` of the figure alone."""
         line = Line(text, [0, 0, 190, 36], _words=((text, 60.0),), _inserted=inserted)
         block = Block("text", text, page=0, bbox=line.bbox, lines=[line], source="ocr", ocr={"engine": "tesseract"})
-        read_page_lines(SimpleNamespace(_crnn=reader([first], [second]), _deadline=None, unread=[], options={}), [block], drawn(sign), 1.0)
+        read_page_lines(SimpleNamespace(_crnn=reader([first], [second]), _deadline=None, _keep_points=False, unread=[], options={}), [block], drawn(sign), 1.0)
         return block
 
     def test_a_refused_line_gets_its_sign_and_figure(self):

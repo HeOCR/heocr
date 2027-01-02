@@ -78,6 +78,7 @@ MODEL_IDENTITIES = {
     "orient-v1.onnx": ("heocr-orient", "v1.0", "orient-v1.onnx"),
     "scan_tables.onnx": ("heocr-scan-table-detector", "v1.3", "scan_tables.onnx"),
     "heocr_lines_handwriting": ("heocr-reader-handwriting", "v1.2", "heocr_lines_handwriting"),
+    "heocr_lines_fullypointed": ("heocr-reader-fullypointed", "v1.0", "heocr-lines-fullypointed"),
     "heocr_lines_pointed": ("heocr-reader-pointed", "v2.0", "heocr-lines-pointed"),
     "heocr_seg_handwriting": ("heocr-seg-handwriting", "v1", "heocr_seg_handwriting"),
     "heocr_seg_handwriting_onnx": ("heocr-seg-handwriting-onnx", "v1", "heocr_seg_handwriting_onnx"),
@@ -180,6 +181,12 @@ POINTED_LINE_READER = ReleasedModel(
     name="heocr_lines_pointed", sha256="03d83ac70f09017ae4d05502a6a24add2699e4ef7ee5d394edae01dd8113bfc1", size=18_319_243,
     url="https://huggingface.co/HeOCR/heocr-reader-pointed/resolve/b99dfddcf22816d9bbdd36ebac5519787ac2864e/heocr-reader-pointed-v2.0.onnx",
     doi=None, licence="Apache-2.0", bundled=False, hf_revision="b99dfddcf22816d9bbdd36ebac5519787ac2864e", suffix=".onnx")
+
+# Optional alternative after the normal pointed route has been selected. Never used for detection.
+FULLYPOINTED_LINE_READER = ReleasedModel(
+    name="heocr_lines_fullypointed", sha256="e9adb8295069d0f5f93480f4f0d2d1a79807d38c4f30f7da1e31009e6a7f86ed", size=18_319_372,
+    url="https://huggingface.co/HeOCR/heocr-reader-fullypointed/resolve/4b41f016262ceb40f6be1d66c12cf484ae81dcc4/heocr-reader-fullypointed-v1.0.onnx",
+    doi=None, licence="Apache-2.0", bundled=False, hf_revision="4b41f016262ceb40f6be1d66c12cf484ae81dcc4", suffix=".onnx")
 
 # The reader of handwritten lines (heocr.ocr.handwriting_lines): HeOCR's own. A one-line image that the print readers
 # read badly is read by it as well, and the reading that looks like Hebrew is kept. Bundled in the release wheel.
@@ -314,20 +321,21 @@ _MAX_BYTES = 200_000_000
 def other_files() -> dict[str, ReleasedModel]:
     """The files that are no Tesseract models but are downloaded and bundled like them, by name."""
     return {model.name: model for model in (PHOTO_DETECTOR, SHEET_FLATTENER, LINE_READER, PRINT_LINE_READER, POINTED_LINE_READER,
-                                                 HANDWRITING_READER, NUMERIC_LATTICE, TABLE_LINE_READER,
+                                                 FULLYPOINTED_LINE_READER, HANDWRITING_READER, NUMERIC_LATTICE, TABLE_LINE_READER,
                                                  HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX)}
 
 
-# Readers that are downloads of their own, by the document flag that says one was needed and is not here.
+# Readers that are downloads of their own, by the document flag that says one was needed but unavailable.
 _READERS_BY_FLAG = {
     "table_line_reader_unavailable": (TABLE_LINE_READER, TABLE_LINE_READER.public_id),
+    "fullypointed_line_reader_unavailable": (FULLYPOINTED_LINE_READER, "fullypointed"),
     "pointed_line_reader_unavailable": (POINTED_LINE_READER, "pointed"),
     "pointed_line_reader_outdated": (POINTED_LINE_READER, "pointed"),
 }
 
 
 def missing_readers(flags) -> list[dict[str, str]]:
-    """The readers a document needed and did not find, by its flags: each one's name and the command that installs it."""
+    """List unavailable readers and their model download commands from the document flags."""
     found = {reader.public_id: f"heocr --download-model {name}" for flag, (reader, name) in _READERS_BY_FLAG.items() if flag in flags}
     return [{"name": name, "install": command} for name, command in found.items()]
 
@@ -338,6 +346,9 @@ def files_for(name: str) -> tuple[str, ...]:
     from heocr.ocr.phone_profile import PHONE_PROFILES
     from heocr.ocr.routes import DEFAULT_DOMAIN, candidates
 
+    if name == "fullypointed":
+        # Page probes still use the ordinary reader, even for this option.
+        return (*files_for("pointed"), FULLYPOINTED_LINE_READER.name)
     if name in (HANDWRITING_NC, f"{HANDWRITING_NC}-{HANDWRITING_NC_VERSION}"):
         return tuple(model.name for model in HANDWRITING_NC_FILES.values())
     model = candidates().get(DEFAULT_DOMAIN if name in PHONE_PROFILES else name) or internal_model_name(name)
@@ -480,10 +491,12 @@ def download(name: str, *, timeout: float = 120.0) -> Path:
     with tempfile.NamedTemporaryFile(dir=target.parent, prefix=f".{name}-", suffix=".part", delete=False) as part:
         try:
             url = model.url
-            if model in (TABLE_LINE_READER, POINTED_LINE_READER, HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX):
+            specialist = model in (TABLE_LINE_READER, POINTED_LINE_READER, FULLYPOINTED_LINE_READER,
+                                   HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX)
+            if specialist:
                 url = urllib.request.Request(url, headers={"User-Agent": "research-crawler/1.0"})
             with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310 (pinned https URL)
-                limit = model.size if model.name == "numeric_lattice" or model in (TABLE_LINE_READER, POINTED_LINE_READER, HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX) else _MAX_BYTES
+                limit = model.size if model.name == "numeric_lattice" or specialist else _MAX_BYTES
                 for chunk in iter(lambda: response.read(min(1 << 20, limit + 1)), b""):
                     size += len(chunk)
                     if size > limit:
