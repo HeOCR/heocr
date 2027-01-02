@@ -10,6 +10,7 @@ import re
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from heocr.contract import MAX_SPAN
 from heocr.paragraphs import view_blocks
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -39,8 +40,7 @@ def _labelled(block: "Block") -> str:
 
 def _table_text(block: "Block") -> str:
     # These readers store vertical continuations explicitly. Only the
-    # horizontal positions covered by a span are absent from the row.
-    office = block.tool in ("heocr.docx", "heocr.xlsx", "heocr.pptx")
+    # horizontal positions covered by a span need padding before the next value.
     rows = []
     for row in block.cells or []:
         fields = []
@@ -53,8 +53,7 @@ def _table_text(block: "Block") -> str:
                 text = " | " * pending + text
                 pending = 0
             fields.append(text)
-            if office:
-                pending += cell.colspan - 1
+            pending += min(cell.colspan, MAX_SPAN) - 1
         rows.append(" | ".join(fields))
     return "\n".join(rows)
 
