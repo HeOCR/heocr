@@ -37,6 +37,27 @@ def _gap(gray, xs, guide, pitch):
     return int(offsets[1:-1][np.argmin(density + np.abs(offsets[1:-1]) * .5)])
 
 
+def _pale_strokes(band, paper, ink, pitch):
+    """Look for a faint pen across several rows of pixels, away from either ruling."""
+    margin = max(2, round(.12 * pitch))
+    # A pale echo on its own might be writing on the reverse.
+    if ink[margin:-margin].sum() < 12:
+        return None
+    contrast = paper - band
+    pale = (contrast > np.maximum(24, paper * .15)) & (paper > .65 * np.median(paper))
+    body = pale[margin:-margin]
+    # Neither a single rule nor a scattering of flecks is a word.
+    density = body.sum(1)
+    if (np.count_nonzero(density > 12) < .22 * pitch or (density > .45 * WIDTH).any()
+            or density.sum() < 180 or ink.sum() >= .4 * pale.sum()):
+        return None
+    cols = body.sum(0) >= 3
+    if cols.sum() < 2 * pitch:
+        return None
+    pale[:, ~cols] = False
+    return ink | pale
+
+
 def _band(gray, xs, guide, pitch, factor, previous, current):
     """Project dark ink in guide-relative coordinates, ignoring the rules themselves."""
     cols = np.arange(WIDTH)
@@ -44,10 +65,19 @@ def _band(gray, xs, guide, pitch, factor, previous, current):
     start = previous + (1 if previous else 3) - round(pitch)
     stop = current if current else -2
     offsets = np.arange(start, stop)
-    band = worksheet.sample_rows(gray, base + offsets[:, None]).astype(np.float32)
-    paper = band.max(axis=0)
+    pos = base + offsets[:, None]
+    band = worksheet.sample_rows(gray, pos).astype(np.float32)
+    # sample_rows pads with white. Outside the photo that white cannot be
+    # evidence of brighter paper beside the last strip of shadow.
+    paper = np.where((pos >= 0) & (pos <= len(gray) - 1), band, 0).max(axis=0)
     ink = (paper - band > 60) & (paper > .65 * np.median(paper))
-    return _ink_line(ink, xs, base, offsets, len(gray), pitch, factor)
+    args = xs, base, offsets, len(gray), pitch, factor
+    line, vote = _ink_line(ink, *args)
+    pale = _pale_strokes(band, paper, ink, pitch)
+    if pale is None:
+        return line, vote, line
+    expanded, _ = _ink_line(pale, *args)
+    return line, vote, expanded or line
 
 
 def _ink_line(ink, xs, base, offsets, height, pitch, factor):
@@ -250,18 +280,33 @@ def notebook_lines(image, stats=None):
     gaps = np.diff(guides, axis=0)
     lines = []
     votes = 0
+    bands = []
     previous = 0
     steps = np.median(gaps, axis=1)
     stats["shifted"] = 0
     for guide, local in zip([*guides, guides[-1] + gaps[-1]], [steps[0], *steps, steps[-1]], strict=True):
         current = _gap(gray, xs, guide, local)
         stats["shifted"] += int(current > 0)
-        line, cursive = _band(gray, xs, guide, local, image.width / WIDTH, previous, current)
+        line, cursive, expanded = _band(gray, xs, guide, local, image.width / WIDTH, previous, current)
+        bands.append((line, expanded))
         previous = current
         if line is not None:
             lines.append(line)
             votes += int(cursive)
-    return _supported(lines, votes, stats)
+    # Only the original dark strokes can qualify a page as handwriting.
+    if not _supported(lines, votes, stats):
+        return []
+    # Do not start or extend a run on faint evidence alone. A new row
+    # needs a dark row on either side of it.
+    recovered = []
+    for i, (line, expanded) in enumerate(bands):
+        between = (0 < i < len(bands) - 1
+                   and bands[i - 1][0] is not None and bands[i + 1][0] is not None)
+        if expanded is not None and (line is not None or between):
+            recovered.append(expanded)
+    if len(recovered) > len(lines):
+        stats["recovered"] = len(recovered) - len(lines)
+    return recovered
 
 
 class NotebookSegmenter:
