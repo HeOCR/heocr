@@ -26,7 +26,10 @@ With ``wide`` (the default of ``extract``, ``pdf_wide_lists``) these are lists t
   lack the space after it (``2.text``). The markers of a sequence start at one edge, so a number that a wrapped
   sentence happens to put at the start of a line does not count;
 - a line under an item that starts at the marker's own edge, when the line before it is full (typed clauses have no
-  hanging indent). Adjacent numbered records can also repeat the same hanging indent for short field lines.
+  hanging indent);
+- a new paragraph under an item, when it is indented to the item's text, or when the numbering goes on after it and it does
+  not start at the margin as body text does. If neither shows, it is no part of the item. It stays a paragraph: a
+  ``list_item`` of its own with the item's level, no label and the flag ``list_item_paragraph``.
 
 A sequence ends where more than two lines of other text, or a table, stand between two markers: numbered headings with
 their sections between them are not a list. A line with dot leaders (a table of contents) is never an item.
@@ -57,6 +60,11 @@ _EDGE = 6.0  # points: how far apart the markers of one sequence may start
 _FULL = 0.03  # share of the block's width: what a line may lack beyond its next word and still be full
 _TIGHT = 1.9  # line pitches: the most a continuation line may be below the line before it
 _INDENT = 2.5  # points: how far a continuation line must start inside its marker's edge
+_APART = 1.3  # times the usual line spacing: further down is a new paragraph
+_BELOW = 4.5  # line heights, top to top: the most a paragraph of an item is below the line before it
+_COLUMN = 60.0  # points: how far apart two blocks of one column may start
+_SHORT = 0.6  # share of its column: a line that ends before this ends a paragraph, whatever the next word
+_DEEP = 3.0  # line heights: how much further in than the item's text a paragraph of it may start (a first-line indent)
 
 
 def _marker(text: str):
@@ -188,7 +196,7 @@ def _sequences(lines: list[tuple[Line, bool, int]], loose: dict[int, int] | None
     return marks
 
 
-def _edge(line: Line, rtl: bool) -> float:
+def _edge(line: Line | Block, rtl: bool) -> float:
     return line.bbox[2] if rtl else line.bbox[0]
 
 
@@ -209,45 +217,153 @@ def _full(line: Line, after: Line, block: Block, rtl: bool) -> bool:
     return (line.bbox[0] - x0 if rtl else x1 - line.bbox[2]) <= word + _FULL * (x1 - x0)
 
 
-def _hanging_records(blocks: list[Block], safe: list[bool], accepted: dict[int, tuple]) -> set[int]:
-    """Adjacent numbered records with a common hanging indent can have short field lines.
+def _inward(line: Line, edge: float, rtl: bool) -> float:
+    """How far the line starts inside ``edge``, in reading direction."""
+    return edge - line.bbox[2] if rtl else line.bbox[0] - edge
 
-    Require the same layout on both sides of a block break. A lone numbered
-    heading followed by ordinary paragraphs still spends the loose-line budget.
-    """
-    whole: set[int] = set()
-    previous = None
+
+def _usual_step(lines: list[Line]) -> float:
+    """The closest spacing of the block's lines, top to top: what two lines of one paragraph have."""
+    height = median(line.bbox[3] - line.bbox[1] for line in lines)
+    steps = [b.bbox[1] - a.bbox[1] for a, b in zip(lines, lines[1:])]
+    return min((step for step in steps if step >= 0.8 * height), default=1.5 * height)
+
+
+def _columns(blocks: list[Block], safe: list[bool]) -> dict[int, float]:
+    """The width of the text column each safe block stands in, by ``id``: the page's longest reach from about the block's
+    own starting edge. A block with something beside it has only its own width."""
+    out: dict[int, float] = {}
     for block, ok in zip(blocks, safe, strict=True):
-        before, previous = previous, None
-        if not ok or block.direction != "rtl" or len(block.lines) < 3:
+        if not ok:
             continue
-        first, *rest = block.lines
-        mark = accepted.get(id(first))
-        if not mark or mark[2] != "num" or len(mark[1]) != 1:
+        rtl = block.direction == "rtl"
+        x0, y0, x1, y1 = block.bbox
+        out[id(block)] = x1 - x0
+        page = [(b, good) for b, good in zip(blocks, safe, strict=True) if b.page == block.page and b is not block and b.bbox]
+        if any(b.bbox[1] < y1 and b.bbox[3] > y0 and (b.bbox[2] <= x0 if rtl else b.bbox[0] >= x1) for b, _ in page):
             continue
-        edge, inset = first.bbox[2], rest[0].bbox[2]
-        pitch = first.bbox[3] - first.bbox[1]
-        if (edge - inset < pitch
-                or any(abs(line.bbox[2] - inset) >= _INDENT or _wide_marker(line.text, True) for line in rest)
-                or any(not 0 < b.bbox[1] - a.bbox[1] <= _TIGHT * pitch for a, b in zip(block.lines, rest))):
-            continue
-        number = mark[1][0]
-        previous = block, number, edge, inset
-        if before:
-            prior, last, x, y = before
-            if (block.page == prior.page and number == last + 1
-                    and 0 <= first.bbox[1] - prior.lines[-1].bbox[3] <= 4 * pitch
-                    and abs(edge - x) <= _EDGE and abs(inset - y) < _INDENT):
-                whole.update((id(first), id(prior.lines[0])))
-    return whole
+        for b, good in page:
+            if good and (b.direction == "rtl") == rtl and abs(b.bbox[2] - x1 if rtl else b.bbox[0] - x0) <= _COLUMN:
+                out[id(block)] = max(out[id(block)], x1 - b.bbox[0] if rtl else b.bbox[2] - x0)
+    return out
 
 
-def _pieces(block: Block, accepted: dict[int, tuple] | None = None, whole=()):
+def _short(line: Line, block: Block, width: float) -> bool:
+    """Whether the line stops well before the end of its column, so that it ends a paragraph. A short block cannot show it itself."""
+    return _inward(line, _edge(block, block.direction == "rtl"), block.direction == "rtl") + line.bbox[2] - line.bbox[0] < _SHORT * width
+
+
+def _breaks(before: Line, line: Line, block: Block, step: float, width: float) -> bool:
+    """Whether a new paragraph starts at ``line``: the line before it is short, or it stands further down or further in."""
+    rtl = block.direction == "rtl"
+    return (not _full(before, line, block, rtl) or _short(before, block, width) or line.bbox[1] - before.bbox[1] > _APART * step
+            or _inward(line, _edge(before, rtl), rtl) >= _INDENT)
+
+
+def _text_inset(lines: list[Line], label: str, rtl: bool) -> float:
+    """How far inside its marker's edge the text of an item starts: its wrapped lines show it, else the marker's share of the line."""
+    first = lines[0]
+    hanging = [inset for line in lines[1:] if (inset := _inward(line, _edge(first, rtl), rtl)) >= _INDENT]
+    return hanging[0] if hanging else (len(label) + 1) / max(len(first.text), 1) * (first.bbox[2] - first.bbox[0])
+
+
+def _goes_on(blocks: list[Block], safe: list[bool], accepted: dict[int, tuple]) -> set[int]:
+    """The items (``id`` of their first line) that another item of their own list follows."""
+    found = [(line, _edge(line, b.direction == "rtl"), b.page, accepted[id(line)])
+             for b, ok in zip(blocks, safe, strict=True) if ok for line in b.lines if id(line) in accepted]
+    return {id(line) for i, (line, edge, page, mark) in enumerate(found)
+            if any(later[2] == mark[2] and abs(x - edge) <= _EDGE and 0 <= at - page <= 1
+                   and (_follows(mark[2], mark[1], later[1]) if mark[1] != (0,) else later[0] == mark[0])
+                   for _, x, at, later in found[i + 1:])}
+
+
+def _nested(blocks: list[Block], safe: list[bool], accepted: dict[int, tuple], widths: dict[int, float]) -> list[list | None]:
+    """The pieces of each safe block, with the paragraphs that belong to an item as ``paragraph`` pieces that hold its marker.
+
+    A paragraph belongs to the item above it when it is indented to the item's text, or when the numbering goes on after
+    it and it does not start at the margin, as body text does. Every line of it must. If neither shows, it is no part of the
+    item and ends the list there. The margin is the outermost edge of the page's lines, and the edge of the text above
+    its first item."""
+    ongoing = _goes_on(blocks, safe, accepted)
+    margins: dict[int, list[float]] = {}
+    listed: set[int] = set()
+    for block, ok in zip(blocks, safe, strict=True):
+        if not ok:
+            continue
+        rtl = block.direction == "rtl"
+        for line in block.lines:
+            edges = margins.setdefault(block.page, [_edge(line, rtl)])
+            edges[0] = (max if rtl else min)(edges[0], _edge(line, rtl))
+            if id(line) in accepted:
+                listed.add(block.page)
+            elif block.page not in listed:
+                edges.append(_edge(line, rtl))
+
+    out: list[list | None] = []
+    items: list[dict] = []  # the open item and the ones it stands in
+    for block, ok in zip(blocks, safe, strict=True):
+        if not ok:
+            if block.role == "body":
+                items = []
+            out.append(None)
+            continue
+        rtl = block.direction == "rtl"
+        step = _usual_step(block.lines)
+        pieces: list = []
+        out.append(pieces)
+        for kind, lines, mark in _pieces(block, accepted, widths[id(block)]):
+            if kind == "item":
+                edge = _edge(lines[0], rtl)
+                items = [item for item in items if item["page"] == block.page and item["rtl"] == rtl
+                         and _inward(lines[0], item["edge"], rtl) >= _INDENT]
+                items.append({"page": block.page, "rtl": rtl, "edge": edge, "mark": mark, "on": id(lines[0]) in ongoing,
+                              "text": _text_inset(lines, mark[0], rtl)})
+                for item in items:
+                    item["last"] = lines[-1]
+                pieces.append((kind, lines, mark))
+                continue
+            starts = [0, *(n for n in range(1, len(lines)) if _breaks(lines[n - 1], lines[n], block, step, widths[id(block)])), len(lines)]
+            for a, b in zip(starts, starts[1:]):
+                part = lines[a:b]
+                owner = _owner(part, items, block, margins[block.page])
+                if owner is None:
+                    items = []
+                    if pieces and pieces[-1][0] == "text":
+                        pieces[-1][1].extend(part)
+                    else:
+                        pieces.append(("text", list(part), None))
+                    continue
+                items = items[:items.index(owner) + 1]
+                for item in items:
+                    item["last"] = part[-1]
+                pieces.append(("paragraph", part, owner["mark"]))
+    return out
+
+
+def _owner(part: list[Line], items: list[dict], block: Block, margins: list[float]) -> dict | None:
+    """The innermost open item that the paragraph belongs to."""
+    rtl = block.direction == "rtl"
+    height = part[0].bbox[3] - part[0].bbox[1]
+    if any(abs(_edge(line, rtl) - margin) < _INDENT for line in part for margin in margins):
+        return None
+    for item in reversed(items):
+        if (item["page"] != block.page or item["rtl"] != rtl
+                or not 0 <= part[0].bbox[1] - item["last"].bbox[1] <= _BELOW * height):
+            continue
+        insets = [_inward(line, item["edge"], rtl) for line in part]
+        near = max(_INDENT, item["text"] - 0.35 * height)
+        if min(insets) >= near and max(insets) <= item["text"] + _DEEP * height:
+            return item
+        if item["on"] and min(insets) > -_INDENT and max(insets) <= item["text"] + _DEEP * height:
+            return item
+    return None
+
+
+def _pieces(block: Block, accepted: dict[int, tuple] | None = None, width: float = 0.0):
     lines = block.lines or []
     rtl = block.direction == "rtl"
     marks = [_marker(line.text) if accepted is None else accepted.get(id(line)) for line in lines]
-    if lines and id(lines[0]) in whole and marks[0]:
-        return [("item", lines, marks[0])]
+    step = _usual_step(lines) if lines else 0.0
     heights = sorted(line.bbox[3] - line.bbox[1] for line in lines)
     pitch = heights[len(heights) // 2] or 1.0
     out: list[tuple[str, list[Line], tuple | None]] = []
@@ -261,11 +377,13 @@ def _pieces(block: Block, accepted: dict[int, tuple] | None = None, whole=()):
               and abs(_edge(line, rtl) - _edge(current[1][0], rtl)) >= _INDENT
               and (_edge(line, rtl) < _edge(current[1][0], rtl) if rtl else _edge(line, rtl) > _edge(current[1][0], rtl))
               and line.bbox[1] - last_bottom <= _TIGHT * pitch
-              and (accepted is None or _full(current[1][-1], line, block, rtl))):
+              and (accepted is None or _full(current[1][-1], line, block, rtl) and not _short(current[1][-1], block, width)
+                   and line.bbox[1] - current[1][-1].bbox[1] <= _APART * step)):
             current[1].append(line)
         elif (accepted is not None and current is not None and line.bbox[1] - last_bottom <= _TIGHT * pitch
               and abs(_edge(line, rtl) - _edge(current[1][-1 if len(current[1]) > 1 else 0], rtl)) < _INDENT
-              and _full(current[1][-1], line, block, rtl)):
+              and _full(current[1][-1], line, block, rtl) and not _short(current[1][-1], block, width)
+              and line.bbox[1] - current[1][-1].bbox[1] <= _APART * step):
             current[1].append(line)
         else:
             if not out or out[-1][0] != "text":
@@ -282,19 +400,24 @@ def _build(block: Block, lines: list[Line], flags: list[str], **kw) -> Block:
                    flags=[*block.flags, *flags], checks=None, repairs=[], **kw)
 
 
-def _split(block: Block, depth_rank: list[int], accepted: dict[int, tuple] | None = None, whole=()) -> list[Block] | None:
-    pieces = _pieces(block, accepted, whole)
-    if not any(kind == "item" for kind, _, _ in pieces):
+def _split(block: Block, depth_rank: list[int], pieces: list | None = None) -> list[Block] | None:
+    """``pieces``: the wide rule's (``_nested``), whose markers hold their level."""
+    wide = pieces is not None
+    pieces = pieces if wide else _pieces(block)
+    if all(kind == "text" for kind, _, _ in pieces):
         return None
     out: list[Block] = []
     for kind, lines, mark in pieces:
         if kind == "text":
             out.append(_build(block, lines, ["pdf_list_split"]))
             continue
+        if kind == "paragraph":
+            out.append(_build(block, lines, ["pdf_list_item", "list_item_paragraph"], kind="list_item", level=mark[4]))
+            continue
         label, path, style, rest = mark[:4]
         item_lines = [replace(lines[0], text=rest), *lines[1:]]
-        level = mark[4] if accepted is not None else depth_rank.index(len(path)) if style == "num" else 0
-        close = accepted is not None and _CLOSE.match(lines[0].text)
+        level = mark[4] if wide else depth_rank.index(len(path)) if style == "num" else 0
+        close = wide and _CLOSE.match(lines[0].text)
         piece = _build(block, item_lines, ["pdf_list_item", *(["label_suffix_nothing"] if close else [])], kind="list_item", label=label, level=level)
         out.append(piece)
     # A block-level log has no line offsets: keep it once, on the first piece.
@@ -330,19 +453,20 @@ def _wide(blocks: list[Block], safe: list[bool]) -> list[Block]:
     accepted = _sequences(lines)
     if not accepted:
         return blocks
-    whole = _hanging_records(blocks, safe, accepted)
+    widths = _columns(blocks, safe)
     loose: dict[int, int] = {}
     count = 0
-    for block, ok in zip(blocks, safe, strict=True):
-        if not ok:  # a table between two numbered headings
+    for block, pieces in zip(blocks, _nested(blocks, safe, accepted, widths), strict=True):
+        if pieces is None:  # a table between two numbered headings
             count += len(block.cells or block.lines or [block]) if block.role == "body" else 0
             continue
-        for kind, piece, _ in _pieces(block, accepted, whole):
+        for kind, piece, _ in pieces:
             for line in piece:
                 loose[id(line)] = count
                 count += kind == "text"
     accepted = _sequences(lines, loose)
-    return [piece for block, ok in zip(blocks, safe, strict=True) for piece in (ok and _split(block, [], accepted, whole) or [block])]
+    return [piece for block, pieces in zip(blocks, _nested(blocks, safe, accepted, widths), strict=True)
+            for piece in (pieces and _split(block, [], pieces) or [block])]
 
 
 def mark(doc: Document, wide: bool = True) -> bool:

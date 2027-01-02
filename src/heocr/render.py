@@ -172,6 +172,10 @@ def _md_block(block: "Block") -> str:
         text = _html_indent(block, "\u2003") + f"{label}{joiner}{text}"
     if block.kind == "heading":
         return "#" * min(max(block.level or 1, 1), 6) + " " + text.replace("\n", " ")
+    if "list_item_paragraph" in block.flags:
+        # A further paragraph of the item above: on its own, set in under the item's text. Plain spaces could start a code block.
+        inset = "\u2003" * (1 + min(8, max(0, block.level or 0)))
+        text = inset + text.replace("\n", "\n" + inset)
     # Hard line breaks inside one block.
     return text.replace("\n", "  \n")
 

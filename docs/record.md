@@ -110,6 +110,10 @@ Each block has an `id` (`b0`, `b1`, …), a `kind`, a `role`, a `source`, a `too
 | `table` | `cells`: rows of cells, each with `text`, and optionally `colspan`, `rowspan` (capped at 1,000), `flags`, `readings` (each model's reading of an OCR'd number) and `bbox` (the cell's box, see [Table cells](#table-cells)) |
 | `figure` | A picture's text |
 
+In a PDF's text layer, a further paragraph of a list item is a `list_item` block of
+its own, after the item. It has the item's `level`, no `label`, and the flag
+`list_item_paragraph`. Markdown and Word show it as a separate, indented paragraph.
+
 | `role` | |
 |---|---|
 | `body` | The document's text, in reading order |

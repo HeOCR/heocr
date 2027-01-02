@@ -1,1 +1,1 @@
-- **PDF lists.** The native list reader recognizes medium square bullets and right-to-left lists with mirrored parentheses. Short field lines stay together when consecutive numbered records share a hanging indent. Plain text keeps its original wording and order.
+- **PDF lists.** The native list reader recognizes medium square bullets and right-to-left lists with mirrored parentheses. A paragraph inside a numbered or bulleted item stays a paragraph of that item in JSON (`list_item_paragraph`), Markdown and Word. Plain text keeps its original wording and order.

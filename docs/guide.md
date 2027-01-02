@@ -526,8 +526,9 @@ A PDF does not say what is a list. On pages with a text layer, lines that start 
 a bullet sign, and lines whose numbers or letters count on (`1.` `2.`, `א.` `ב.`,
 `(1)` `(2)`), become `list_item` blocks with a `label` and a `level`. This includes
 the medium square `◼` and right-to-left sequences whose parenthesis is mirrored
-in the text layer. Short lines with the same hanging indent in adjacent numbered
-records stay with their item. Lines that
+in the text layer. A paragraph under an item belongs to it when it is indented to
+the item's text, or when the numbering goes on after it and it does not start at the
+margin. It stays a paragraph of its own, with the item's level and no label. Lines that
 start with a dash stay text, and so do numbered headings with their sections between
 them and tables of contents with dot leaders. The words, their order and the plain
 text stay as they are. `--no-pdf-wide-lists` (Python `pdf_wide_lists=False`) goes
