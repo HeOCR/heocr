@@ -110,10 +110,9 @@ class RoundTripTest(unittest.TestCase):
         self.assertEqual(back.flags, [])
         self.assertEqual(back.unread, [])
         body, _, _ = doc.text.partition("\n\n--- ")
-        # The source PDF stays compact. The native Word reader leaves a
-        # field for the column covered by the first cell of the header.
-        self.assertEqual(body.count("שם | סכום"), 1)
-        body = body.replace("שם | סכום", "שם |  | סכום")
+        # Both the source and the Word file leave a field for the column
+        # covered by the first cell of the header.
+        self.assertEqual(body.count("שם |  | סכום"), 1)
         # The page breaks (before page 2, and before the sections) read back as page
         # breaks, so the form feeds stay.
         self.assertEqual(back.text, body + "\fהערות שוליים\n[1] הערת שוליים\nכותרות עליונות\nכותרת הדף\nכותרות תחתונות\nעמוד\n")
