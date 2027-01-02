@@ -116,11 +116,52 @@ def to_text(doc: "Document") -> str:
     return out + "\n" if out else ""
 
 
-def _md_with_refs(text: str, refs) -> str:
-    """``text`` with its note references as Markdown footnotes, tied to their place; endnotes keyed "e<id>"."""
+# Printed characters that a Markdown viewer would take for its own marks, and hide or change: HTML tags and entities,
+# a backslash before a mark, links and note keys.
+_MD_INLINE = re.compile(r"<(?=[A-Za-z/!?])|&(?=#[0-9]{1,7};|#[xX][0-9a-fA-F]{1,6};|[A-Za-z][A-Za-z0-9]*;)"
+                        r"|\\(?=[!-/:-@\[-`{-~\n])|\[(?=\^|[^\[\]\n]*\]\()")
+_MD_RUNS = re.compile(r"\*+|_+|~+")
+# At the start of a line: an item number (the viewer counts for itself: "3.", "5." show as 3, 4), a heading, a quote,
+# a star, a minus before an amount, a link definition, and a line of nothing but strokes. A dash before words stays:
+# a bullet says the same.
+_MD_LINE = re.compile(r"^ {0,3}(?:[0-9]{1,9}(?=[.)](?:[ \t]|$))|(?=#{1,6}(?:[ \t]|$)|>|[*+](?:[ \t]|$)|-[ \t]+[₪$€£]?[ \t]?[0-9]"
+                      r"|\[[^\[\]\n]+\]:|~~~|(?:-+|=+)[ \t]*$|(?:[-_*][ \t]*){3,}$))", re.MULTILINE)
+
+
+def _md_marks(text: str, line_start: bool) -> set[int]:
+    """Where ``text`` needs a backslash to show in Markdown as it was read. Nowhere else: most text has no such place."""
+    at = {m.start() for m in _MD_INLINE.finditer(text)}
+    if text.count("`") > 1:
+        at.update(i for i, ch in enumerate(text) if ch == "`")
+    for mark in "*_~":
+        # Only a pair becomes emphasis: a run before a letter or sign, and a later one after it. Inside a word, "_" is a letter.
+        opens, closes = [], []
+        for run in _MD_RUNS.finditer(text):
+            if run[0][0] != mark:
+                continue
+            before, after = text[run.start() - 1 : run.start()] if run.start() else " ", text[run.end() : run.end() + 1] or " "
+            if after not in " \t" and (mark != "_" or not before.isalnum()):
+                opens.append(run)
+            if before not in " \t" and (mark != "_" or not after.isalnum()):
+                closes.append(run)
+        if opens and closes and opens[0].start() < closes[-1].start():
+            at.update(i for run in (*opens, *closes) for i in range(*run.span()))
+    for m in _MD_LINE.finditer(text):
+        if line_start or m.start():
+            at.add(m.end())
+    return at
+
+
+def _md_with_refs(text: str, refs, line_start: bool = False) -> str:
+    """``text`` as Markdown shows it unchanged, with its note references as footnotes, tied to their place; endnotes keyed
+    "e<id>". ``line_start``: it begins a line, where a number or a sign would begin a list or a heading."""
+    insert = {i: "\\" for i in _md_marks(text, line_start)}
     for ref in sorted(refs or [], key=lambda r: -r["offset"]):
         key = ref["id"] if ref["kind"] == "footnote" else f"e{ref['id']}"
-        text = text[: ref["offset"]] + f"[^{key}]" + text[ref["offset"] :]
+        at = min(max(ref["offset"], 0), len(text))
+        insert[at] = f"[^{key}]" + insert.get(at, "")
+    for i in sorted(insert, reverse=True):
+        text = text[:i] + insert[i] + text[i:]
     return text
 
 
@@ -143,8 +184,7 @@ def _md_table(block: "Block") -> str:
     from heocr.table_export import table_grid  # heocr.docx.writer imports this module
 
     block = with_redactions(block)
-    if any(cell.note_refs for row in block.cells or [] for cell in row):
-        block = replace(block, cells=[[replace(cell, text=_md_with_refs(cell.text, cell.note_refs)) for cell in row] for row in block.cells])
+    block = replace(block, cells=[[replace(cell, text=_md_with_refs(cell.text, cell.note_refs)) for cell in row] for row in block.cells or []])
     grid, _ = table_grid(block)
     if not grid or not grid[0]:
         return ""
@@ -161,7 +201,7 @@ def _md_block(block: "Block") -> str:
     if block.kind == "figure":
         return "<!-- heocr: figure not read -->"
     label = block.label
-    text = _md_with_refs(block.text, block.note_refs)
+    text = _md_with_refs(block.text, block.note_refs, line_start=not label and block.kind != "heading")
     if label and _MD_LIST_MARKER.match(label):
         # "2." at the start of a line would become a Markdown list and be renumbered.
         label = _MD_LIST_MARKER.sub(r"\1\\\2", label)
