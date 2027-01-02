@@ -1,0 +1,1 @@
+- **Native PDFs.** A hidden logical copy that overlaps and agrees with a printed Hebrew line no longer inserts reversed words. A wholly reversed marked span can also recover a standalone integer when its separator confirms the reversal. The original reading stays in the repair log.

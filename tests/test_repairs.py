@@ -140,6 +140,7 @@ class RuleListTest(unittest.TestCase):
                 repairs.OCR_NUMERIC_ALTERNATIVES,
                 repairs.OCR_PRINTED_DOT_LEADERS,
                 repairs.PDF_INLINE_BRACKETS,
+                repairs.PDF_ACTUAL_TEXT_ORDER,
                 repairs.PDF_CELL_SIGN_ORDER,
                 repairs.PDF_CELL_AMOUNT_ORDER,
             ):
