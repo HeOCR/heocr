@@ -301,10 +301,10 @@ def extract(
     ``ocr_scan_tables`` (default ``None``: on whenever OCR is) finds tables on scanned pages with a small bundled
     page detector, also where their frame is open or their rules are partial, and makes their cells from the page's
     OCR words; ``False`` turns it off.
-    ``ocr_phone_tables=True`` uses the photographed paper plane to recover closed ruled grids
-    in standalone phone images before cell OCR. It is independent of the line reread.
     ``ocr_phone_table_turns=True`` checks a sideways JPEG photo for dense rows of short
     entries when automatic turns are enabled and no scan resolution was identified.
+    ``ocr_phone_tables=True`` uses the photographed paper plane to recover closed ruled grids
+    in standalone phone images before cell OCR. It is independent of the line reread.
     ``ocr_boundary_punctuation=True`` enables an experimental repair for visibly supported
     punctuation between words on raster prose pages read by the bundled modern line reader.
     ``ocr_rtl_number_commas=True`` preserves visibly separated numbers in RTL lists on scans.
@@ -1039,6 +1039,8 @@ def extract(
         doc._ocr_settings["line_v6"] = ocr_line_v6
         doc._ocr_settings["line_batch"] = ocr_line_batch
         doc.options["ocr"]["line_v6_sha256"] = V6_SHA256
+    if ocr_phone_table_turns and kind.format == "jpeg":
+        doc._ocr_settings["phone_table_turns"] = True
     if ocr_number_batch:
         doc._ocr_settings["number_batch"] = True
     if ocr and form_scan_marks:
@@ -1047,8 +1049,6 @@ def extract(
     doc._join_form_pages = whole_document
     doc._pdf_inline_brackets = pdf_inline_brackets and repairs and kind.format == "pdf"
     doc._join_paragraphs = join_paragraphs
-    if ocr_phone_table_turns and kind.format == "jpeg":
-        doc._ocr_settings["phone_table_turns"] = True
     photo_options = photo_preprocess is not None or ocr_phone_geometry or ocr_phone_tables or ocr_phone_max_edge is not None
     if photo_options and kind.format in IMAGE_FORMATS:
         from heocr.ocr.routes import PHOTO_CAPTURES, classify_capture
