@@ -39,6 +39,13 @@ Since 0.4.21 the handwriting reader is weighed on more lines (``LOOSE_LINE``, ``
 when the line router finds the image plainly print, or when the handwriting reading holds less than ``KEPT_LETTERS`` of
 the print reading's letters: old print on stained or noisy paper would lose its text.
 
+A line the handwriting reader takes from print is checked once more with the reader before it (v1.2 of
+heocr-reader-handwriting, a download): the same choice is made on v1.2's reading of the line, and when v1.2 would have left the line on
+print, v1.7's text is kept and marked ``handwriting_line_unsure`` however sure v1.7 is (0.4.31). A band read by hand is
+marked when v1.2 reads it less surely than print. Without v1.2 (offline, a time limit, a failed load) every line taken
+to handwriting is marked and the document is flagged ``handwriting_check_unavailable``. The non-commercial reader has
+no second opinion.
+
 A page read as more than one line never goes to the handwriting reader. The limits were set on development lines only
 (printed line panels of training scans, pointed and synthetic old print, lines of Rashi script, and handwritten lines of
 training writers).
@@ -59,6 +66,7 @@ MIN_LINE_ASPECT = 1.0  # width over height: an image read as at most one line ou
 NO_TEXT_LINE_ASPECT = 2.5  # ... and an image in which the print readers found no text at all only when this wide, as in 0.4.8.4
 ALPHABET_SHA256 = "d00ffb524423761a8aebeccce8be07ecda30cedbfb198c4b89428ef2526f5668"
 PRIORS_SHA256 = "56d466b04a7765ca1ed8503d80506bd7005897c5ff3b864524c42f971772812a"
+CHECK_PRIORS_SHA256 = "8ad5e9c9c482fe7edb9a8108cc2ecca77cd888b895c7aa2223657d43a96e64b3"  # the decoder priors of v1.2, the second opinion
 PRINT_LINE_MARGIN = 0.0  # the handwriting reading wins only when its confidence beats the print line reader's by more than this (DEV, 12-09)
 HANDWRITING_SURE = 0.86  # when the print line reader gives no reading, a handwriting reading that is not richer is kept only this sure (DEV, 12-10)
 PRINT_READ_SURE = 0.86  # a print line reading this sure needs no warning when the handwriting reading was refused
@@ -148,6 +156,67 @@ def _reader(doc):
             doc.flags.append("handwriting_reader_unavailable")
         doc.__dict__[key] = reader
     return doc.__dict__[key]
+
+
+def _taken(why, text, written, confidence, printed, print_only, fewer_lines) -> bool:
+    """Whether a handwriting reading (``written``, ``confidence``) takes the line from the print reading ``text``, before
+    the image and form checks. The surer reader of the line wins: the print line reader (``printed``) when it reads the
+    line at least as surely, the handwriting reader otherwise. When the print line reader gives no reading at all (under
+    its own minimum confidence), the handwriting reading is kept when it is richer than the print reading, or, when it is
+    not, only when it is sure (``HANDWRITING_SURE``). A pointed print reading is never replaced: the handwriting reader
+    writes no points."""
+    words, letters = _measure(written)
+    print_words, print_letters = _measure(text)
+    if letters == 0 or _pointed(text):
+        chosen = False
+    elif printed is None:
+        chosen = (words, letters) > (print_words, print_letters) or confidence >= HANDWRITING_SURE
+    else:
+        chosen = confidence > printed.confidence + PRINT_LINE_MARGIN
+    if why["reason"] == "line_crop":
+        chosen = (chosen and why.get("print_score", PRINT_SURE) < PRINT_SURE
+                  and confidence >= SCORED_CROP_HANDWRITING_SURE)
+    elif why["reason"] == "line_crop_weak" and WEAK_COMPARE and not print_only:
+        # the router scores the print reading as weak: the handwriting reading is kept unless the print line reader reads
+        # the line more surely; when that reader gives no reading, the handwriting reader reads a line it can read
+        surer = letters > 0 and not _pointed(text) and (printed is None or confidence > printed.confidence + PRINT_LINE_MARGIN)
+        chosen = chosen or (surer and letters >= KEPT_LETTERS * print_letters)
+    elif why["reason"] in ("line_image_text", "line_image_router") or fewer_lines:
+        chosen = chosen and letters >= KEPT_LETTERS * print_letters
+    return chosen
+
+
+def _second_reading(doc, image):
+    """The reading (text, confidence) of the handwriting reader before v1.7 (v1.2, ``HANDWRITING_CHECK_READER``), or None
+    when it cannot run here (not downloaded and no download allowed, or no network): the document then has the flag
+    ``handwriting_check_unavailable``, and every line taken to handwriting is marked. Loaded once, the first time a line
+    is taken to handwriting. The NC reader a user asks for has no second opinion (see the callers)."""
+    key = "_handwriting_check_reader"
+    if key not in doc.__dict__:
+        reader = None
+        try:
+            from heocr.models import HANDWRITING_CHECK_READER, bundled_dir
+            from heocr.ocr.crnn import _specialist_path
+            from heocr.ocr.handwriting_reader import HandwritingLineReader
+
+            data = bundled_dir()
+            reader = HandwritingLineReader(
+                _specialist_path(doc, HANDWRITING_CHECK_READER), data / "heocr_lines_handwriting.alphabet.json",
+                data / "heocr_lines_handwriting_v1_2.priors.json.gz", model_sha256=HANDWRITING_CHECK_READER.sha256,
+                alphabet_sha256=ALPHABET_SHA256, priors_sha256=CHECK_PRIORS_SHA256)
+            doc.components[f"handwriting_check:{HANDWRITING_CHECK_READER.public_id}"] = f"sha256:{HANDWRITING_CHECK_READER.sha256}"
+        except Exception:  # a missing download, onnxruntime or numpy: every line taken to handwriting is marked
+            reader = None
+        if reader is None and "handwriting_check_unavailable" not in doc.flags:
+            doc.flags.append("handwriting_check_unavailable")
+        doc.__dict__[key] = reader
+    reader = doc.__dict__[key]
+    if reader is None:
+        return None
+    try:
+        return reader.read(image)
+    except Exception:
+        return None
 
 
 def _tool(doc) -> str:
@@ -328,7 +397,10 @@ def _read_bands(doc, page, index, image, scale, first_block, first_unread, reade
             readings.append((printed[0].text, printed[0].confidence, printed[1], "heocr-line-reader", "print_line_reader", top, bottom))
         elif _measure(written)[1] > 0:
             readings.append((written, confidence, _tool(doc), "heocr-reader-handwriting", "handwriting_reader", top, bottom))
-            if can_be == writing_ink.MAYBE or confidence < TEXT_UNSURE:
+            second = None if doc._handwriting_nc else _second_reading(doc, band)  # would v1.2 have taken the band too? (as in ``reconsider``)
+            moved = not doc._handwriting_nc and (second is None or _measure(second[0])[1] == 0
+                                                 or printed is not None and printed[0].confidence >= second[1])
+            if can_be == writing_ink.MAYBE or confidence < TEXT_UNSURE or moved:
                 unsure.append(len(readings) - 1)
         else:
             missed.append((top, bottom))
@@ -437,27 +509,7 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
     print_words, print_letters = _measure(text)
     printed = _print_line(doc, image)
     printed, printed_tool = printed if printed is not None else (None, None)
-    # The surer reader of the line wins: the print line reader when it reads the line at least as surely, the
-    # handwriting reader otherwise. When the print line reader gives no reading at all (under its own minimum
-    # confidence), the handwriting reading is kept when it is richer than the print reading, or, when it is not, only
-    # when it is sure (``HANDWRITING_SURE``). A pointed print reading is never replaced: the handwriting reader writes
-    # no points.
-    if letters == 0 or _pointed(text):
-        chosen = False
-    elif printed is None:
-        chosen = (words, letters) > (print_words, print_letters) or confidence >= HANDWRITING_SURE
-    else:
-        chosen = confidence > printed.confidence + PRINT_LINE_MARGIN
-    if why["reason"] == "line_crop":
-        chosen = (chosen and why.get("print_score", PRINT_SURE) < PRINT_SURE
-                  and confidence >= SCORED_CROP_HANDWRITING_SURE)
-    elif why["reason"] == "line_crop_weak" and WEAK_COMPARE and not print_only:
-        # the router scores the print reading as weak: the handwriting reading is kept unless the print line reader reads
-        # the line more surely; when that reader gives no reading, the handwriting reader reads a line it can read
-        surer = letters > 0 and not _pointed(text) and (printed is None or confidence > printed.confidence + PRINT_LINE_MARGIN)
-        chosen = chosen or (surer and letters >= KEPT_LETTERS * print_letters)
-    elif why["reason"] in ("line_image_text", "line_image_router") or lines < found:
-        chosen = chosen and letters >= KEPT_LETTERS * print_letters
+    chosen = _taken(why, text, written, confidence, printed, print_only, lines < found)
     weak = why.pop("weak")
     can_be = (writing_ink.judge(image, confidence, over_print=why["reason"] == "line_crop") if chosen else writing_ink.NO)
     print_sure = printed is not None and printed.confidence >= PRINT_READ_SURE and _measure(printed.text)[1] > 0
@@ -485,7 +537,12 @@ def reconsider(doc, index: int, image, scale: float, first_block: int, first_unr
         _tell_unread(doc, page, first_unread)
     if not chosen:
         return
+    # v1.7 is surer than v1.2 on lines of either kind: a line that v1.2 would have left on print is marked, however sure
+    # v1.7 and the router are, so that no printed line moves to handwriting without a word
+    second = None if doc._handwriting_nc else _second_reading(doc, image)
+    moved = not doc._handwriting_nc and (second is None or not _taken(why, text, *second, printed, print_only, lines < found))
+    page.signals["handwriting_lines"]["second_opinion"] = None if second is None else round(second[1], 4)
     _replace(doc, page, index, first_block, first_unread, scale, written, confidence, _tool(doc), "heocr-reader-handwriting",
              "handwriting_reader")
-    if can_be == writing_ink.MAYBE or confidence < TEXT_UNSURE:
+    if can_be == writing_ink.MAYBE or confidence < TEXT_UNSURE or moved:
         _mark_unsure(doc, page, doc.blocks[first_block:], [0.0, 0.0, page.width, page.height])

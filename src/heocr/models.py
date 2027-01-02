@@ -78,6 +78,7 @@ MODEL_IDENTITIES = {
     "orient-v1.onnx": ("heocr-orient", "v1.0", "orient-v1.onnx"),
     "scan_tables.onnx": ("heocr-scan-table-detector", "v1.3", "scan_tables.onnx"),
     "heocr_lines_handwriting": ("heocr-reader-handwriting", "v1.7", "heocr_lines_handwriting"),
+    "heocr_lines_handwriting_v1_2": ("heocr-reader-handwriting", "v1.2", "heocr_lines_handwriting_v1_2"),
     "heocr_lines_fullypointed": ("heocr-reader-fullypointed", "v1.0", "heocr-lines-fullypointed"),
     "heocr_lines_pointed": ("heocr-reader-pointed", "v2.0", "heocr-lines-pointed"),
     "heocr_seg_handwriting": ("heocr-seg-handwriting", "v1", "heocr_seg_handwriting"),
@@ -194,6 +195,14 @@ HANDWRITING_READER = ReleasedModel(
     name="heocr_lines_handwriting", sha256="09c6fd28fe67339a16889e3e018d9f1aa999d49b8cd85cf516ffe37c8e2d1107", size=47_218_690,
     url="https://huggingface.co/HeOCR/heocr-reader-handwriting/resolve/0000000000000000000000000000000000000000/heocr-reader-handwriting-v1.7.onnx",
     doi=None, licence="Apache-2.0", bundled=True, hf_revision="0000000000000000000000000000000000000000", suffix=".onnx")
+
+# The handwriting reader before it (v1.2), a second opinion only: when v1.7 takes a one-line image from print, heocr asks
+# whether v1.2 would have taken it too, and warns when it would not (heocr.ocr.handwriting_lines). Not in the wheel, which is
+# at its size limit: downloaded the first time a line is taken to handwriting, like the cell reader of tables.
+HANDWRITING_CHECK_READER = ReleasedModel(
+    name="heocr_lines_handwriting_v1_2", sha256="8edc4ffefb1d0a606717391d635300b27796fd5fdb9bd8c48f81bf3c4606b120", size=47_218_690,
+    url="https://huggingface.co/HeOCR/heocr-reader-handwriting/resolve/72cf80e96d29636979009efa5e55132e67104677/heocr-reader-handwriting-v1.2.onnx",
+    doi=None, licence="Apache-2.0", hf_revision="72cf80e96d29636979009efa5e55132e67104677", suffix=".onnx")
 
 # The line segmenter of handwritten manuscript pages (heocr.handwriting_page, Kraken weights): HeOCR's own, trained from
 # scratch on commercially licensed data. 5 MB, kept out of the wheel (which is at its size limit) and fetched the first
@@ -322,12 +331,13 @@ def other_files() -> dict[str, ReleasedModel]:
     """The files that are no Tesseract models but are downloaded and bundled like them, by name."""
     return {model.name: model for model in (PHOTO_DETECTOR, SHEET_FLATTENER, LINE_READER, PRINT_LINE_READER, POINTED_LINE_READER,
                                                  FULLYPOINTED_LINE_READER, HANDWRITING_READER, NUMERIC_LATTICE, TABLE_LINE_READER,
-                                                 HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX)}
+                                                 HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX, HANDWRITING_CHECK_READER)}
 
 
 # Readers that are downloads of their own, by the document flag that says one was needed but unavailable.
 _READERS_BY_FLAG = {
     "table_line_reader_unavailable": (TABLE_LINE_READER, TABLE_LINE_READER.public_id),
+    "handwriting_check_unavailable": (HANDWRITING_CHECK_READER, HANDWRITING_CHECK_READER.public_id),
     "fullypointed_line_reader_unavailable": (FULLYPOINTED_LINE_READER, "fullypointed"),
     "pointed_line_reader_unavailable": (POINTED_LINE_READER, "pointed"),
     "pointed_line_reader_outdated": (POINTED_LINE_READER, "pointed"),
@@ -492,7 +502,7 @@ def download(name: str, *, timeout: float = 120.0) -> Path:
         try:
             url = model.url
             specialist = model in (TABLE_LINE_READER, POINTED_LINE_READER, FULLYPOINTED_LINE_READER,
-                                   HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX)
+                                   HANDWRITING_SEGMENTER, HANDWRITING_SEGMENTER_ONNX, HANDWRITING_CHECK_READER)
             if specialist:
                 url = urllib.request.Request(url, headers={"User-Agent": "research-crawler/1.0"})
             with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310 (pinned https URL)

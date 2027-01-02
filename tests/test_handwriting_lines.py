@@ -20,6 +20,19 @@ class StandIn:
         return self.text, self.confidence
 
 
+SECOND_READING = handwriting_lines._second_reading
+
+
+def second_agrees(test):
+    """v1.2, the second opinion, reads each line as the stand-in reader does: tests that are not about it see no change."""
+    def agree(doc, image):
+        reader = handwriting_lines._reader(doc)
+        return (reader.text, reader.confidence) if isinstance(reader, StandIn) else reader.read(image)  # a stand-in counts its own reads only
+    second = patch.object(handwriting_lines, "_second_reading", side_effect=agree)
+    second.start()
+    test.addCleanup(second.stop)
+
+
 def document(settings=True):
     doc = Document(sha256="0" * 64, size=1, format="png", format_evidence="test")
     doc._ocr_settings = {"model": "heocr_modern_measured"}
@@ -76,6 +89,7 @@ class ReconsiderTest(TestCase):
         guard = patch.object(handwriting_lines.writing_ink, "judge", return_value=handwriting_lines.writing_ink.YES)
         guard.start()
         self.addCleanup(guard.stop)
+        second_agrees(self)
 
     def run_with(self, doc, reader, image=None, print_line=None):
         printed_line = (print_line, "onnxruntime stand-in") if print_line else None
@@ -83,6 +97,56 @@ class ReconsiderTest(TestCase):
                 patch.object(handwriting_lines, "_print_line", return_value=printed_line) as consulted:
             handwriting_lines.reconsider(doc, 0, image or line(), 1.0, 0, 0, 0)
         return consulted
+
+    def test_a_line_the_reader_before_would_have_left_on_print_is_marked(self):
+        # v1.7 is surer than v1.2 on print too: when v1.2 would not have taken the line, the new reading is kept and marked
+        for second, marks in ((("", 0.3), ["handwriting_line_unsure"]), (("שלום", 0.3), []), (None, ["handwriting_line_unsure"])):
+            with self.subTest(second=second), patch.object(handwriting_lines, "_second_reading", return_value=second) as asked:
+                doc = document()
+                page = printed(doc, "", line_crop=False)
+                self.run_with(doc, StandIn("שלום רב לכם", 0.95))
+                self.assertEqual([block.text for block in doc.blocks], ["שלום רב לכם"])
+                self.assertEqual([entry.reason for entry in doc.unread], marks)
+                self.assertEqual(page.signals["handwriting_lines"]["second_opinion"], None if second is None else 0.3)
+                self.assertEqual(asked.call_count, 1)
+
+    def test_a_line_kept_on_print_asks_no_second_opinion(self):
+        with patch.object(handwriting_lines, "_second_reading") as asked:
+            doc = document()
+            printed(doc, "", line_crop=False)
+            self.run_with(doc, StandIn("שלום רב לכם", 0.6), print_line=LineReading("ספר טוב מאוד לכם", 0.95))
+        self.assertEqual(doc.blocks[0].text, "ספר טוב מאוד לכם")
+        asked.assert_not_called()
+
+    def test_without_the_reader_before_every_line_taken_is_marked(self):
+        from heocr.models import ModelError
+        doc = document()
+        with patch("heocr.ocr.crnn._specialist_path", side_effect=ModelError("not downloaded")):
+            self.assertIsNone(SECOND_READING(doc, line()))
+            self.assertIsNone(SECOND_READING(doc, line()))  # tried once a document
+        self.assertEqual(doc.flags.count("handwriting_check_unavailable"), 1)
+
+    def test_a_band_the_reader_before_reads_less_surely_than_print_is_marked(self):
+        for second, marks in ((("כתב יד", 0.4), ["handwriting_line_unsure"]), (("כתב יד", 0.8), [])):
+            with self.subTest(second=second), patch.object(handwriting_lines, "_second_reading", return_value=second):
+                doc = document()
+                printed(doc, "", line_crop=False)
+                bands = iter([LineReading("שורה ראשונה כאן", 0.9), LineReading("שורה שנייה כאן", 0.5)])
+                with patch.object(handwriting_lines, "_reader", return_value=StandIn("כתב יד", 0.8)), \
+                        patch.object(handwriting_lines, "_print_line", side_effect=lambda doc, image: (next(bands), "onnxruntime stand-in")):
+                    handwriting_lines.reconsider(doc, 0, two_lines(), 1.0, 0, 0, 0)
+                self.assertEqual([block.text for block in doc.blocks], ["שורה ראשונה כאן", "כתב יד"])
+                self.assertEqual([entry.reason for entry in doc.unread], marks)
+
+    def test_the_nc_reader_has_no_second_opinion(self):
+        with patch.object(handwriting_lines, "_second_reading") as asked:
+            doc = document()
+            doc._handwriting_nc = True
+            printed(doc, "", line_crop=False)
+            self.run_with(doc, StandIn("שלום רב לכם", 0.95))
+        self.assertEqual([block.text for block in doc.blocks], ["שלום רב לכם"])
+        self.assertEqual(doc.unread, [])
+        asked.assert_not_called()
 
     def test_a_surer_print_line_reading_wins_over_the_handwriting_reading(self):
         # 0.4.9: a printed line the page reader could not read (e.g. pointed print) goes to the print line reader
@@ -329,6 +393,9 @@ class SettingsTest(TestCase):
         self.assertTrue(build_parser().parse_args(["x.png"]).handwriting_lines)
         self.assertFalse(build_parser().parse_args(["x.png", "--no-handwriting-lines"]).handwriting_lines)
 class AutoLineTests(TestCase):
+    def setUp(self):
+        second_agrees(self)
+
     @staticmethod
     def image(stacked=False):
         image = Image.new("L", (360, 50), "white")

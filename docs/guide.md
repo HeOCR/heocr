@@ -1369,7 +1369,13 @@ without a row of number boxes beside it, and the handwriting reader is not sure 
 (`ocr_line_unread`), unless print reads it surely. It is listed there too when the image plainly holds handwriting, but the
 handwriting reading was too weak to replace a print reading that is not sure either. Where the image leaves in doubt whether it holds handwriting, or the
 reader's confidence is under 0.75, the reading is kept: its block and page carry the flag `handwriting_line_unsure`, and `unread` has an entry of that name with
-the place, so check that text against the image. A printed line
+the place, so check that text against the image. The same mark is given to a line that the reader before this one
+(v1.2 of heocr-reader-handwriting) would have left on print, however sure the new reader is: v1.7 is surer than v1.2 on
+printed lines too, and such a line may be print. v1.2 is a 47 MB download (the wheel is at its size limit), requested from
+Hugging Face the first time a line is taken to handwriting; only the pinned file is requested, and its size and SHA-256 are
+checked. Run `heocr --download-model heocr-reader-handwriting-v1.2` to prepare the cache. Offline (`HF_HUB_OFFLINE=1`), under
+a time limit, or when it cannot be opened, every line taken to handwriting is marked, and the document has the flag
+`handwriting_check_unavailable`. A printed line
 the print reader reads well, and a page of several lines, never reach the handwriting reader.
 
 Turn it off with `--no-handwriting-lines` or `handwriting_lines=False`; the record then shows

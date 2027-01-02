@@ -89,4 +89,5 @@ heocr = [
   "models_data/numeric_lattice.json",
   "models_data/heocr_lines_handwriting.alphabet.json",
   "models_data/heocr_lines_handwriting.priors.json.gz",
+  "models_data/heocr_lines_handwriting_v1_2.priors.json.gz",
 ]

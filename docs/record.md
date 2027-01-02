@@ -400,6 +400,7 @@ Flags are open lists of strings: a later v1 may add more. The main ones, by what
   - `line_reader_unavailable` (document flag: a scan was read by Tesseract alone, because the file of the line reader is not installed)
   - `print_line_reader_unavailable` (document flag: the line reader of old, literary and pointed print, a download, is not installed; literary and pointed print were read by Tesseract alone)
   - `table_line_reader_unavailable` (document flag). HeOCR could not obtain or open the table reader, so the page reader read the cells. `producer.missing_readers` gives the model download command even when the file is present but cannot be opened.
+  - `handwriting_check_unavailable` (document flag). HeOCR could not obtain or open the handwriting reader before v1.7 (`heocr-reader-handwriting-v1.2`), which it asks whether a line taken to handwriting would have been taken before; every such line is then marked `handwriting_line_unsure`. `producer.missing_readers` gives the download command.
   - `modern_line_reader_for_print` (document flag: without that reader, old print was read by the bundled modern line reader in its place)
   - `pointed_line_reader_unavailable` (document flag: the line reader of pointed print, `heocr-reader-pointed`, a download, is not installed; pointed print was read by the print line reader in its place)
   - `pointed_line_reader_outdated` (document flag: only an earlier release's `heocr-reader-pointed` is installed, and the current one could not be downloaded: offline mode, a time limit or a failed download. Pages read by OCR were not probed for vowel marks; `heocr --download-model pointed` updates it)
@@ -452,7 +453,7 @@ Reasons are an open list. Those in use:
 | `table_cell_amount_unsure` | The detail names the row, column and mark to check against the scan. The box locates the cell. |
 | `table_cell_sign_unconfirmed` | A scanned table cell of one figure whose readings disagree on its plus or minus, where the mark's shape does not tell; the detail names the readings |
 | `checkbox_state_unsure` | A printed tick box found with `ocr_tick_boxes` whose state is not clear: the text has no sign for it |
-| `handwriting_line_unsure` | A line whose text comes from the handwriting reader although its image may hold no handwriting, or although the reader was not sure of it (confidence under 0.75): the text is kept and may be made up |
+| `handwriting_line_unsure` | A line whose text comes from the handwriting reader although its image may hold no handwriting, or although the reader was not sure of it (confidence under 0.75), or although the reader before it (v1.2) would have left the line on print: the text is kept and may be made up, or the line may be print |
 | `digit_boxes_unsure` | A number written one digit to a box, found with `ocr_digit_boxes`, whose readings do not agree: the text has only what OCR made of the boxes |
 | `table_cell_garbled` | A scanned table cell OCR read as letters and marks no cell holds (a final letter inside a word, ₪ against a letter, digits fused with letters) |
 | `table_cell_not_a_number` | A scanned table cell read with no digit in a column whose other cells mostly hold numbers |

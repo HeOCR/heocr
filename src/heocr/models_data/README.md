@@ -23,6 +23,12 @@ downloaded into the user cache on the first eligible table. It adds no weight to
 Use `HF_HUB_OFFLINE=1` to prevent this download or prefetch with
 `heocr --download-model heocr-reader-table-v1.2`. A time limit disables automatic downloads.
 
+The handwriting line reader before v1.7 (v1.2 of heocr-reader-handwriting) is downloaded the same way on the first line
+taken to handwriting, as a second opinion on it; its decoder priors are here
+(`heocr_lines_handwriting_v1_2.priors.json.gz`, built from texts of HeOCR's training lines, licence and notice as for
+v1.7). Prefetch it with `heocr --download-model heocr-reader-handwriting-v1.2`. Without it every line taken to
+handwriting is marked `handwriting_line_unsure` and the document is flagged `handwriting_check_unavailable`.
+
 The release wheel bundles nine more files here. The release build fetches them by their
 pinned revision (`scripts/fetch_models.py`), checks their size and sha256 against `heocr/models.py`, and
 the repository does not hold them. A GitHub install has none of them.

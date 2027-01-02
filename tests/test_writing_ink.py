@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 from heocr.contract import Block, Unread
 from heocr.ocr import handwriting_lines, line_router, writing_ink
-from tests.test_handwriting_lines import LineReading, StandIn, document, printed
+from tests.test_handwriting_lines import LineReading, StandIn, document, printed, second_agrees
 
 
 def paper(width=900, height=90):
@@ -242,6 +242,9 @@ class NumberBoxesTest(TestCase):
 
 
 class GuardTest(TestCase):
+    def setUp(self):
+        second_agrees(self)
+
     def test_a_reading_the_reader_is_not_sure_of_is_marked(self):
         for confidence, marks in ((0.74, ["handwriting_line_unsure"]), (0.75, [])):
             with self.subTest(confidence=confidence):
