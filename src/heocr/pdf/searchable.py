@@ -69,6 +69,7 @@ def _pieces(block):
             yield cell.text, box, cell.direction, f"{i},{j},{len(block.cells)},{len(row)}"
 
 
+_REGIONS = "text_layer+ocr_regions"
 _POINT = r"[\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7]"
 _RLM, _LRM = "\u200f", "\u200e"
 
@@ -284,6 +285,14 @@ def _build(doc, data):
         for block in doc._plain_blocks if doc._plain_blocks is not None else doc.blocks:
             if block.page in blocks:
                 blocks[block.page].append(block)
+        # This route also covers OCR of damaged font mappings. That text
+        # already has a PDF object. Add only readings of image regions.
+        beside = {p.index for p in doc.pages if p.route == _REGIONS and image is None}
+        if beside:
+            blocks.update({i: [] for i in beside})
+            for block in doc._plain_blocks if doc._plain_blocks is not None else doc.blocks:
+                if block.page in beside and block.source == "ocr" and "from_image_region" in block.flags:
+                    blocks[block.page].append(block)
         layout = {idx: list(_lines(items)) for idx, items in blocks.items()}
         chars = sorted({ch for rows in layout.values() for text, *_ in rows for ch in text})
         codes = {ch: i + 1 for i, ch in enumerate(chars)}
@@ -293,7 +302,7 @@ def _build(doc, data):
             if image is None and not lines:
                 continue
             with closing(pdf[record.index] if image is None else _picture(pdf, record, image, data)) as page:
-                if image is None and not _clear_layer(page):
+                if image is None and record.index not in beside and not _clear_layer(page):
                     continue
                 if lines and font is None:
                     font = search_font.load(pdf, codes)
