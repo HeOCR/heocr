@@ -39,8 +39,8 @@ def _labelled(block: "Block") -> str:
 
 
 def _table_text(block: "Block") -> str:
-    # The readers store vertical continuations explicitly. Only the
-    # horizontal positions covered by a span are absent from the row.
+    # These readers store vertical continuations explicitly. Only the
+    # horizontal positions covered by a span need padding before the next value.
     rows = []
     for row in block.cells or []:
         fields = []
