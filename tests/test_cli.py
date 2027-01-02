@@ -23,6 +23,14 @@ class HelpTest(unittest.TestCase):
         for flag in ("\n  -o", "--output", "\n  -f", "--format", "--no-ocr", "--force-ocr", "--ocr-lang", "\n  -q", "--quiet"):
             self.assertIn(flag, common)
 
+    def test_quick_examples_and_csv_names(self):
+        parser = _parser()
+        self.assertLessEqual(len(parser.format_usage().splitlines()), 3)
+        help_text = " ".join(parser.format_help().split())
+        self.assertIn("heocr page.pdf -o page.txt", help_text)
+        self.assertIn("NAME.csv for one table", help_text)
+        self.assertIn("NAME-1.csv, NAME-2.csv", help_text)
+
     def test_ocr_switches_remain_mutually_exclusive(self):
         parser = _parser()
         for name in ("ink-gap-split", "numeric-alternatives", "print-dot-leaders", "wrapped-rule-tables", "official-order"):
@@ -37,6 +45,31 @@ class CliTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.input = Path(self.tmp.name) / "input.bin"
         self.input.write_bytes(b"not a document")
+
+    def test_one_input_needs_an_output_file(self):
+        new = self.input.parent / "new"
+        for output in (str(self.input.parent), str(new) + "/"):
+            with self.subTest(output=output), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(main([str(self.input), "-o", output]), 1)
+                self.assertIn("-o out/page.txt", err.getvalue())
+                self.assertFalse(new.exists())
+
+    def test_unread_hints_only_on_stderr(self):
+        doc = heocr.extract(b"not a document")
+        for reason, hint in [("pdf_encrypted", "unlocked copy"), ("pdf_unreadable", "viewer"),
+                             ("ocr_found_no_text", "--ocr-lang")]:
+            doc.unread[0].reason = reason
+            for quiet in (False, True):
+                with self.subTest(reason=reason, quiet=quiet), mock.patch("heocr.cli.extract", return_value=doc):
+                    out, err = io.StringIO(), io.StringIO()
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        self.assertEqual(main([str(self.input), "-f", "json"] + (["-q"] if quiet else [])), 0)
+                    self.assertEqual(json.loads(out.getvalue())["unread"][0]["reason"], reason)
+                    self.assertNotIn(hint, out.getvalue())
+                    if quiet:
+                        self.assertEqual(err.getvalue(), "")
+                    else:
+                        self.assertIn(hint, err.getvalue())
 
     def test_json_to_file_by_suffix(self) -> None:
         out = Path(self.tmp.name) / "out.json"
