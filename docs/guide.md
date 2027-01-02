@@ -837,6 +837,22 @@ continuation marker such as `(המשך)` or `(continued)` near the top of
 the next page keeps that page in the same section. Each field keeps its
 own page numbers.
 
+### Sideways tables on a phone
+
+If a table of short amounts reads sideways, try
+`heocr photo.jpg --ocr-phone-table-turns -f json` (Python
+`ocr_phone_table_turns=True`). Use the default Hebrew photo reader and
+leave automatic turns enabled. This option is off by default. It applies
+to standalone JPEGs without a known or paper-derived scan resolution.
+
+The reader checks a counterclockwise quarter turn when the apparent lines
+could be columns. It takes that turn only if many more short entries
+appear and the longer lines support that orientation. Look for
+`ocr_phone_table_turn` in the photo page flags and check the result
+against the original. Even upright entries can share a cell or be read as
+ordinary text. This check runs on the ordinary photo path. A custom
+capture profile or a different layout can bypass it.
+
 ### Phone form and table grids
 
 On a standalone phone photo, `--ocr-phone-tables` estimates the paper plane

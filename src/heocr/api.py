@@ -121,6 +121,7 @@ def extract(
     photo_preprocess: str | None = None,
     ocr_phone_geometry: bool = False,
     ocr_phone_tables: bool = False,
+    ocr_phone_table_turns: bool = False,
     ocr_scan_tables: bool | None = None,
     ocr_phone_max_edge: int | None = None,
     profile: str | None = None,
@@ -307,6 +308,8 @@ def extract(
     ``ocr_scan_tables`` (default ``None``: on whenever OCR is) finds tables on scanned pages with a small bundled
     page detector, also where their frame is open or their rules are partial, and makes their cells from the page's
     OCR words; ``False`` turns it off.
+    ``ocr_phone_table_turns=True`` checks a sideways JPEG photo for dense rows of short
+    entries when automatic turns are enabled and no scan resolution was identified.
     ``ocr_phone_tables=True`` uses the photographed paper plane to recover closed ruled grids
     in standalone phone images before cell OCR. It is independent of the line reread.
     ``ocr_boundary_punctuation=True`` enables an experimental repair for visibly supported
@@ -651,7 +654,8 @@ def extract(
         raise ValueError("ocr_scan_tables needs OCR")
     if ocr_scan_tables is None:
         ocr_scan_tables = bool(ocr)
-    for name, enabled in (("ocr_phone_geometry", ocr_phone_geometry), ("ocr_phone_tables", ocr_phone_tables)):
+    for name, enabled in (("ocr_phone_geometry", ocr_phone_geometry), ("ocr_phone_tables", ocr_phone_tables),
+                          ("ocr_phone_table_turns", ocr_phone_table_turns)):
         if enabled and (not ocr or ocr_psm != 3 or ocr_lang != DEFAULT_LANG or crnn_model is not None):
             raise ValueError(f"{name} needs Hebrew Tesseract OCR with page mode 3")
     if ocr_phone_max_edge is not None and (
@@ -1042,6 +1046,8 @@ def extract(
         doc._ocr_settings["line_v6"] = ocr_line_v6
         doc._ocr_settings["line_batch"] = ocr_line_batch
         doc.options["ocr"]["line_v6_sha256"] = V6_SHA256
+    if ocr_phone_table_turns and kind.format == "jpeg":
+        doc._ocr_settings["phone_table_turns"] = True
     if ocr_number_batch:
         doc._ocr_settings["number_batch"] = True
     if ocr and form_scan_marks:

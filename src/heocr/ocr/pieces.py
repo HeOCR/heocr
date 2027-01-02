@@ -711,6 +711,27 @@ def _near(pieces, i: int) -> bool:
                for j, other in enumerate(pieces) if j != i for b in (other.bbox(),))
 
 
+def sideways_table(image, pieces, find, vote):
+    """Short figures on their sides can look like upright lines. Require both a
+    much denser field of short entries and a positive vote on the longer lines."""
+    from PIL import Image
+
+    def mostly_short(items):
+        return 2 * sum(p.height < p.width < 6 * p.height for p in items) >= len(items)
+
+    if len(pieces) < 10 or not upright(pieces) or mostly_short(pieces):
+        return None
+    other = image.transpose(Image.Transpose.ROTATE_90)
+    entries = find(other)
+    if len(entries) < max(150, 3 * len(pieces)) or not mostly_short(entries) or not upright(entries):
+        return None
+    longest = sorted(entries, key=lambda p: p.width / max(p.height, 1) ** 0.5, reverse=True)[:WAY_LINES]
+    gray = other.convert("L")
+    if vote([cut(gray, piece)[0] for piece in longest]) == 1:
+        return 90, other, entries
+    return None
+
+
 def stand(engine, image, pieces, find, vote=None):
     """Which way up the page is, before it is read: ``(degrees, image, pieces)``, turned counter-clockwise by ``degrees`` so
     that it stands, with its pieces found again (``find``). Lines that run up and down show a page on its side. Its head is
