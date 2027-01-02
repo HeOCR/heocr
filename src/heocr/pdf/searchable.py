@@ -69,8 +69,8 @@ def _pieces(block):
             yield cell.text, box, cell.direction, f"{i},{j},{len(block.cells)},{len(row)}"
 
 
+_REGIONS = "text_layer+ocr_regions"
 _POINT = r"[\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7]"
-_REGIONS = "text_layer+ocr_regions"  # the page's own lettering, and OCR of the pictures beside it
 _RLM, _LRM = "\u200f", "\u200e"
 
 
@@ -281,12 +281,18 @@ def _build(doc, data):
         count = len(pdf) if image is None else frame_count(image)
         if not count or [p.index for p in doc.pages] != list(range(count)):
             raise ValueError("Searchable PDF needs a complete record for every source page")
-        blocks = {p.index: [] for p in doc.pages if p.route in ("ocr", _REGIONS) or image is not None}
-        # A scan with a typed stamp or fax line keeps its lettering. Only what OCR read in its pictures is added.
-        beside = {p.index for p in doc.pages if p.route == _REGIONS and image is None}
+        blocks = {p.index: [] for p in doc.pages if p.route == "ocr" or image is not None}
         for block in doc._plain_blocks if doc._plain_blocks is not None else doc.blocks:
-            if block.page in blocks and (block.page not in beside or block.source == "ocr"):
+            if block.page in blocks:
                 blocks[block.page].append(block)
+        # This route also covers OCR of damaged font mappings. That text
+        # already has a PDF object. Add only readings of image regions.
+        beside = {p.index for p in doc.pages if p.route == _REGIONS and image is None}
+        if beside:
+            blocks.update({i: [] for i in beside})
+            for block in doc._plain_blocks if doc._plain_blocks is not None else doc.blocks:
+                if block.page in beside and block.source == "ocr" and "from_image_region" in block.flags:
+                    blocks[block.page].append(block)
         layout = {idx: list(_lines(items)) for idx, items in blocks.items()}
         chars = sorted({ch for rows in layout.values() for text, *_ in rows for ch in text})
         codes = {ch: i + 1 for i, ch in enumerate(chars)}

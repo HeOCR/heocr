@@ -27,6 +27,7 @@ class SearchableMixedTest(unittest.TestCase):
                        [Page(0, 595, 842, "T6", "text_layer+ocr_regions")],
                        [block("האסיפה תתקיים ביום שלישי", [60, 100, 400, 116], "ocr"),
                         block("ABC 000123", [400, 800, 545, 815], "text_layer")])
+        doc.blocks[0].flags.append("from_image_region")
         return data, doc
 
     def test_a_stamped_scan_is_searchable_and_the_stamp_is_not_doubled(self):
@@ -39,6 +40,13 @@ class SearchableMixedTest(unittest.TestCase):
                 self.assertEqual(words(out).count("000123"), 1)
                 with closing(pdfium.PdfDocument(data)) as a, closing(pdfium.PdfDocument(out)) as b:
                     self.assertEqual(a[0].render().to_pil().tobytes(), b[0].render().to_pil().tobytes())
+
+    def test_a_font_reread_is_not_printed_over_existing_letters(self):
+        data, doc = self.page()
+        doc.blocks[0].flags = ["from_font_code_line"]
+        self.assertEqual(searchable_pdf(doc, data), data)
+        doc.blocks[0].flags = []
+        self.assertEqual(searchable_pdf(doc, data), data)
 
     def test_lettering_with_no_reading_beside_it_is_left_as_it_was(self):
         data, doc = self.page()
