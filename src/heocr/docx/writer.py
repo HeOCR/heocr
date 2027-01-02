@@ -5,8 +5,8 @@ The body follows the reading order of the record. Word stories hold page furnitu
 
 - **Paragraphs** right to left (``w:bidi``; left to right when OCR read a page whose letters are
   Latin, see ``_ocr_rtl``), with right-to-left runs (``w:rtl``) for Hebrew and Arabic
-  script, and Arial, which has Hebrew letters on Windows, macOS and in Google Docs, at 12 pt for both
-  Latin and complex script (``w:sz``, ``w:szCs``). Line breaks in a block become ``w:br``, tabs ``w:tab``.
+  script, and Arial. The default size is 12 pt. Measurable scans use paragraph styles based on the
+  printed lines for both Latin and complex script (``w:sz``, ``w:szCs``).
 - **Headings** in the built-in styles Heading 1 to Heading 6 (deeper levels in Heading 6), so Word's
   navigation pane and table of contents find them.
 - **List items** with their labels, as read ("1.1.", "(א)"), written as text: a label Word numbered
@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING
 from xml.sax.saxutils import escape, quoteattr
 
 from heocr.contract import MAX_SPAN
+from heocr.docx.print_size import A4_HEIGHT_TWIPS, Layout as ScanLayout, measure
 from heocr.docx.stories import Margins, Note, Stories, linked_notes, margins
 from heocr.docx.widths import Layout, layout, numeric
 from heocr.paragraphs import view_blocks
@@ -252,14 +253,19 @@ def _inline(text: str, rtl: bool, bold: bool, points: int, calls: list[tuple[int
 
 
 def _paragraph(text: str, rtl: bool, *, style: str | None = None, page_break: bool = False, indent: int = 0,
-               bold: bool = False, points: int = 12, calls: list[tuple[int, Note]] | None = None, lead: str = "") -> str:
+               compact: bool = False, keep_next: bool = False, bold: bool = False, points: int = 12,
+               calls: list[tuple[int, Note]] | None = None, lead: str = "") -> str:
     ppr = []
     if style:
         ppr.append(f"<w:pStyle w:val={quoteattr(style)}/>")
+    if keep_next:
+        ppr.append("<w:keepNext/>")
     if page_break:
         ppr.append("<w:pageBreakBefore/>")
     # Always said, either way: a paragraph style or a reader's default must not turn it.
     ppr.append("<w:bidi/>" if rtl else '<w:bidi w:val="0"/>')
+    if compact:
+        ppr.append('<w:spacing w:after="0" w:line="240" w:lineRule="auto"/>')
     if indent:
         ppr.append(f'<w:ind w:start="{indent}"/>')
     runs = _inline(text, rtl, bold, points, calls) if calls else _runs(text, rtl, bold, points)
@@ -421,7 +427,7 @@ def _labelled(block: "Block") -> str:
 
 
 def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = "", around: bool | None = None,
-           notes: dict[str, Note] | None = None, lead: str = "") -> list[str]:
+           notes: dict[str, Note] | None = None, lead: str = "", scan: ScanLayout | None = None) -> list[str]:
     """The block's XML; a page break before it, if asked, on its first paragraph."""
     if block.kind == "figure":
         return []
@@ -450,7 +456,21 @@ def _block(block: "Block", default_rtl: bool, page_break: bool, prefix: str = ""
         level = min(max(block.level or 1, 1), 6)
         return [_paragraph(text, rtl, style=f"Heading{level}", page_break=page_break, calls=calls, lead=lead)]
     indent = LIST_INDENT if block.kind == "list_item" else 0
-    return [_paragraph(text, rtl, page_break=page_break, indent=indent, calls=calls, lead=lead)]
+    # Type measurements choose a style only. Paragraphs and manual line
+    # breaks already come from the same reading view as the other exports.
+    style = None
+    compact = keep_next = False
+    if block.source == "ocr" and block.role == "body":
+        if scan and block.kind in ("text", "list_item"):
+            style = scan.pages.get(block.page)
+        if indent:
+            indent *= 1 + min(8, max(0, block.level or 0))
+            compact = not style
+            if block.label and not block.text and not calls:
+                text = block.label
+                keep_next = True
+    return [_paragraph(text, rtl, style=style, page_break=page_break, indent=indent,
+                       compact=compact, keep_next=keep_next, calls=calls, lead=lead)]
 
 
 def _document_rtl(doc: "Document") -> bool:
@@ -488,12 +508,13 @@ def _references(stories: Stories, page: Margins, rtl: bool) -> str:
     return "".join(refs)
 
 
-def _section(rtl: bool, wide: bool, stories: Stories, page: Margins | None) -> str:
-    size = 'w:w="16838" w:h="11906" w:orient="landscape"' if wide else 'w:w="11906" w:h="16838"'
+def _section(rtl: bool, wide: bool, stories: Stories, page: Margins | None, scan: ScanLayout | None = None) -> str:
+    top, right, bottom, left = scan.margins if scan and not wide else (1440,) * 4
+    size = 'w:w="16838" w:h="11906" w:orient="landscape"' if wide else f'w:w="11906" w:h="{A4_HEIGHT_TWIPS}"'
     refs = _references(stories, page, rtl) if page else ""
     return (
         f'<w:sectPr>{refs}<w:pgSz {size}/>'
-        '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>'
+        f'<w:pgMar w:top="{top}" w:right="{right}" w:bottom="{bottom}" w:left="{left}" w:header="708" w:footer="708" w:gutter="0"/>'
         + (f'<w:pgNumType w:start="{page.number}"/>' if page and page.number is not None else "")
         + ("<w:titlePg/>" if page else "")
         + ("<w:bidi/>" if rtl else "")
@@ -533,18 +554,24 @@ def _footnotes(stories: Stories, notes: dict[str, Note], rtl: bool) -> None:
 
 
 def _word_blocks(doc: "Document"):
+    from heocr.docx.scan_lists import scan_items
+
+    def paragraphs_for(blocks):
+        joined = (block for block, _ in view_blocks(doc, blocks))
+        yield from scan_items(blocks, joined)
+
     # Paragraph joining can remove or move an offset. Keep an anchored
     # paragraph intact and join the surrounding prose independently.
     start = 0
     for i, block in enumerate(doc.blocks):
         if block.note_refs:
-            yield from (b for b, _ in view_blocks(doc, doc.blocks[start:i]))
+            yield from paragraphs_for(doc.blocks[start:i])
             yield block
             start = i + 1
-    yield from (b for b, _ in view_blocks(doc, doc.blocks[start:]))
+    yield from paragraphs_for(doc.blocks[start:])
 
 
-def _body(doc: "Document", stories: Stories) -> str:
+def _body(doc: "Document", stories: Stories, scan: ScanLayout | None) -> str:
     from heocr.table_export import joined_tables  # it imports this module
 
     rtl = _document_rtl(doc)
@@ -571,7 +598,7 @@ def _body(doc: "Document", stories: Stories) -> str:
             continue
         incoming = page_margins.pop(block.page, None)
         if parts and (wide or landscape or incoming or (current and page_break)):
-            _finish_section(parts, _section(rtl, wide, stories, current))
+            _finish_section(parts, _section(rtl, wide, stories, current, scan))
             current = None
             page_break = False
         if incoming:
@@ -582,10 +609,10 @@ def _body(doc: "Document", stories: Stories) -> str:
                 parts.append(_paragraph("", rtl, page_break=True))
             parts.append(table)
         else:
-            parts.extend(_block(block, rtl, page_break and bool(parts), around=near, notes=notes))
+            parts.extend(_block(block, rtl, page_break and bool(parts), around=near, notes=notes, scan=scan))
         page_break = False
     # Register the final page before collecting any still unplaced blocks.
-    section = _section(rtl, wide, stories, current)
+    section = _section(rtl, wide, stories, current, scan)
     return _with_sections(doc, rtl, parts, stories, section, wide or bool(current))
 
 
@@ -640,7 +667,19 @@ def _with_sections(doc: "Document", rtl: bool, parts: list[str], stories: Storie
 # -- package parts -------------------------------------------------------------
 
 
-def _styles() -> str:
+def _scan_styles(layout: ScanLayout | None) -> str:
+    if layout is None:
+        return ""
+    return "".join(
+        f'<w:style w:type="paragraph" w:customStyle="1" w:styleId="{name}"><w:name w:val="{name}"/>'
+        f'<w:basedOn w:val="Normal"/><w:next w:val="{name}"/><w:qFormat/>'
+        f'<w:pPr><w:spacing w:after="0" w:line="{style.leading}" w:lineRule="atLeast"/></w:pPr>'
+        f'<w:rPr><w:sz w:val="{style.size}"/><w:szCs w:val="{style.size}"/></w:rPr></w:style>'
+        for name, style in layout.styles.items()
+    )
+
+
+def _styles(layout: ScanLayout | None = None) -> str:
     rfonts = f'<w:rFonts w:ascii="{FONT}" w:hAnsi="{FONT}" w:eastAsia="{FONT}" w:cs="{FONT}"/>'
     lang = '<w:lang w:val="en-US" w:eastAsia="en-US" w:bidi="he-IL"/>'
     headings = []
@@ -658,6 +697,7 @@ def _styles() -> str:
         f'<w:sz w:val="{SIZE}"/><w:szCs w:val="{SIZE}"/>{lang}</w:rPr></w:rPrDefault>'
         f'<w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'
         '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>'
+        + _scan_styles(layout)
         + "".join(headings)
         + '<w:style w:type="paragraph" w:customStyle="1" w:styleId="heocrSection"><w:name w:val="heocr section"/>'
         '<w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/></w:pPr>'
@@ -710,13 +750,14 @@ _DOCUMENT_RELS = (
 def parts(doc: "Document") -> dict[str, str]:
     """The package's parts, by name, in the order they are written."""
     stories = Stories()
-    main = _body(doc, stories)
+    scan = measure(doc)
+    main = _body(doc, stories, scan)
     return {
         "[Content_Types].xml": _CONTENT_TYPES.replace("</Types>", "".join(stories.overrides) + "</Types>"),
         "_rels/.rels": _ROOT_RELS,
         "word/document.xml": main,
         "word/_rels/document.xml.rels": _DOCUMENT_RELS.replace("</Relationships>", "".join(stories.relationships) + "</Relationships>"),
-        "word/styles.xml": _styles(),
+        "word/styles.xml": _styles(scan),
         "word/settings.xml": _settings(),
         **stories.xml,
     }
