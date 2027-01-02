@@ -8,6 +8,7 @@ from xml.etree.ElementTree import Element, SubElement, tostring
 
 from heocr import __version__
 from heocr.page_geometry import pages, union
+from heocr.unread_pages import unread_runs
 
 _ALTO = "http://www.loc.gov/standards/alto/ns-v4#"
 _XHTML = "http://www.w3.org/1999/xhtml"
@@ -90,6 +91,15 @@ def to_alto(doc, source):
     root = Element("alto", xmlns=_ALTO, SCHEMAVERSION="4.4")
     description = SubElement(root, "Description")
     SubElement(description, "MeasurementUnit").text = "pixel"
+    # The schema's place for a note on how a page was made: the page points at the step.
+    unread = {}
+    written = {page.index for page in doc.pages}
+    for number, run in enumerate(unread_runs(doc), 1):
+        reached = [index for index in range(run.first, run.last + 1) if index in written]
+        if reached:
+            step = SubElement(description, "Processing", ID=f"unread_{number}")
+            SubElement(step, "processingStepDescription").text = run.sentence(hebrew=False)
+            unread.update(dict.fromkeys(reached, step.get("ID")))
     order = SubElement(root, "ReadingOrder")
     layout = SubElement(root, "Layout")
     for index, width, height, regions in pages(doc, source):
@@ -97,6 +107,8 @@ def to_alto(doc, source):
         page = SubElement(
             layout, "Page", ID=f"page_{number}", PHYSICAL_IMG_NR=number, WIDTH=str(width), HEIGHT=str(height)
         )
+        if index in unread:
+            page.set("PROCESSINGREFS", unread[index])
         if not regions:
             continue
         group = SubElement(order, "OrderedGroup", ID=f"order_{number}")

@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 import defusedxml
 from defusedxml import ElementTree
 
-from heocr import repairs
+from heocr import repairs, unread_pages
 from heocr.contract import BidiRun, Block, Cell, Document, NoteReference, Page, Unread, cap_span, time_limit_reached, time_up
 from heocr.docx.numbering import W, Numbering
 from heocr.ocr import OcrUnavailable, block_ocr, engine_for, unavailable_reason
@@ -458,6 +458,12 @@ class _Reader:
         para = _Paragraph(field_events=[] if self.doc._docx_fields else None)
         self._runs(p, pstyle, para, shaded or self._shaded(ppr), [])
         text = para.text
+        if (paged and role == "body" and unread_pages.is_line(text)
+                and pstyle in self.styles.styles and self.styles.styles[pstyle].name == unread_pages.STYLE_NAME
+                and not (para.textboxes or para.figures or para.note_refs)):
+            # HeOCR's own line for a page it did not read: still unread, and no text of the document.
+            self.doc.unread.append(Unread(scope="page", reason=unread_pages.REASON, page=self.page, detail=text.strip()))
+            return []
         mark_rpr = ppr.find(W + "rPr") if ppr is not None else None
         fully_hidden = not text.strip() and para.hidden_chars > 0
         if fully_hidden or (not text and toggle(mark_rpr, "vanish")):
@@ -692,6 +698,9 @@ class _Reader:
             # known, so the blocks carry no page, as before.
             for block in blocks:
                 block.page = None
+            for item in self.doc.unread:
+                if item.reason == unread_pages.REASON:
+                    item.page = None
         return blocks
 
     def _use_part(self, part: str | None) -> None:

@@ -21,6 +21,9 @@ The body follows the reading order of the record. Word stories hold page furnitu
   unlinked notes and comments follow the body under separate titles. The titles are Hebrew when most of the body's letters are Hebrew
   (``HEBREW_TITLES``), else English, as in ``Document.text``.
 
+- **Unread pages:** one line where each page of which nothing was read would be, with its number and the
+  reason (``heocr.unread_pages``), in a style of its own, by which the DOCX reader knows it.
+
 Figures that were not read leave no trace in the body, as in ``Document.text``. The package is
 byte-stable: the same record gives the same file.
 """
@@ -38,6 +41,7 @@ from heocr.contract import MAX_SPAN
 from heocr.docx.stories import Margins, Note, Stories, linked_notes, margins
 from heocr.docx.widths import Layout, layout, numeric
 from heocr.paragraphs import view_blocks
+from heocr.unread_pages import STYLE as UNREAD_STYLE, STYLE_NAME as UNREAD_STYLE_NAME, is_deck, unread_runs
 # The roles in the body flow, and the sections after it with their titles, as ``Document.text`` has them.
 from heocr.render import _INLINE_ROLES, _SECTIONS, with_redactions
 
@@ -559,7 +563,8 @@ def _body(doc: "Document", stories: Stories) -> str:
     page_margins = margins(doc, body)
     current = None
     around = _around(body, [""] * len(body), rtl)
-    for block, near in zip(body, around):
+    flow, unread = _with_unread(doc, list(zip(body, around)))
+    for block, near in flow:
         where = block.page if block.page is not None else block.slide
         if previous is not None and where is not None and where != previous:
             page_break = True
@@ -577,7 +582,9 @@ def _body(doc: "Document", stories: Stories) -> str:
         if incoming:
             current = incoming
         wide = landscape
-        if table:
+        if id(block) in unread:
+            parts.append(_paragraph(block.text, bool(near), style=UNREAD_STYLE, page_break=page_break and bool(parts)))
+        elif table:
             if page_break and parts:
                 parts.append(_paragraph("", rtl, page_break=True))
             parts.append(table)
@@ -587,6 +594,32 @@ def _body(doc: "Document", stories: Stories) -> str:
     # Register the final page before collecting any still unplaced blocks.
     section = _section(rtl, wide, stories, current)
     return _with_sections(doc, rtl, parts, stories, section, wide or bool(current))
+
+
+def _with_unread(doc: "Document", flow: list) -> tuple[list, set[int]]:
+    """The body with a line at the place of each run of unread pages, and the ids of those lines."""
+    from heocr.contract import Block
+
+    runs = unread_runs(doc)
+    if not runs:
+        return flow, set()
+    hebrew = _mostly_hebrew(doc) or (_document_rtl(doc) and not any(_RTL_LETTER.search(b.text) for b in doc.blocks))
+    deck = is_deck(doc)
+    out, lines = [], set()
+
+    def add(run) -> None:
+        line = Block(kind="text", text=run.line(hebrew), page=None if deck else run.first, slide=run.first + 1 if deck else None)
+        lines.add(id(line))
+        out.append((line, bool(_RTL_LETTER.search(line.text))))
+
+    for block, near in flow:
+        where = block.page if block.page is not None else None if block.slide is None else block.slide - 1
+        while runs and where is not None and where >= runs[0].first:
+            add(runs.pop(0))
+        out.append((block, near))
+    for run in runs:
+        add(run)
+    return out, lines
 
 
 def _mostly_hebrew(doc: "Document") -> bool:
@@ -662,6 +695,8 @@ def _styles() -> str:
         + '<w:style w:type="paragraph" w:customStyle="1" w:styleId="heocrSection"><w:name w:val="heocr section"/>'
         '<w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/></w:pPr>'
         '<w:rPr><w:b/><w:bCs/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr></w:style>'
+        f'<w:style w:type="paragraph" w:customStyle="1" w:styleId="{UNREAD_STYLE}"><w:name w:val="{UNREAD_STYLE_NAME}"/>'
+        '<w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:rPr><w:color w:val="595959"/></w:rPr></w:style>'
         '<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:uiPriority w:val="99"/>'
         '<w:semiHidden/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/>'
         '<w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>'
