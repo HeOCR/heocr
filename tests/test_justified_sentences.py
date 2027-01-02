@@ -7,15 +7,15 @@ from tests.test_paragraphs import SECOND, block, make, paragraph, short_lines
 
 
 TRIP = [
-    "בבוקר יצאו ילדי השכונה לסיור בשביל החדש שמוביל",
-    "מתחנת הרכבת הישנה דרך שדות החיטה והמטעים",
+    "בבוקר יצאו ילדי השכונה לסיור רגלי מן הגשר של",
+    "תחנת הרכבת הישנה דרך שדות החיטה והמטעים",
     "ועד לטחנת הקמח הקטנה שעומדת כבר שנים רבות",
     "על שפת הנהר.",
 ]
 RETURN = [
     "לקראת הערב הצטרפו ההורים אל קבוצת המטיילים",
-    "והביאו איתם כיכרות לחם חמות וסלסילות של פירות",
-    "כדי שכולם יוכלו לאכול ארוחה קלה לפני הנסיעה",
+    "והביאו איתם כיכרות לחם חמות וסלסילות של",
+    "פירות כדי שכולם יוכלו לאכול ארוחה קלה לפני הנסיעה",
     "בחזרה העירה.",
 ]
 
@@ -65,8 +65,11 @@ class JustifiedSentences(unittest.TestCase):
     def test_uncertain_edges_and_short_runs_keep_their_breaks(self):
         ragged = paragraph(TRIP, 100)
         ragged[1][1][0] += 7
+        # A two-line column ending in של already joins without this feature.
+        first = ["בבוקר יצאו ילדי השכונה לסיור בשביל החדש שמוביל",
+                 "מתחנת הרכבת הישנה דרך שדות החיטה והמטעים"]
         for lines in (ragged, paragraph(TRIP, 100, ending=False), paragraph(TRIP[1:], 100),
-                      paragraph(TRIP[:2], 100, ending=False) + paragraph(TRIP[2:], 100, right=SECOND)):
+                      paragraph(first, 100, ending=False) + paragraph(TRIP[2:], 100, right=SECOND)):
             with self.subTest(lines=lines):
                 self.assertEqual(make([layer(lines)]).text.splitlines(), [t for t, _ in lines])
         self.assertEqual(make([block(paragraph(TRIP, 100))]).text.splitlines(), TRIP)
@@ -121,14 +124,14 @@ class JustifiedSentences(unittest.TestCase):
             self.assertEqual(make([layer(paragraph(TRIP, 100))]).text.splitlines(), TRIP)
             self.assertEqual(make([layer(paragraph(punctuated, 100))]).text.strip(), " ".join(punctuated))
 
-    def test_an_isolated_comma_on_a_continuation_is_not_a_column_of_labels(self):
+    def test_an_isolated_comma_can_be_a_label(self):
         prose = [
             "כל מי שמעוניין להצטרף לקבוצת המטיילים",
             "השכונתית, מוזמן לפגוש אותנו בשער המזרחי",
             "הסמוך למגרש החניה של מרכז המבקרים החדש",
             "ביום שישי.",
         ]
-        self.assertEqual(make([layer(paragraph(prose, 100))]).text.strip(), " ".join(prose))
+        self.assertEqual(make([layer(paragraph(prose, 100))]).text.splitlines(), prose)
         labels = [
             "צפון, הבניין האדום מול תחנת האוטובוס",
             "דרום, השער הראשי ליד המדרגות הגדולות",
@@ -136,3 +139,40 @@ class JustifiedSentences(unittest.TestCase):
             "מזרח, ליד הנחל.",
         ]
         self.assertEqual(make([layer(paragraph(labels, 100))]).text.splitlines(), labels)
+
+    def test_even_verse_turns_and_inventories_keep_their_breaks(self):
+        for lines in [
+            ["בין ענפי הזית עוד נחה רוח הערב בשקט",
+             "וחוט של שמש מטייל לו על המים הכחולים",
+             "אחרי הסירה האחרונה החוזרת הביתה באפלה",
+             "על קצות הגלים."],
+            ["אתה בטוח שהרכבת תגיע לתחנה עוד הערב",
+             "אחרי שבע כבר אין רכבות לתחנה הצפונית",
+             "ואיך נחזור עכשיו הביתה בלי אף אוטובוס",
+             "ברגל כמובן."],
+            ["שלוש מחברות גדולות לכתיבה ולציור ביד,",
+             "שתי חבילות נייר לבן למדפסת הביתית הישנה",
+             "קופסה מלאה בעפרונות חדשים מכל הצבעים",
+             "ומחק קטן."],
+            # Previously accepted prose. Weak openings alone are ambiguous.
+            ["בבוקר יצאו ילדי השכונה לסיור בשביל החדש שמוביל",
+             "מתחנת הרכבת הישנה דרך שדות החיטה והמטעים", *TRIP[2:]],
+        ]:
+            with self.subTest(lines=lines):
+                blocks = [layer(paragraph(lines, 100, indent=10))]
+                doc = make(blocks)
+                off = make(blocks, join=False)
+                self.assertEqual(doc.text, off.text)
+                self.assertEqual(doc.markdown, off.markdown)
+                self.assertEqual(parts(doc)["word/document.xml"], parts(off)["word/document.xml"])
+
+    def test_a_dangling_word_does_not_override_turns_or_unsteady_edges(self):
+        for mark in ("-", "־", "‑", "—", "«", "„", "׳", "'"):
+            with self.subTest(mark=mark):
+                lines = [*TRIP[:2], mark + " " + TRIP[2], TRIP[-1]]
+                self.assertEqual(make([layer(paragraph(lines, 100))]).text.splitlines(), lines)
+        for edge in (0, 2):
+            lines = paragraph(TRIP, 100)
+            lines[2][1][edge] += 1.1
+            lines[3 if edge == 2 else 0][1][edge] -= 1.1
+            self.assertEqual(make([layer(lines)]).text.splitlines(), TRIP)

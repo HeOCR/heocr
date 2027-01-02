@@ -509,28 +509,12 @@ def _belongs(lines: list[_Line]) -> bool:
     )
 
 
-# Local to justified text. A preposition can also introduce a standalone
-# address or caption, so a line starting with one is not enough by itself.
-_CLAUSE = frozenset("אשר כאשר כדי משום מפני שבו שבה שבהם שבהן whether which because".split())
-_LINK = _OPEN_WORDS | frozenset("לפני אחרי לאחר במהלך במשך לצד מצד בנוגע מול לקראת בזמן before after during".split())
-
-
-def _linked(lines: list[_Line]) -> bool:
-    """Evidence across a break, independently of the shape of the column."""
-    if any(_unfinished(a, b) or a.text.split()[-1].lower() in _CLAUSE for a, b in zip(lines, lines[1:])):
-        return True
-    # _reads_on discounts an early comma as a possible label. Inside a
-    # justified sentence it can close a phrase from the preceding line.
-    # Keep repeated labels separate.
-    for a, b, c in zip(lines, lines[1:], lines[2:]):
-        if _INSIDE.search(b.text) and not (_OPENING.match(a.text) or _OPENING.match(c.text)):
-            return True
-    # A conjunction can introduce the last entry of a list. Require a
-    # different line starting with a connecting word as well.
-    starts = {_first_word(line.text).lower() for line in lines[1:]}
-    links = starts & _LINK
-    clauses = (starts & _CLAUSE) | {w for w in starts if len(w) >= 3 and w.startswith("ו")}
-    return bool(links and clauses and len(links | clauses) >= 2)
+# Only words that normally need a complement on the following line. A comma,
+# a conjunction at the start or an early label can also occur in an inventory.
+_NEEDS_COMPLEMENT = frozenset("""
+של את על עם אל בין לפי כדי לשם בגין לצורך באמצעות במסגרת בדבר ללא ואת ועל ושל לבין עבור אצל כאשר מתוך בתוך לגבי
+אשר משום מפני שבהם שבהן the of to a for with by whether which because
+""".split())
 
 
 def _justified_sentence(lines: list[_Line]) -> bool:
@@ -544,16 +528,24 @@ def _justified_sentence(lines: list[_Line]) -> bool:
     body, last = lines[:-1], lines[-1]
     edge = body[1]
     tolerance = 0.15 * edge.size
-    if edge.end - last.end < 2 * edge.size or any(abs(line.start - edge.start) > tolerance for line in lines[1:]):
+    starts = [line.start for line in lines[1:]]  # allow only a first-line indent
+    ends = [line.end for line in body]
+    if (max(starts) - min(starts) > tolerance or max(ends) - min(ends) > tolerance
+            or min(ends) - last.end < 2 * edge.size):
         return False
-    if any(abs(line.end - edge.end) > tolerance or len(line.text.split()) < 5 or _finished(line.text)
+    if any(not line.plain or not line.text[:1].isalpha() or _MARKER.match(line.text)
+           or _FIELD.match(line.text) or _NUMBERED.match(line.text) or _OPENING.match(line.text)
+           for line in lines):
+        return False
+    if len({_first_word(line.text).casefold() for line in lines}) != len(lines):
+        return False
+    # A run of short turns may fill a narrow column just as evenly as prose.
+    if sum(len(line.text) for line in body) < LONG * len(body):
+        return False
+    if any(len(line.text.split()) < 5 or not line.text[-1:].isalpha()
            or not line.solid and len(line.text) < LONG for line in body):
         return False
-    if any(_MARKER.match(line.text) or _FIELD.match(line.text) or _NUMBERED.match(line.text)
-           or line.text.startswith(('"', '“', '״', '–', '—')) or not line.plain for line in lines):
-        return False
-    # Repeated openings suggest a refrain or a series of entries.
-    return len({_first_word(line.text) for line in lines}) == len(lines) and _linked(lines)
+    return any(line.text.split()[-1].lower() in _NEEDS_COMPLEMENT for line in body)
 
 
 def _reads_on(lines: list[_Line]) -> bool:
